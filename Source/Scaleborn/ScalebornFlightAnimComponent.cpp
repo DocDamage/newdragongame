@@ -1,0 +1,1002 @@
+#include "ScalebornFlightAnimComponent.h"
+
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
+#include "GameFramework/PhysicsVolume.h"
+#include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInterface.h"
+#include "Kismet/GameplayStatics.h"
+#include "NiagaraComponent.h"
+#include "ScalebornBurningComponent.h"
+
+namespace
+{
+	TSoftObjectPtr<UAnimSequence> Clip(const TCHAR* Path) { return TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(Path)); }
+	float SmoothStep(float X) { X = FMath::Clamp(X, 0.f, 1.f); return X * X * (3.f - 2.f * X); }
+}
+
+UScalebornFlightAnimComponent::UScalebornFlightAnimComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.TickGroup = TG_PrePhysics;
+	HoverAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Hover_Tucked.AS_Dragon_Hover_Tucked"));
+	FlyAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Fly_Tucked.AS_Dragon_Fly_Tucked"));
+	FastFlyAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Fly_Fast_Tucked.AS_Dragon_Fly_Fast_Tucked"));
+	WaterTakeOffAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Fly_Ascend_Tucked.AS_Dragon_Fly_Ascend_Tucked"));
+	LandTakeOffAnim = Clip(TEXT("/Game/Dragon/Animations/AS_Dragon_TakeOff.AS_Dragon_TakeOff"));
+	GroundLandAnim = Clip(TEXT("/Game/Dragon/Animations/AS_Dragon_Land.AS_Dragon_Land"));
+	LandReachAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Hover_Reach.AS_Dragon_Hover_Reach"));
+	FireStartAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Hover_Fire_Start_Tucked.AS_Dragon_Hover_Fire_Start_Tucked"));
+	FireLoopAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Hover_Fire_Loop_Tucked.AS_Dragon_Hover_Fire_Loop_Tucked"));
+	FireEndAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Hover_Fire_End_Tucked.AS_Dragon_Hover_Fire_End_Tucked"));
+	// Built by Scripts/make_fire_jet_material.py.
+	FireJetMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Scaleborn/FX/M_SB_FireJet.M_SB_FireJet")));
+	SprayMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+	// Built by Scripts/make_water_spray_material.py.
+	SprayMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Scaleborn/FX/M_SB_WaterSpray.M_SB_WaterSpray")));
+}
+
+void UScalebornFlightAnimComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	if (Dragon)
+	{
+		MeshBaseRelative = Dragon->GetMesh()->GetRelativeTransform();
+		// The pack binds Space to Character::Jump, which pops the capsule up before the take-off clip has crouched
+		// and pushed. Take-off is handled here instead, so the dragon doesn't jump on its own.
+		Dragon->JumpMaxCount = 0;
+
+		// Bones the water gets flung from: wings count twice, as they sweep the widest arc in the roll.
+		TArray<FName> Bones;
+		Dragon->GetMesh()->GetBoneNames(Bones);
+		for (const FName& Bone : Bones)
+		{
+			const FString B = Bone.ToString().ToLower();
+			if (!B.StartsWith(TEXT("def-")))
+			{
+				continue;
+			}
+			if (B.Contains(TEXT("wing")))
+			{
+				FlingBones.Add(Bone);
+				FlingBones.Add(Bone);
+			}
+			else if (B.Contains(TEXT("spine")) || B.Contains(TEXT("tail")) || B.Contains(TEXT("neck")) || B.Contains(TEXT("pelvis")))
+			{
+				FlingBones.Add(Bone);
+			}
+		}
+		UE_LOG(LogTemp, Log, TEXT("ScalebornFlightAnim: %d spray bones"), FlingBones.Num());
+
+		// World-space instanced droplets, one instance per particle.
+		Spray = NewObject<UInstancedStaticMeshComponent>(Dragon, TEXT("WaterSpray"));
+		Spray->SetStaticMesh(SprayMesh.LoadSynchronous());
+		Spray->SetMaterial(0, SprayMaterial.LoadSynchronous());
+		Spray->NumCustomDataFloats = 1;
+		Spray->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Spray->SetCastShadow(false);
+		Spray->SetCanEverAffectNavigation(false);
+		Spray->SetMobility(EComponentMobility::Movable);
+		Spray->SetupAttachment(Dragon->GetRootComponent());
+		Spray->SetUsingAbsoluteLocation(true);
+		Spray->SetUsingAbsoluteRotation(true);
+		Spray->SetUsingAbsoluteScale(true);
+		Spray->RegisterComponent();
+		Spray->SetWorldTransform(FTransform::Identity);
+		Dragon->AddInstanceComponent(Spray);
+
+		// Flame jet blobs, like the spray: world-space instanced spheres, glowing additive.
+		FireJet = NewObject<UInstancedStaticMeshComponent>(Dragon, TEXT("FireJet"));
+		FireJet->SetStaticMesh(SprayMesh.LoadSynchronous());
+		FireJet->SetMaterial(0, FireJetMaterial.LoadSynchronous());
+		FireJet->NumCustomDataFloats = 2;
+		FireJet->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		FireJet->SetCastShadow(false);
+		FireJet->SetCanEverAffectNavigation(false);
+		FireJet->SetMobility(EComponentMobility::Movable);
+		FireJet->SetupAttachment(Dragon->GetRootComponent());
+		FireJet->SetUsingAbsoluteLocation(true);
+		FireJet->SetUsingAbsoluteRotation(true);
+		FireJet->SetUsingAbsoluteScale(true);
+		FireJet->RegisterComponent();
+		FireJet->SetWorldTransform(FTransform::Identity);
+		Dragon->AddInstanceComponent(FireJet);
+
+		// The pack's flame effect sits fixed on the mesh root; it's moved to the mouth every frame while breathing.
+		TInlineComponentArray<UNiagaraComponent*> Effects(Dragon);
+		for (UNiagaraComponent* Fx : Effects)
+		{
+			if (Fx->GetName().Contains(TEXT("FireBreath")))
+			{
+				FireFX = Fx;
+				FireFX->SetUsingAbsoluteLocation(true);
+				FireFX->SetUsingAbsoluteRotation(true);
+				FireFX->SetUsingAbsoluteScale(true);
+				TArray<FNiagaraVariable> UserParams;
+				FireFX->GetOverrideParameters().GetUserParameters(UserParams);
+				for (const FNiagaraVariable& Var : UserParams)
+				{
+					UE_LOG(LogTemp, Log, TEXT("ScalebornFlightAnim: flame user parameter %s (%s)"), *Var.GetName().ToString(), *Var.GetType().GetName());
+				}
+			}
+		}
+
+		// The sea, for splash-downs: every water volume in the level.
+		for (TActorIterator<APhysicsVolume> It(GetWorld()); It; ++It)
+		{
+			if (It->bWaterVolume)
+			{
+				WaterVolumes.Add(*It);
+			}
+		}
+	}
+	// Load everything a take-off needs now, so the first take-off doesn't hitch on loading.
+	for (const TSoftObjectPtr<UAnimSequence>* Soft : { &HoverAnim, &FlyAnim, &FastFlyAnim, &WaterTakeOffAnim, &LandTakeOffAnim, &GroundLandAnim, &LandReachAnim,
+		&FireStartAnim, &FireLoopAnim, &FireEndAnim })
+	{
+		Soft->LoadSynchronous();
+	}
+}
+
+bool UScalebornFlightAnimComponent::TryTakeOff()
+{
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	UCharacterMovementComponent* Move = Dragon ? Dragon->GetCharacterMovement() : nullptr;
+	if (!Move || Phase != EPhase::None)
+	{
+		return false;
+	}
+	if (MeshBaseRelative.Equals(FTransform::Identity))
+	{
+		MeshBaseRelative = Dragon->GetMesh()->GetRelativeTransform();
+	}
+	StopFire();
+
+	if (Move->IsSwimming())
+	{
+		// Out of the water: flying straight away, a strong-flapping climb, and a barrel roll on the way up.
+		Move->SetMovementMode(MOVE_Flying);
+		Phase = EPhase::WaterClimb;
+		PhaseTime = 0.f;
+		PlayClip(3, WaterTakeOffAnim, 100000);
+		// Where the sea is: the top of the swim volume, less the gap to the visible water surface.
+		const APhysicsVolume* Water = Move->GetPhysicsVolume();
+		SurfaceZ = Water && Water->bWaterVolume ? Water->GetComponentsBoundingBox().Max.Z - SurfaceBelowVolumeTop
+		                                        : Dragon->GetActorLocation().Z;
+		BreachLeft = BreachTime;
+		BreachRate = BreachDrops / BreachTime;
+		bLandingSplash = false;
+		DripLeft = 0.f;
+		PrevRoll = 0.f;
+		return true;
+	}
+	if (Move->IsMovingOnGround())
+	{
+		// From the ground: the pack's take-off clip, crouch and leap on the ground, then the climb.
+		Phase = EPhase::LandWindup;
+		PhaseTime = 0.f;
+		Move->StopMovementImmediately();
+		PlayClip(3, LandTakeOffAnim, 1);
+		return true;
+	}
+	return false;
+}
+
+void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	UCharacterMovementComponent* Move = Dragon ? Dragon->GetCharacterMovement() : nullptr;
+	if (!Move)
+	{
+		return;
+	}
+	PhaseTime += DeltaTime;
+	TickSpray(DeltaTime);
+	UpdateFlame(DeltaTime);
+	TickFlames(DeltaTime);
+
+	switch (Phase)
+	{
+	case EPhase::LandWindup:
+		// Crouch and leap happen in the clip with the body on the ground: the legs really drive off it.
+		// The take-off clip lifts the body about 2 m above its feet by its peak; flight clips carry the body at
+		// that same height, so the capsule can start climbing there without the body jumping.
+		Move->Velocity.X = 0.f;
+		Move->Velocity.Y = 0.f;
+		if (PhaseTime >= LandLiftDelay)
+		{
+			Move->SetMovementMode(MOVE_Flying);
+			Phase = EPhase::LandClimb;
+			PhaseTime = 0.f;
+		}
+		return;
+
+	case EPhase::LandClimb:
+	{
+		// Carry on from the leap (it's still rising) behind the wing beats, a little forward, easing into a hover.
+		const float A = FMath::Clamp(PhaseTime / LandClimbTime, 0.f, 1.f);
+		Move->Velocity.Z = FMath::Lerp(LandLeapSpeed, 0.f, A) + LandClimbSpeed * FMath::Sin(PI * A);
+		const FVector Fwd = Dragon->GetActorForwardVector() * LandForwardSpeed * (1.f - A);
+		Move->Velocity.X = Fwd.X;
+		Move->Velocity.Y = Fwd.Y;
+		if (A >= 1.f)
+		{
+			FinishTakeOff();   // hand over to the tucked flapping clips (blends out the take-off clip)
+		}
+		return;
+	}
+
+	case EPhase::WaterClimb:
+	{
+		const float A = FMath::Clamp(PhaseTime / WaterClimbTime, 0.f, 1.f);
+		Move->Velocity.Z = WaterClimbSpeed * (1.f - A * A);
+		// Nose swings up to the sky as it leaves the water, corkscrews about its own body while climbing,
+		// then levels out at the top.
+		const float Pitch = PitchUpDegrees * SmoothStep(A / 0.22f) * (1.f - SmoothStep((A - 0.72f) / 0.28f));
+		ApplyRoll(RollDegrees * SmoothStep((A - 0.1f) / 0.62f), Pitch);
+		const float RollRate = DeltaTime > 0.f ? FMath::DegreesToRadians(RollAngle - PrevRoll) / DeltaTime : 0.f;
+		PrevRoll = RollAngle;
+		EmitBreach(DeltaTime);
+		// Water streams off from the start; the roll flings it hardest at its fastest.
+		EmitShakeOff(DeltaTime, RollRate, 0.35f + 0.65f * FMath::Clamp(FMath::Abs(RollRate) / 7.f, 0.f, 1.f));
+		if (A >= 1.f)
+		{
+			ApplyRoll(0.f, 0.f);
+			DripLeft = DripTime;   // a few drips keep falling after the roll
+			FinishTakeOff();
+		}
+		return;
+	}
+
+	case EPhase::WaterLand:
+	{
+		// Splash spreads out while the body settles level in the water.
+		EmitBreach(DeltaTime);
+		const float A = FMath::Clamp(PhaseTime / WaterLandTime, 0.f, 1.f);
+		ApplyRoll(0.f, LandPitchStart * (1.f - SmoothStep(A)));
+		// Settle in gently: no faster than the splash-down speed while dropping in, then the water soaks it up.
+		if (!Move->IsSwimming())
+		{
+			Move->Velocity.Z = FMath::Max(Move->Velocity.Z, LandSinkSpeed);
+		}
+		else
+		{
+			// Water drag: kills the plunge, then lets buoyancy ease it to its floating depth without bobbing deep.
+			Move->Velocity.Z = FMath::FInterpTo(Move->Velocity.Z, 0.f, DeltaTime, Move->Velocity.Z < 0.f ? 8.f : 3.f);
+		}
+		if (A >= 1.f && Move->IsSwimming() && PhaseTime >= WaterSettleTime)
+		{
+			Phase = EPhase::None;
+			PhaseTime = 0.f;
+		}
+		return;
+	}
+
+	case EPhase::GroundLand:
+	{
+		// Level the body while the clip drops onto the feet; hand back to the anim blueprint as the clip ends.
+		ApplyRoll(0.f, LandPitchStart * (1.f - SmoothStep(PhaseTime / 0.35f)));
+		Move->Velocity.X = 0.f;
+		Move->Velocity.Y = 0.f;
+		const UAnimSequence* Seq = GroundLandAnim.Get();
+		if (PhaseTime >= (Seq ? Seq->GetPlayLength() : 2.f) - GroundTouchClipTime - BlendTime)
+		{
+			Phase = EPhase::None;
+			PhaseTime = 0.f;
+		}
+		return;
+	}
+
+	case EPhase::None:
+	default:
+		if (DripLeft > 0.f)
+		{
+			DripLeft -= DeltaTime;
+			EmitShakeOff(DeltaTime, 0.f, 0.12f * FMath::Clamp(DripLeft / DripTime, 0.f, 1.f));
+		}
+		if (Move->IsFlying() && TickFlightOverWater(DeltaTime))
+		{
+			return;   // just touched down in the sea
+		}
+		if (Move->IsSwimming())
+		{
+			TickFloat(DeltaTime);
+		}
+		if (TickFire(DeltaTime))
+		{
+			return;   // the fire clips own the slot
+		}
+		TickFlapping();
+		return;
+	}
+}
+
+bool UScalebornFlightAnimComponent::TickFire(float DeltaTime)
+{
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	const UCharacterMovementComponent* Move = Dragon->GetCharacterMovement();
+	const APlayerController* PC = Cast<APlayerController>(Dragon->GetController());
+	const bool bKeyDown = Move->IsFlying() && PC
+		&& (PC->IsInputKeyDown(EKeys::G) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Right));
+	// A release only counts once it lasts a moment, so a one-frame dropout doesn't cut the breath short.
+	FireReleaseTime = bKeyDown ? 0.f : FireReleaseTime + DeltaTime;
+	const bool bHeld = Move->IsFlying() && (bKeyDown || (FireState != EFire::Off && FireReleaseTime < FireReleaseGrace));
+	// Breathing fire, the dragon slows to a glide: the flame is simulated in world space, so at full speed the
+	// dragon would fly through its own fire.
+	UCharacterMovementComponent* MoveRW = Dragon->GetCharacterMovement();
+	if (FireState != EFire::Off && Move->IsFlying())
+	{
+		if (SavedMaxFlySpeed < 0.f)
+		{
+			SavedMaxFlySpeed = MoveRW->MaxFlySpeed;
+		}
+		// Ease the top speed down so it brakes smoothly instead of stopping dead.
+		MoveRW->MaxFlySpeed = FMath::FInterpTo(MoveRW->MaxFlySpeed, FireMaxSpeed, DeltaTime, 3.f);
+	}
+	else if (SavedMaxFlySpeed >= 0.f)
+	{
+		MoveRW->MaxFlySpeed = SavedMaxFlySpeed;
+		SavedMaxFlySpeed = -1.f;
+	}
+	auto Length = [](const TSoftObjectPtr<UAnimSequence>& Soft)
+	{
+		const UAnimSequence* Seq = Soft.Get();
+		return Seq ? Seq->GetPlayLength() : 1.f;
+	};
+	FireTime += DeltaTime;
+
+	switch (FireState)
+	{
+	case EFire::Off:
+		if (!bHeld)
+		{
+			return false;
+		}
+		FireState = EFire::Starting;
+		FireTime = 0.f;
+		PlayClip(5, FireStartAnim, 1);
+		return true;
+
+	case EFire::Starting:
+		if (!bHeld)
+		{
+			BeginFireEnd();
+			return true;
+		}
+		if (FireTime >= FireIgniteTime)
+		{
+			SetFlame(true);
+		}
+		if (FireTime >= Length(FireStartAnim) - BlendTime)
+		{
+			FireState = EFire::Looping;
+			FireTime = 0.f;
+			PlayClip(6, FireLoopAnim, 100000);
+		}
+		return true;
+
+	case EFire::Looping:
+		if (!bHeld)
+		{
+			BeginFireEnd();
+		}
+		return true;
+
+	case EFire::Ending:
+	default:
+		if (FireTime >= Length(FireEndAnim) - BlendTime || !Move->IsFlying())
+		{
+			FireState = EFire::Off;
+			ActiveClip = -1;   // back to the speed-matched flapping clip
+			return false;
+		}
+		return true;
+	}
+}
+
+void UScalebornFlightAnimComponent::BeginFireEnd()
+{
+	FireState = EFire::Ending;
+	FireTime = 0.f;
+	SetFlame(false);
+	PlayClip(7, FireEndAnim, 1);
+}
+
+void UScalebornFlightAnimComponent::StopFire()
+{
+	FireState = EFire::Off;
+	SetFlame(false);
+	if (SavedMaxFlySpeed >= 0.f)
+	{
+		if (ACharacter* Dragon = Cast<ACharacter>(GetOwner()))
+		{
+			Dragon->GetCharacterMovement()->MaxFlySpeed = SavedMaxFlySpeed;
+		}
+		SavedMaxFlySpeed = -1.f;
+	}
+}
+
+bool UScalebornFlightAnimComponent::IsFlameOn() const
+{
+	return bFlameOn;
+}
+
+void UScalebornFlightAnimComponent::SetFlame(bool bOn)
+{
+	// Tracked here: a deactivated Niagara component still reports active while its last flames burn out,
+	// which would stop a quick re-press from relighting it.
+	if (!FireFX || bFlameOn == bOn)
+	{
+		return;
+	}
+	bFlameOn = bOn;
+	if (bOn)
+	{
+		UpdateFlame(0.f);
+		FireFX->Activate(true);
+	}
+	else
+	{
+		FireFX->Deactivate();   // stop emitting; flames already out finish burning
+	}
+}
+
+void UScalebornFlightAnimComponent::UpdateFlame(float DeltaTime)
+{
+	// Keep the flame at the mouth, shooting where the open jaws point, and stream the flame jet from there.
+	if (!bFlameOn)
+	{
+		return;
+	}
+	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	const USkeletalMeshComponent* Mesh = Dragon->GetMesh();
+	// The tongue runs along the inside of the jaw, so it points where the open mouth faces.
+	const FVector Root = Mesh->GetBoneLocation(TEXT("DEF-tongue_01"));
+	const FVector Tip = Mesh->GetBoneLocation(TEXT("DEF-tongue_04"));
+	const FVector Dir = (Tip - Root).GetSafeNormal();
+	const FVector Mouth = Tip + Dir * MouthForward - FVector::UpVector * MouthDown;
+	MouthPos = Mouth;
+	MouthDir = Dir;
+	TickFireHits(DeltaTime);
+	if (FireFX)
+	{
+		FireFX->SetWorldScale3D(FVector(FireScale));
+		FireFX->SetWorldLocationAndRotation(Mouth, (FRotationMatrix::MakeFromX(Dir).Rotator().Quaternion() * FireRotationOffset.Quaternion()));
+	}
+
+	// Each blob leaves with the dragon's own speed, so the fire stays ahead of it however fast it flies.
+	const FVector BodyVel = Dragon->GetCharacterMovement()->Velocity;
+	float Count = FireJetRate * DeltaTime + FlameCarry;
+	for (; Count >= 1.f; Count -= 1.f)
+	{
+		FFlame& F = Flames.AddDefaulted_GetRef();
+		const FVector Aim = FMath::VRandCone(Dir, FMath::DegreesToRadians(FireJetSpread));
+		F.Pos = Mouth + Dir * FMath::FRandRange(0.f, 40.f) + FMath::VRand() * 8.f;
+		F.Vel = Aim * FireJetSpeed * FMath::FRandRange(0.85f, 1.1f) + BodyVel;
+		F.Life = FireJetLife * FMath::FRandRange(0.8f, 1.15f);
+	}
+	FlameCarry = Count;
+}
+
+void UScalebornFlightAnimComponent::TickFireHits(float DeltaTime)
+{
+	// What the flame touches: trace a fat sphere down the flame's reach a few times a second.
+	FireHitClock += DeltaTime;
+	if (FireHitClock < FireHitInterval)
+	{
+		return;
+	}
+	const float Interval = FireHitClock;
+	FireHitClock = 0.f;
+
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	AController* Instigator = Dragon->GetController();
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornDragonFire), false, Dragon);
+	// Never burn the dragon's own rider, her gear, or anything else riding on it.
+	TArray<AActor*> Riding;
+	Dragon->GetAttachedActors(Riding, true, true);
+	Query.AddIgnoredActors(Riding);
+	FCollisionObjectQueryParams Objects;
+	Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+	Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+	Objects.AddObjectTypesToQuery(ECC_Pawn);
+	Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
+	Objects.AddObjectTypesToQuery(ECC_Destructible);
+
+	TArray<FHitResult> Hits;
+	GetWorld()->SweepMultiByObjectType(Hits, MouthPos, MouthPos + MouthDir * FireReach, FQuat::Identity, Objects,
+		FCollisionShape::MakeSphere(FireHitRadius), Query);
+	Hits.Sort([](const FHitResult& A, const FHitResult& B) { return A.Distance < B.Distance; });
+
+	TSet<AActor*> Done;
+	for (const FHitResult& Hit : Hits)
+	{
+		AActor* Actor = Hit.GetActor();
+		const UPrimitiveComponent* Part = Hit.GetComponent();
+		if (!Actor || !Part || Done.Contains(Actor) || Actor->FindComponentByClass<UScalebornFlightAnimComponent>())
+		{
+			continue;
+		}
+		Done.Add(Actor);
+		if (Actor->GetClass()->GetName().Contains(TEXT("Water")))
+		{
+			break;   // the sea puts the flame out
+		}
+		UGameplayStatics::ApplyDamage(Actor, FireDamagePerSecond * Interval, Instigator, Dragon, UScalebornFireDamage::StaticClass());
+
+		// Small things burn whole; ground, cliffs and buildings catch fire where the flame struck, and stop it there.
+		const FVector ImpactPoint = Hit.bStartPenetrating ? Part->Bounds.Origin : FVector(Hit.ImpactPoint);
+		if (Part->Bounds.SphereRadius <= MaxIgniteRadius)
+		{
+			UScalebornBurningComponent::Ignite(Actor, Dragon, Instigator, BurnTime);
+		}
+		else
+		{
+			UScalebornBurningComponent::IgnitePatch(GetWorld(), ImpactPoint, Dragon, Instigator, BurnTime);
+			break;
+		}
+	}
+}
+
+void UScalebornFlightAnimComponent::TickFlames(float DeltaTime)
+{
+	if (!FireJet || (Flames.IsEmpty() && FireJet->GetInstanceCount() == 0))
+	{
+		return;
+	}
+	for (int32 i = Flames.Num() - 1; i >= 0; --i)
+	{
+		FFlame& F = Flames[i];
+		F.Age += DeltaTime;
+		F.Vel *= FMath::Max(0.f, 1.f - 1.6f * DeltaTime);   // air slows the flame front
+		F.Vel.Z += 250.f * DeltaTime;                        // hot gas rises
+		F.Pos += F.Vel * DeltaTime;
+		if (F.Age >= F.Life)
+		{
+			Flames.RemoveAtSwap(i, EAllowShrinking::No);
+		}
+	}
+	TArray<FTransform> Xf;
+	Xf.Reserve(Flames.Num());
+	for (const FFlame& F : Flames)
+	{
+		// Tight and white-hot at the jaws, swelling and cooling to violet as it burns out.
+		const float T = F.Age / F.Life;
+		const float Size = FMath::Lerp(0.18f, 1.6f, FMath::Sqrt(T));
+		const float Stretch = 1.f + FMath::Clamp(F.Vel.Size() / 2500.f, 0.f, 1.f);
+		const FQuat Rot = FRotationMatrix::MakeFromZ(F.Vel.GetSafeNormal(UE_KINDA_SMALL_NUMBER, FVector::UpVector)).ToQuat();
+		Xf.Emplace(Rot, F.Pos, FVector(Size, Size, Size * Stretch));
+	}
+	FireJet->ClearInstances();
+	if (Xf.Num() > 0)
+	{
+		FireJet->AddInstances(Xf, /*bShouldReturnIndices*/ false, /*bWorldSpace*/ true);
+		for (int32 i = 0; i < Flames.Num(); ++i)
+		{
+			const float T = Flames[i].Age / Flames[i].Life;
+			const float Bright = FMath::Clamp(T / 0.06f, 0.f, 1.f) * (1.f - SmoothStep((T - 0.45f) / 0.55f));
+			FireJet->SetCustomDataValue(i, 0, Bright * 0.55f, false);
+			FireJet->SetCustomDataValue(i, 1, 1.f - T, false);
+		}
+		FireJet->MarkRenderStateDirty();
+	}
+}
+
+void UScalebornFlightAnimComponent::TickFloat(float DeltaTime)
+{
+	// Unreal's buoyancy lets the dragon bob slowly between its back showing and only its head showing. Hold it
+	// at a float line instead (back and folded wings above the water), easing towards it so it still rides gently.
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	UCharacterMovementComponent* Move = Dragon->GetCharacterMovement();
+	float WaterZ = 0.f;
+	if (!WaterSurfaceBelow(Dragon->GetActorLocation(), WaterZ))
+	{
+		return;
+	}
+	const float Target = WaterZ - FloatDepth;
+	const float WantVz = FMath::Clamp((Target - Dragon->GetActorLocation().Z) * 2.5f, -250.f, 250.f);
+	Move->Velocity.Z = FMath::FInterpTo(Move->Velocity.Z, WantVz, DeltaTime, 4.f);
+}
+
+void UScalebornFlightAnimComponent::TickVerticalInput()
+{
+	// The pack's flight controls only move on the flat; add climb and dive for the player flying the dragon.
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	const APlayerController* PC = Dragon ? Cast<APlayerController>(Dragon->GetController()) : nullptr;
+	if (!PC)
+	{
+		return;
+	}
+	float Vertical = 0.f;
+	if (PC->IsInputKeyDown(EKeys::SpaceBar) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Bottom))
+	{
+		Vertical += 1.f;
+	}
+	if (PC->IsInputKeyDown(EKeys::LeftControl) || PC->IsInputKeyDown(EKeys::C) || PC->IsInputKeyDown(EKeys::Gamepad_RightShoulder))
+	{
+		Vertical -= 1.f;
+	}
+	if (Vertical != 0.f)
+	{
+		Dragon->AddMovementInput(FVector::UpVector, Vertical);
+	}
+}
+
+bool UScalebornFlightAnimComponent::WaterSurfaceBelow(const FVector& Location, float& OutSurfaceZ) const
+{
+	for (const TWeakObjectPtr<APhysicsVolume>& Weak : WaterVolumes)
+	{
+		const APhysicsVolume* Volume = Weak.Get();
+		if (!Volume)
+		{
+			continue;
+		}
+		const FBox Box = Volume->GetComponentsBoundingBox();
+		if (Location.X >= Box.Min.X && Location.X <= Box.Max.X && Location.Y >= Box.Min.Y && Location.Y <= Box.Max.Y
+			&& Location.Z >= Box.Min.Z)
+		{
+			OutSurfaceZ = Box.Max.Z - SurfaceBelowVolumeTop;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UScalebornFlightAnimComponent::TickFlightOverWater(float DeltaTime)
+{
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	UCharacterMovementComponent* Move = Dragon->GetCharacterMovement();
+	TickVerticalInput();
+
+	// Coming down: rear back into a flare, then splash down when the belly meets the water, or, over land,
+	// land like a bird (see below).
+	float TargetPitch = 0.f;
+	const FVector Loc = Dragon->GetActorLocation();
+	float WaterZ = 0.f, GroundZ = 0.f;
+	const bool bWater = WaterSurfaceBelow(Loc, WaterZ);
+	const bool bGround = GroundBelow(Loc, GroundZ);
+	const bool bOverWater = bWater && (!bGround || WaterZ >= GroundZ - 5.f);
+	const float Bottom = Loc.Z - Dragon->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const bool bWasFlaring = bGroundFlare;
+	bGroundFlare = false;
+	if (bOverWater)
+	{
+		const float Height = Bottom - WaterZ;
+		if (Height <= 0.f && Move->Velocity.Z < 0.f)
+		{
+			StartWaterLanding(WaterZ);
+			return true;
+		}
+		if (Move->Velocity.Z < -150.f && Height < FlareHeight)
+		{
+			// Rearing back brakes the dive: the closer to touching down, the slower it may sink.
+			const float Near = FMath::Clamp(1.f - Height / FlareHeight, 0.f, 1.f);
+			TargetPitch = FlarePitch * Near;
+			Move->Velocity.Z = FMath::Max(Move->Velocity.Z, -FMath::Lerp(1500.f, 550.f, Near));
+		}
+	}
+	else if (bGround)
+	{
+		// Like a bird: rear up steeply, brake with the wings, reach down with the legs, and set down when the
+		// hind feet touch. Once flaring it keeps flaring (unless it climbs away), so it doesn't flicker.
+		const float Height = Bottom - GroundZ;
+		const bool bDescending = Move->Velocity.Z < (bWasFlaring ? 50.f : -150.f);
+		if (bDescending && Height < GroundFlareHeight)
+		{
+			bGroundFlare = true;
+			const float Near = FMath::Clamp(1.f - Height / GroundFlareHeight, 0.f, 1.f);
+			TargetPitch = GroundFlarePitch * FMath::Min(1.f, Near * 2.f);
+			// The wing beats shed the speed: sink rate eases to a gentle settle, forward speed bleeds off.
+			Move->Velocity.Z = FMath::Max(Move->Velocity.Z, -FMath::Lerp(900.f, GroundTouchSinkSpeed, Near));
+			const float Brake = FMath::Max(0.f, 1.f - 2.5f * DeltaTime);
+			Move->Velocity.X *= Brake;
+			Move->Velocity.Y *= Brake;
+			// Touch down when the lowest hind toe reaches the ground, or, as a backstop, when the capsule is resting
+			// on it (flying mode stops it a little above the floor, so allow a margin).
+			const USkeletalMeshComponent* Mesh = Dragon->GetMesh();
+			const float Toe = FMath::Min(Mesh->GetBoneLocation(TEXT("DEF-toe_L")).Z, Mesh->GetBoneLocation(TEXT("DEF-toe_R")).Z);
+			if (Toe - GroundZ <= 15.f || Height <= 20.f)
+			{
+				StartGroundLanding(GroundZ);
+				return true;
+			}
+		}
+	}
+	const float NewPitch = FMath::FInterpTo(PitchAngle, TargetPitch, DeltaTime, bGroundFlare ? 3.5f : 6.f);
+	if (!FMath::IsNearlyEqual(NewPitch, PitchAngle, 0.01f))
+	{
+		ApplyRoll(0.f, NewPitch);
+	}
+	return false;
+}
+
+bool UScalebornFlightAnimComponent::GroundBelow(const FVector& Location, float& OutGroundZ) const
+{
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ScalebornGroundBelow), false, GetOwner());
+	const FVector End = Location - FVector(0.f, 0.f, GroundTraceLength);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Location, End, ECC_Visibility, Params))
+	{
+		OutGroundZ = Hit.ImpactPoint.Z;
+		return true;
+	}
+	return false;
+}
+
+void UScalebornFlightAnimComponent::StartGroundLanding(float GroundZ)
+{
+	// The landing clip begins with the body hovering GroundLandLift above where its feet will land, so put the
+	// capsule on the ground now: the clip keeps the body where it was, then drops it onto its feet.
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	UCharacterMovementComponent* Move = Dragon->GetCharacterMovement();
+	StopFire();
+	Phase = EPhase::GroundLand;
+	PhaseTime = 0.f;
+	LandPitchStart = PitchAngle;
+	FVector Loc = Dragon->GetActorLocation();
+	Loc.Z = GroundZ + Dragon->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.f;
+	Dragon->SetActorLocation(Loc, /*bSweep*/ true);
+	Move->StopMovementImmediately();
+	Move->SetMovementMode(MOVE_Walking);
+	bGroundFlare = false;
+	// From the moment the pack's landing clip puts its feet down: the knees take the weight, the body dips and
+	// recovers, while the body levels out from its reared-up flare (rear feet first, then the front).
+	PlayClip(4, GroundLandAnim, 1, GroundTouchClipTime);
+}
+
+void UScalebornFlightAnimComponent::StartWaterLanding(float WaterZ)
+{
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	UCharacterMovementComponent* Move = Dragon->GetCharacterMovement();
+	StopFire();
+	Phase = EPhase::WaterLand;
+	PhaseTime = 0.f;
+	LandPitchStart = PitchAngle;
+	SurfaceZ = WaterZ;
+
+	// The water brakes it hard and it ducks under before floating back up.
+	Move->Velocity.X *= 0.35f;
+	Move->Velocity.Y *= 0.35f;
+	Move->Velocity.Z = LandSinkSpeed;
+	// Swimming if the body is already in the water volume; otherwise it falls the last bit and the volume
+	// switches it to swimming.
+	const APhysicsVolume* Volume = Move->GetPhysicsVolume();
+	Move->SetMovementMode(Volume && Volume->bWaterVolume ? MOVE_Swimming : MOVE_Falling);
+	StopClip();
+
+	BreachLeft = LandSplashTime;
+	BreachRate = LandSplashDrops / LandSplashTime;
+	bLandingSplash = true;
+	BreachCarry = 0.f;
+}
+
+void UScalebornFlightAnimComponent::FinishTakeOff()
+{
+	Phase = EPhase::None;
+	PhaseTime = 0.f;
+	ActiveClip = -1;    // let TickFlapping pick the speed-matched clip (blends from the take-off clip)
+	TickFlapping();
+}
+
+void UScalebornFlightAnimComponent::ApplyRoll(float Degrees, float PitchDegrees)
+{
+	// Turn the mesh (not the capsule) about the actor origin (its body centre): roll about the body's long axis,
+	// then pitch that axis nose-up.
+	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	USkeletalMeshComponent* Mesh = Dragon ? Dragon->GetMesh() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	RollAngle = Degrees;
+	PitchAngle = PitchDegrees;
+	const FQuat Roll(FVector::ForwardVector, FMath::DegreesToRadians(Degrees));
+	const FQuat Turn = FRotator(PitchDegrees, 0.f, 0.f).Quaternion() * Roll;
+	FTransform T = MeshBaseRelative;
+	T.SetRotation(Turn * MeshBaseRelative.GetRotation());
+	T.SetLocation(Turn.RotateVector(MeshBaseRelative.GetLocation()));
+	Mesh->SetRelativeTransform(T);
+}
+
+void UScalebornFlightAnimComponent::TickFlapping()
+{
+	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	const UCharacterMovementComponent* Move = Dragon ? Dragon->GetCharacterMovement() : nullptr;
+	if (!Move || !Move->IsFlying())
+	{
+		StopClip();
+		return;
+	}
+	// Pick a clip by speed, with a little hysteresis so it doesn't flicker at the thresholds.
+	const float Speed = Move->Velocity.Size();
+	const float Margin = 100.f;
+	int32 Want = 0;
+	if (Speed > FastSpeed + (ActiveClip == 2 ? -Margin : Margin)) Want = 2;
+	else if (Speed > FlySpeed + (ActiveClip == 1 || ActiveClip == 2 ? -Margin : Margin)) Want = 1;
+
+	UAnimInstance* Anim = Dragon->GetMesh() ? Dragon->GetMesh()->GetAnimInstance() : nullptr;
+	const bool bStillPlaying = Anim && ActiveMontage && Anim->Montage_IsPlaying(ActiveMontage);
+	if (bGroundFlare)
+	{
+		Want = 8;   // landing: braking beats with the legs reaching for the ground
+	}
+	if (Want != ActiveClip || !bStillPlaying)
+	{
+		PlayClip(Want, Want == 8 ? LandReachAnim : (Want == 2 ? FastFlyAnim : (Want == 1 ? FlyAnim : HoverAnim)), 100000);
+	}
+}
+
+void UScalebornFlightAnimComponent::PlayClip(int32 ClipId, const TSoftObjectPtr<UAnimSequence>& Soft, int32 Loops, float StartAt)
+{
+	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	UAnimInstance* Anim = Dragon && Dragon->GetMesh() ? Dragon->GetMesh()->GetAnimInstance() : nullptr;
+	UAnimSequence* Seq = Soft.LoadSynchronous();
+	if (!Anim || !Seq)
+	{
+		return;
+	}
+	// A dynamic montage in the slot blends out whatever was playing there (the previous clip) by itself.
+	ActiveMontage = Anim->PlaySlotAnimationAsDynamicMontage(Seq, SlotName, BlendTime, BlendTime, 1.f, Loops, -1.f, StartAt);
+	ActiveClip = ActiveMontage ? ClipId : -1;
+}
+
+void UScalebornFlightAnimComponent::StopClip()
+{
+	if (ActiveClip < 0)
+	{
+		return;
+	}
+	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	if (UAnimInstance* Anim = Dragon && Dragon->GetMesh() ? Dragon->GetMesh()->GetAnimInstance() : nullptr)
+	{
+		if (ActiveMontage)
+		{
+			Anim->Montage_Stop(BlendTime, ActiveMontage);
+		}
+	}
+	ActiveMontage = nullptr;
+	ActiveClip = -1;
+}
+
+void UScalebornFlightAnimComponent::AddDrop(const FVector& Pos, const FVector& Vel, bool bMist)
+{
+	if (Drops.Num() >= MaxDrops)
+	{
+		return;
+	}
+	FDrop& D = Drops.AddDefaulted_GetRef();
+	D.Pos = Pos;
+	D.Vel = Vel;
+	D.bMist = bMist;
+	D.Life = bMist ? FMath::FRandRange(0.9f, 1.6f) : FMath::FRandRange(0.9f, 1.7f);
+	// Mostly small droplets, a few big ones.
+	D.Size = bMist ? FMath::FRandRange(0.8f, 1.8f) : FMath::Lerp(DropSizeMin, DropSizeMax, FMath::Pow(FMath::FRand(), 2.f));
+}
+
+void UScalebornFlightAnimComponent::EmitBreach(float DeltaTime)
+{
+	// A ring of water thrown up around the body as it bursts through the surface.
+	if (BreachLeft <= 0.f)
+	{
+		return;
+	}
+	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	const float Step = FMath::Min(DeltaTime, BreachLeft);
+	BreachLeft -= DeltaTime;
+	const FVector Extent = Dragon->GetMesh()->Bounds.BoxExtent;
+	const float Radius = FMath::Max(150.f, 0.55f * FMath::Max(Extent.X, Extent.Y));
+	const FVector Centre(Dragon->GetActorLocation().X, Dragon->GetActorLocation().Y, SurfaceZ);
+	float Count = BreachRate * Step + BreachCarry;
+	for (; Count >= 1.f; Count -= 1.f)
+	{
+		const float Angle = FMath::FRandRange(0.f, 2.f * PI);
+		const FVector Out(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
+		const bool bMist = FMath::FRand() < 0.1f;
+		if (bLandingSplash)
+		{
+			// Splash-down: a crown of water thrown outward from round the body.
+			const float R = Radius * FMath::FRandRange(0.5f, 1.15f);
+			const float Up = bMist ? FMath::FRandRange(200.f, 500.f) : FMath::FRandRange(400.f, 1400.f);
+			AddDrop(Centre + Out * R, Out * FMath::FRandRange(350.f, 1100.f) + FVector(0.f, 0.f, Up), bMist);
+			continue;
+		}
+		const float R = Radius * FMath::Sqrt(FMath::FRandRange(0.1f, 1.f));
+		const float Up = bMist ? FMath::FRandRange(250.f, 600.f) : FMath::FRandRange(600.f, 1700.f) * (1.15f - 0.5f * R / Radius);
+		AddDrop(Centre + Out * R, Out * FMath::FRandRange(150.f, 550.f) + FVector(0.f, 0.f, Up), bMist);
+	}
+	BreachCarry = Count;
+}
+
+void UScalebornFlightAnimComponent::EmitShakeOff(float DeltaTime, float RollRate, float Strength)
+{
+	// Water flung off the body: each droplet leaves a bone with the body's speed plus the roll's spin at that point.
+	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	const USkeletalMeshComponent* Mesh = Dragon ? Dragon->GetMesh() : nullptr;
+	if (!Mesh || FlingBones.IsEmpty() || Strength <= 0.f)
+	{
+		return;
+	}
+	// The roll axis is the body's long axis, pitched up with the nose.
+	const FVector Axis = Dragon->GetActorQuat().RotateVector(FRotator(PitchAngle, 0.f, 0.f).Vector());
+	const FVector Origin = Dragon->GetActorLocation();
+	const FVector BodyVel = Dragon->GetCharacterMovement()->Velocity;
+	float Count = ShakeOffRate * Strength * DeltaTime + EmitCarry;
+	for (; Count >= 1.f; Count -= 1.f)
+	{
+		const FVector Pos = Mesh->GetBoneLocation(FlingBones[FMath::RandHelper(FlingBones.Num())]) + FMath::VRand() * FMath::FRandRange(0.f, 40.f);
+		FVector Arm = Pos - Origin;
+		Arm -= Axis * FVector::DotProduct(Arm, Axis);           // lever arm, perpendicular to the roll axis
+		const FVector Spin = FVector::CrossProduct(Axis, Arm) * RollRate;
+		const FVector Fling = Arm.GetSafeNormal() * FMath::FRandRange(150.f, 500.f);
+		const bool bMist = FMath::FRand() < 0.03f;
+		AddDrop(Pos, BodyVel * 0.55f + Spin * 0.8f + Fling + FMath::VRand() * 150.f, bMist);
+	}
+	EmitCarry = Count;
+}
+
+void UScalebornFlightAnimComponent::TickSpray(float DeltaTime)
+{
+	if (!Spray || (Drops.IsEmpty() && Spray->GetInstanceCount() == 0))
+	{
+		return;
+	}
+	for (int32 i = Drops.Num() - 1; i >= 0; --i)
+	{
+		FDrop& D = Drops[i];
+		D.Age += DeltaTime;
+		const float Gravity = D.bMist ? 120.f : 980.f;
+		const float Drag = D.bMist ? 2.2f : 0.35f;
+		D.Vel.Z -= Gravity * DeltaTime;
+		D.Vel *= FMath::Max(0.f, 1.f - Drag * DeltaTime);
+		D.Pos += D.Vel * DeltaTime;
+		const bool bBackInSea = !D.bMist && D.Vel.Z < 0.f && D.Pos.Z < SurfaceZ - 10.f;
+		if (D.Age >= D.Life || bBackInSea)
+		{
+			Drops.RemoveAtSwap(i, EAllowShrinking::No);
+		}
+	}
+
+	TArray<FTransform> Xf;
+	TArray<float> Alpha;
+	Xf.Reserve(Drops.Num());
+	Alpha.Reserve(Drops.Num());
+	for (const FDrop& D : Drops)
+	{
+		const float T = D.Age / D.Life;
+		if (D.bMist)
+		{
+			// Mist puffs swell and thin out.
+			Xf.Emplace(FQuat::Identity, D.Pos, FVector(D.Size * (0.6f + 0.8f * T)));
+			Alpha.Add(0.07f * (1.f - T) * FMath::Clamp(T * 8.f, 0.f, 1.f));
+		}
+		else
+		{
+			// Droplets stretch along their motion and fade over the last third of their life.
+			const float Stretch = FMath::Clamp(1.f + D.Vel.Size() / 500.f, 1.f, 5.f);
+			const FQuat Rot = FRotationMatrix::MakeFromZ(D.Vel.GetSafeNormal(UE_KINDA_SMALL_NUMBER, FVector::UpVector)).ToQuat();
+			Xf.Emplace(Rot, D.Pos, FVector(D.Size, D.Size, D.Size * Stretch));
+			Alpha.Add(0.95f * FMath::Clamp((1.f - T) * 3.f, 0.f, 1.f));
+		}
+	}
+	Spray->ClearInstances();
+	if (Xf.Num() > 0)
+	{
+		Spray->AddInstances(Xf, /*bShouldReturnIndices*/ false, /*bWorldSpace*/ true);
+		for (int32 i = 0; i < Alpha.Num(); ++i)
+		{
+			Spray->SetCustomDataValue(i, 0, Alpha[i], false);
+		}
+		Spray->MarkRenderStateDirty();
+	}
+}

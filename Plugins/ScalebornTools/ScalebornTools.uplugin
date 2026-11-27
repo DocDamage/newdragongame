@@ -1,0 +1,15 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.2",
+	"FriendlyName": "Scaleborn Tools",
+	"Description": "Editor scripting helpers for the Scaleborn asset pipeline (clothing setup from Python).",
+	"Category": "Scaleborn",
+	"CanContainContent": false,
+	"Modules": [
+		{ "Name": "ScalebornTools", "Type": "Editor", "LoadingPhase": "PostEngineInit" }
+	],
+	"Plugins": [
+		{ "Name": "ChaosCloth", "Enabled": true }
+	]
+}

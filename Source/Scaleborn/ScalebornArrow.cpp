@@ -1,0 +1,57 @@
+#include "ScalebornArrow.h"
+
+#include "Components/SphereComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "GameFramework/DamageType.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/ProjectileMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
+
+AScalebornArrow::AScalebornArrow()
+{
+	InitialLifeSpan = 8.f;
+	Collision = CreateDefaultSubobject<USphereComponent>(TEXT("ArrowTip"));
+	Collision->InitSphereRadius(2.f);
+	Collision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Collision->SetCollisionResponseToAllChannels(ECR_Ignore);
+	for (const ECollisionChannel Channel : {ECC_WorldStatic, ECC_WorldDynamic, ECC_Pawn, ECC_PhysicsBody})
+	{
+		Collision->SetCollisionResponseToChannel(Channel, ECR_Block);
+	}
+	SetRootComponent(Collision);
+	ArrowMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ArrowMesh"));
+	ArrowMesh->SetupAttachment(Collision);
+	ArrowMesh->SetRelativeLocation(FVector(-HalfLength, 0.f, -MeshHeight));
+	ArrowMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Movement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("ArrowFlight"));
+	Movement->SetUpdatedComponent(Collision);
+	Movement->ProjectileGravityScale = GravityScale;
+	Movement->bRotationFollowsVelocity = true;
+	Movement->OnProjectileStop.AddDynamic(this, &AScalebornArrow::OnArrowStopped);
+}
+
+void AScalebornArrow::Launch(UStaticMesh* Model, const FVector& Direction, AActor* Mount)
+{
+	Collision->IgnoreActorWhenMoving(GetOwner(), true);
+	if (Mount)
+	{
+		Collision->IgnoreActorWhenMoving(Mount, true);
+	}
+	ArrowMesh->SetStaticMesh(Model);
+	Movement->Velocity = Direction * Speed;
+}
+
+void AScalebornArrow::OnArrowStopped(const FHitResult& Hit)
+{
+	Collision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AActor* Target = Hit.GetActor();
+	if (Target && Target->CanBeDamaged() && (Target->IsA<APawn>() || Target->ActorHasTag(TEXT("ScalebornDamageable"))))
+	{
+		UGameplayStatics::ApplyPointDamage(Target, 32.f, GetActorForwardVector(), Hit,
+			GetInstigatorController(), this, UDamageType::StaticClass());
+	}
+	if (UPrimitiveComponent* Surface = Hit.GetComponent(); IsValid(Surface) && Surface->Mobility == EComponentMobility::Movable)
+	{
+		AttachToComponent(Surface, FAttachmentTransformRules::KeepWorldTransform, Hit.BoneName);
+	}
+}
