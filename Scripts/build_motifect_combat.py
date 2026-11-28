@@ -32,10 +32,15 @@ SEGMENTS = (
     ("DualDraw", dual, "Anim_EquipWeapon", 14, 40, 1.0),
     ("DualDrawSlash", dual, "Anim_Attack_02", 8, 31, 0.35),
 )
+FOLLOW_UP_KICKS = (
+    ("HighFrontKick", motifect, "tkd_front_kick_high", 6, 33, 0.65),
+    ("AxeKick", motifect, "tkd_axe_kick", 22, 53, 0.55),
+    ("Roundhouse", motifect, "muay_thai_roundhouse", 64, 95, 0.80),
+)
 
 
 def make_segment(name, folder, source_name, start, end, travel, mesh, *, output=None, sample_local=None,
-                 root_motion=True, preserve_root=False, should_retarget=True):
+                 root_motion=True, preserve_root=False, should_retarget=True, animated_feet=False):
     source = library_tools["require_asset"](f"{folder}/{source_name}")
     output = output or library_tools["MARTIAL_COMBAT_FOLDER"]
     path = f"{output}/{name}"
@@ -89,6 +94,8 @@ def make_segment(name, folder, source_name, start, end, travel, mesh, *, output=
     unreal.AnimationLibrary.set_root_motion_enabled(copy, root_motion)
     unreal.AnimationLibrary.set_root_motion_lock_type(copy, unreal.RootMotionRootLock.ANIM_FIRST_FRAME)
     unreal.AnimationLibrary.set_is_root_motion_lock_forced(copy, not root_motion and not preserve_root)
+    if animated_feet:
+        library_tools["match_animated_feet"](copy, copy)
     if not assets.save_loaded_asset(copy, False):
         raise RuntimeError(f"Could not save {name}")
     return copy
@@ -116,4 +123,6 @@ def register_segments(baked_clips, library_path=None):
 if __name__ == "__main__":
     mesh = library_tools["require_asset"](library_tools["RIDER_MESH"])
     prefix = library_tools["MARTIAL_COMBAT_PREFIX"]
-    register_segments({prefix + segment[0]: make_segment(*segment, mesh) for segment in SEGMENTS})
+    clips = {prefix + segment[0]: make_segment(*segment, mesh) for segment in SEGMENTS}
+    clips.update({prefix + segment[0]: make_segment(*segment, mesh, animated_feet=True) for segment in FOLLOW_UP_KICKS})
+    register_segments(clips)

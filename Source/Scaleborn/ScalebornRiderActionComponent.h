@@ -80,7 +80,7 @@ protected:
 private:
 	enum class ECombatAction : uint8
 	{
-		None, Draw, Stow, DrawSlash, Attack, MountedAttack, GuardIntro, Guard, Evade, React, LandingRoll,
+		None, Draw, Stow, DrawSlash, Attack, MountedAttack, GuardIntro, Guard, Evade, React, LandingRoll, LandingDraw,
 		BowDraw, BowAim, BowFire, MountedBowEquip, MountedBowStow
 	};
 	enum class EAttackDirection : uint8 { Neutral, Forward, Side, Back };
@@ -221,6 +221,7 @@ private:
 	EScalebornBladeStyle DrawStyle = EScalebornBladeStyle::Dual;
 	bool bGuardHeld = false;
 	bool bComboHasKick = false;
+	bool bQueuedLandingBladeDraw = false;
 	bool bAirEvadeUsed = false;
 	bool bImpactApplied = false;
 	bool bBowAimHeld = false;

@@ -11,6 +11,26 @@ class UMaterialInterface;
 class UStaticMesh;
 class APhysicsVolume;
 class UNiagaraComponent;
+class USpringArmComponent;
+class UCameraComponent;
+
+/** Aerobatic figures the dragon can fly (see ScalebornFlightManeuvers.cpp). */
+UENUM(BlueprintType)
+enum class EScalebornTrick : uint8
+{
+	/** Inside loop: nose up, over the top inverted (slowest there), down the back and out level. */
+	Loop,
+	/** A quick full roll about the body's long axis, flying straight. */
+	AileronRoll,
+	/** A roll flown round a corkscrew path. */
+	BarrelRoll,
+	/** Half loop up, then a half roll upright: heading back the way it came, higher. */
+	Immelmann,
+	/** Half roll to inverted, then a half loop down: heading back, lower. Needs height. */
+	SplitS,
+	/** Pull to vertical, climb until nearly stopped, pivot over, dive back down and pull out heading back. */
+	Hammerhead,
+};
 
 /**
  * Flight for the FAB dragon.
@@ -20,6 +40,11 @@ class UNiagaraComponent;
  *    (a nose-up flapping climb that spins twice about the body to shake the water off, legs tucked throughout).
  *  - Flight controls: hold Space to climb, Left Ctrl / C to dive. Flying down into the sea flares and splashes
  *    down into a swim; over land it flares and plays the pack's landing clip.
+ *  - Turning: in flight the dragon turns at a weightier rate, banks into turns (the pack's bank clips on hard
+ *    turns) and tips its nose with climbs and dives.
+ *  - Aerobatics (TryTrick): loop, aileron roll, barrel roll, Immelmann, Split-S, hammerhead.
+ *  - High dive: holding the dive key high up goes into a folded-wing stoop well past normal top speed; over land it
+ *    pulls out on its own, into the sea it plunges under. Underwater it swims: dive key down, Space up.
  *  - Fire breath: hold G (gamepad right face button) while flying. Plays the pack's hover fire clips (legs
  *    tucked) and drives the pack's FireBreath effect from the mouth. The flame damages what it touches and sets it
  *    alight (UScalebornBurningComponent): small things burn whole, big surfaces burn where the flame struck.
@@ -42,7 +67,38 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Flight")
 	bool IsTakingOff() const { return Phase != EPhase::None; }
 
-	/** Which flapping clip is playing: -1 none, 0 hover, 1 fly, 2 fast, 3 take-off clip, 4 ground landing. */
+	/** Fly an aerobatic figure. Keys while flying: B loop, 1 aileron roll, 2 barrel roll, 3 Immelmann, 4 Split-S,
+	 *  5 hammerhead (gamepad: D-pad up loop, left aileron roll, right barrel roll). False if it can't right now. */
+	UFUNCTION(BlueprintCallable, Category = "Flight")
+	bool TryTrick(EScalebornTrick Trick);
+
+	/** The loop (kept for anything already calling it). */
+	UFUNCTION(BlueprintCallable, Category = "Flight")
+	bool TryBackflip() { return TryTrick(EScalebornTrick::Loop); }
+
+	UFUNCTION(BlueprintPure, Category = "Flight")
+	bool IsDoingTrick() const { return Phase == EPhase::Trick; }
+
+	UFUNCTION(BlueprintPure, Category = "Flight")
+	bool IsBackflipping() const { return Phase == EPhase::Trick && ActiveTrick == EScalebornTrick::Loop; }
+
+	UFUNCTION(BlueprintPure, Category = "Flight")
+	EScalebornTrick GetActiveTrick() const { return ActiveTrick; }
+
+	/** In a high-altitude stoop (hold the dive key high up). */
+	UFUNCTION(BlueprintPure, Category = "Flight")
+	bool IsDiving() const { return bDiving; }
+
+	/** Swimming below the surface. */
+	UFUNCTION(BlueprintPure, Category = "Flight")
+	bool IsUnderwater() const { return bSubmerged; }
+
+	/** Current bank angle in degrees: positive = banked right (right wing down). */
+	UFUNCTION(BlueprintPure, Category = "Flight")
+	float GetBankAngle() const { return BankAngle; }
+
+	/** Which flapping clip is playing: -1 none, 0 hover, 1 fly, 2 fast, 3 take-off clip, 4 ground landing,
+	 *  8 landing reach, 9 bank left, 10 bank right, 11 trick, 12 dive, 13 swim stroke, 14 underwater glide. */
 	UFUNCTION(BlueprintPure, Category = "Flight")
 	int32 GetActiveClip() const { return ActiveClip; }
 
@@ -62,6 +118,103 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> GroundLandAnim;
 	/** Braking wing beats with all four legs reaching down for the ground (built by make_tucked_flight_clips.py). */
 	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> LandReachAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> BankLeftAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> BankRightAnim;
+
+	// --- turning, banking and the backflip
+	/** How fast the dragon swings round in flight (degrees/s); on the ground it keeps the pack's quicker turn. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Turning") float FlightTurnRate = 100.f;
+	/** Bank angle per degree/s of turn at flying speed, and the most it banks. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Turning") float BankPerTurnRate = 0.45f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Turning") float MaxBank = 55.f;
+	/** Past this bank the pack's banking wing beats play. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Turning") float BankClipAngle = 18.f;
+	/** Most the nose tips down in a dive or up in a climb. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Turning") float MaxFlightPitch = 30.f;
+
+	// --- aerobatics
+	/** Radius of the loop and of the half loops in the Immelmann and Split-S (about the dragon's length). */
+	UPROPERTY(EditAnywhere, Category = "Flight|Tricks") float LoopRadius = 1300.f;
+	/** Tricks are flown at least this fast (a hover gets a burst of speed). */
+	UPROPERTY(EditAnywhere, Category = "Flight|Tricks") float TrickMinSpeed = 1800.f;
+	/** Wings folded in, the aileron roll spins quickly. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Tricks") float AileronRollTime = 0.9f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Tricks") float BarrelRollTime = 2.4f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Tricks") float HammerheadTime = 4.2f;
+	/** Clearance below needed before a trick that loses height (Split-S, hammerhead). */
+	UPROPERTY(EditAnywhere, Category = "Flight|Tricks") float TrickMinHeight = 3200.f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> DiveAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> GlideAnim;
+	/** Wings folded tight against the body, legs tucked: for rolls and the water take-off spin. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> RollAnim;
+
+	// --- high dive (hold the dive key high up)
+	/** Height above ground or water needed to go into a stoop. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Dive") float DiveMinHeight = 2500.f;
+	/** Angle below the horizon the stoop heads for, its top speed and how hard it accelerates. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Dive") float DiveAngle = 68.f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Dive") float DiveMaxSpeed = 6000.f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Dive") float DiveAcceleration = 2400.f;
+	/** Over land the dragon pulls out on its own this many seconds of fall above the ground (never lower). */
+	UPROPERTY(EditAnywhere, Category = "Flight|Dive") float PullOutLeadTime = 0.9f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Dive") float PullOutMinHeight = 1200.f;
+
+	// --- plunging in and swimming underwater
+	/** Hitting the sea faster than this (downwards) goes under instead of settling on the surface. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Underwater") float PlungeMinSpeed = 1100.f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Underwater") int32 PlungeSplashDrops = 2600;
+	/** Swim speed underwater (the surface swim keeps the pack's slower paddle). */
+	UPROPERTY(EditAnywhere, Category = "Flight|Underwater") float UnderwaterSwimSpeed = 1000.f;
+	/** How fast the water slows a plunge down to swimming speed. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Underwater") float UnderwaterDrag = 1.6f;
+	/** Below this depth (under the float line) Space swims up instead of taking off. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Underwater") float SurfaceTakeOffDepth = 120.f;
+	// --- flight camera (ScalebornFlightCamera.cpp): drives the dragon's own camera boom and camera
+	/** Extra boom length at full speed (fraction of the normal length) and in a stoop. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Camera") float CameraPullBackAtSpeed = 0.55f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Camera") float CameraPullBackInDive = 0.9f;
+	/** Extra field of view (degrees) at full flying speed and in a stoop. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Camera") float CameraFovAtSpeed = 12.f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Camera") float CameraFovInDive = 24.f;
+	/** How much of the dragon's bank the camera leans with. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Camera") float CameraLean = 0.35f;
+	/** Shake (cm) at the stoop's top speed. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Camera") float CameraDiveShake = 14.f;
+	/** Colour grading while the camera is under the sea. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Camera") FLinearColor UnderwaterTint = FLinearColor(0.45f, 0.75f, 1.f);
+
+	// --- talons (ScalebornFlightTalons.cpp): T / gamepad left stick press grabs and drops
+	/** Grab, or drop what is held. Works while flying. Returns true if something was grabbed or dropped. */
+	UFUNCTION(BlueprintCallable, Category = "Flight|Talons")
+	bool ToggleTalons();
+
+	UFUNCTION(BlueprintPure, Category = "Flight|Talons")
+	AActor* GetHeldActor() const { return HeldActor.Get(); }
+
+	/** How far below and around the feet the talons can reach (cm), and the biggest thing they can lift (radius). */
+	UPROPERTY(EditAnywhere, Category = "Flight|Talons") float GrabReach = 450.f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Talons") float GrabMaxRadius = 350.f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> CarryHoverAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> CarryFlyAnim;
+
+	// --- effects (ScalebornFlightEffects.cpp)
+	/** Soft coloured puffs: wingtip trails, dust, bubbles. PerInstanceCustomData [0] opacity, [1..3] colour. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Effects") TSoftObjectPtr<UMaterialInterface> PuffMaterial;
+	/** Wingtip vapour trails above this speed (or in a hard bank / stoop). */
+	UPROPERTY(EditAnywhere, Category = "Flight|Effects") float TrailSpeed = 2300.f;
+	/** Skimming lower than this over the sea kicks up a spray wake. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Effects") float SkimHeight = 450.f;
+	/** Wing downwash raises dust or spray below this height while hovering, flaring or taking off. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Effects") float DownwashHeight = 900.f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Effects") FLinearColor DustColor = FLinearColor(0.62f, 0.52f, 0.38f);
+	UPROPERTY(EditAnywhere, Category = "Flight|Effects") int32 MaxPuffs = 3000;
+
+	/** Water shallower than this is treated as ground: the dragon lands and stands in it rather than floating. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Underwater") float ShallowWaterDepth = 150.f;
+	/** Swimming at the surface into water this shallow (capsule base to seabed), it stands up and wades. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Underwater") float WadeDepth = 80.f;
+	/** Ground landing: start lowering the body so the feet meet the ground this far above it. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Ground Landing") float GroundDropRange = 500.f;
 
 	// --- landing on the ground like a bird
 	/** Height above the ground where the flare starts: rear up, brake, legs reach down. */
@@ -198,7 +351,98 @@ protected:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
-	enum class EPhase : uint8 { None, LandWindup, LandClimb, WaterClimb, WaterLand, GroundLand };
+	enum class EPhase : uint8 { None, LandWindup, LandClimb, WaterClimb, WaterLand, GroundLand, Trick };
+
+	float PrevYaw = 0.f;
+	float BankAngle = 0.f;
+	float GroundTurnRate = 300.f;
+	bool bSavedOrientToMovement = true;
+
+	// --- tricks, dive and underwater (ScalebornFlightManeuvers.cpp)
+	void TickTrick(float DeltaTime);
+	void EvalTrick(float U, FVector& OutFwd, FVector& OutUp, float& OutSpeedScale) const;
+	float TrickDuration(EScalebornTrick Trick) const;
+	void SetBodyFrame(const FVector& Fwd, const FVector& Up);
+	bool HandleTrickKeys();
+	bool HeightAboveSurface(float& OutHeight, bool& bOutOverWater) const;
+	void TickDive(float DeltaTime);
+	void EndDive();
+	void StartPlunge(float WaterZ);
+	void TickSwim(float DeltaTime);
+	void TickAttitude(float DeltaTime, float TargetPitch, bool bBank, float MaxPitch);
+	bool IsKeyHeld(const TArray<FKey>& Keys) const;
+	EScalebornTrick ActiveTrick = EScalebornTrick::Loop;
+	float TrickTime = 1.f;
+	float TrickSpeed = 0.f;
+	FVector TrickF = FVector::ForwardVector;
+	FVector TrickR = FVector::RightVector;
+	bool bDiving = false;
+	bool bPullingOut = false;
+	float PullOutTime = 0.f;
+	float FlyMaxSpeedBase = -1.f;
+	bool bSubmerged = false;
+	float SwimSpeedBase = -1.f;
+	float BuoyancyBase = -1.f;
+	/** Ground landing: how far the visible body is lowered below the capsule so the feet meet the ground. */
+	float MeshDrop = 0.f;
+	float LandDropStart = 0.f;
+
+	// --- camera
+	void TickCamera(float DeltaTime);
+	UPROPERTY(Transient) TObjectPtr<USpringArmComponent> Boom;
+	UPROPERTY(Transient) TObjectPtr<UCameraComponent> Cam;
+	bool bCameraReady = false;
+	float BaseArmLength = 0.f;
+	float BaseFov = 90.f;
+	bool bBaseLag = false;
+	float BaseLagSpeed = 10.f;
+	FVector BaseSocketOffset = FVector::ZeroVector;
+	float CamPull = 0.f;
+	float CamFov = 0.f;
+	float CamLeanNow = 0.f;
+	float CamShakeTime = 0.f;
+	float CamUnderwater = 0.f;
+
+	// --- talons
+	void TickTalons(float DeltaTime);
+	bool GrabNearest();
+	void DropHeld(bool bThrow);
+	TWeakObjectPtr<AActor> HeldActor;
+	bool bHeldWasSimulating = false;
+	FVector HeldOffset = FVector::ZeroVector;
+
+	// --- effects
+	struct FPuff
+	{
+		FVector Pos;
+		FVector Vel;
+		float Age = 0.f;
+		float Life = 1.f;
+		float Size = 0.2f;
+		float Grow = 0.f;
+		float Alpha = 0.5f;
+		float Drag = 0.f;
+		float Rise = 0.f;
+		FLinearColor Color = FLinearColor::White;
+		bool bBubble = false;
+	};
+	void TickEffects(float DeltaTime);
+	void AddPuff(const FVector& Pos, const FVector& Vel, float Life, float Size, float Grow, float Alpha, const FLinearColor& Color,
+		float Drag, float Rise, bool bBubble = false);
+	void EmitDust(const FVector& Centre, float Radius, int32 Count, float Strength);
+	void EmitBubbles(const FVector& Centre, float Radius, int32 Count);
+	void TickPuffs(float DeltaTime);
+	TArray<FPuff> Puffs;
+	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> PuffISM;
+	TArray<FName> WingTips;
+	TArray<FVector> WingTipPrev;
+	FVector BaseCamLocation = FVector::ZeroVector;
+	FRotator BaseCamRotation = FRotator::ZeroRotator;
+	float TrailCarry = 0.f;
+	float WakeCarry = 0.f;
+	float DustCarry = 0.f;
+	float BubbleCarry = 0.f;
+	bool bTakeOffDust = false;
 	enum class EFire : uint8 { Off, Starting, Looping, Ending };
 
 	bool TickFire(float DeltaTime);
@@ -243,7 +487,7 @@ private:
 	void StartWaterLanding(float WaterZ);
 
 	void TickFlapping();
-	void PlayClip(int32 Clip, const TSoftObjectPtr<UAnimSequence>& Seq, int32 Loops, float StartAt = 0.f);
+	void PlayClip(int32 Clip, const TSoftObjectPtr<UAnimSequence>& Seq, int32 Loops, float StartAt = 0.f, float Rate = 1.f);
 	bool bGroundFlare = false;
 	void StopClip();
 	void ApplyRoll(float Degrees, float PitchDegrees);

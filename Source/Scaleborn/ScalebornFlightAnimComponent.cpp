@@ -34,6 +34,15 @@ UScalebornFlightAnimComponent::UScalebornFlightAnimComponent()
 	LandTakeOffAnim = Clip(TEXT("/Game/Dragon/Animations/AS_Dragon_TakeOff.AS_Dragon_TakeOff"));
 	GroundLandAnim = Clip(TEXT("/Game/Dragon/Animations/AS_Dragon_Land.AS_Dragon_Land"));
 	LandReachAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Hover_Reach.AS_Dragon_Hover_Reach"));
+	DiveAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Fly_Dive_Tucked.AS_Dragon_Fly_Dive_Tucked"));
+	GlideAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Glide_Tucked.AS_Dragon_Glide_Tucked"));
+	RollAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Fly_WingsFolded.AS_Dragon_Fly_WingsFolded"));
+	CarryHoverAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Hover_Carry.AS_Dragon_Hover_Carry"));
+	CarryFlyAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Fly_Carry.AS_Dragon_Fly_Carry"));
+	// Built by Scripts/make_puff_material.py.
+	PuffMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Scaleborn/FX/M_SB_Puff.M_SB_Puff")));
+	BankLeftAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Fly_Bank_L_Tucked.AS_Dragon_Fly_Bank_L_Tucked"));
+	BankRightAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Fly_Bank_R_Tucked.AS_Dragon_Fly_Bank_R_Tucked"));
 	FireStartAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Hover_Fire_Start_Tucked.AS_Dragon_Hover_Fire_Start_Tucked"));
 	FireLoopAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Hover_Fire_Loop_Tucked.AS_Dragon_Hover_Fire_Loop_Tucked"));
 	FireEndAnim = Clip(TEXT("/Game/Scaleborn/Dragon/AS_Dragon_Hover_Fire_End_Tucked.AS_Dragon_Hover_Fire_End_Tucked"));
@@ -54,6 +63,11 @@ void UScalebornFlightAnimComponent::BeginPlay()
 		// The pack binds Space to Character::Jump, which pops the capsule up before the take-off clip has crouched
 		// and pushed. Take-off is handled here instead, so the dragon doesn't jump on its own.
 		Dragon->JumpMaxCount = 0;
+		GroundTurnRate = Dragon->GetCharacterMovement()->RotationRate.Yaw;
+		FlyMaxSpeedBase = Dragon->GetCharacterMovement()->MaxFlySpeed;
+		SwimSpeedBase = Dragon->GetCharacterMovement()->MaxSwimSpeed;
+		BuoyancyBase = Dragon->GetCharacterMovement()->Buoyancy;
+		PrevYaw = Dragon->GetActorRotation().Yaw;
 
 		// Bones the water gets flung from: wings count twice, as they sweep the widest arc in the roll.
 		TArray<FName> Bones;
@@ -140,7 +154,7 @@ void UScalebornFlightAnimComponent::BeginPlay()
 		}
 	}
 	// Load everything a take-off needs now, so the first take-off doesn't hitch on loading.
-	for (const TSoftObjectPtr<UAnimSequence>* Soft : { &HoverAnim, &FlyAnim, &FastFlyAnim, &WaterTakeOffAnim, &LandTakeOffAnim, &GroundLandAnim, &LandReachAnim,
+	for (const TSoftObjectPtr<UAnimSequence>* Soft : { &HoverAnim, &FlyAnim, &FastFlyAnim, &WaterTakeOffAnim, &LandTakeOffAnim, &GroundLandAnim, &LandReachAnim, &BankLeftAnim, &BankRightAnim, &DiveAnim, &GlideAnim, &RollAnim, &CarryHoverAnim, &CarryFlyAnim,
 		&FireStartAnim, &FireLoopAnim, &FireEndAnim })
 	{
 		Soft->LoadSynchronous();
@@ -159,7 +173,12 @@ bool UScalebornFlightAnimComponent::TryTakeOff()
 	{
 		MeshBaseRelative = Dragon->GetMesh()->GetRelativeTransform();
 	}
+	if (Move->IsSwimming() && bSubmerged)
+	{
+		return false;   // deep underwater Space swims up (TickSwim); take off once back at the surface
+	}
 	StopFire();
+	MeshDrop = 0.f;
 
 	if (Move->IsSwimming())
 	{
@@ -182,6 +201,7 @@ bool UScalebornFlightAnimComponent::TryTakeOff()
 	if (Move->IsMovingOnGround())
 	{
 		// From the ground: the pack's take-off clip, crouch and leap on the ground, then the climb.
+		bTakeOffDust = false;
 		Phase = EPhase::LandWindup;
 		PhaseTime = 0.f;
 		Move->StopMovementImmediately();
@@ -205,6 +225,9 @@ void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	TickSpray(DeltaTime);
 	UpdateFlame(DeltaTime);
 	TickFlames(DeltaTime);
+	TickEffects(DeltaTime);
+	TickTalons(DeltaTime);
+	TickCamera(DeltaTime);
 
 	switch (Phase)
 	{
@@ -245,6 +268,16 @@ void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 		// then levels out at the top.
 		const float Pitch = PitchUpDegrees * SmoothStep(A / 0.22f) * (1.f - SmoothStep((A - 0.72f) / 0.28f));
 		ApplyRoll(RollDegrees * SmoothStep((A - 0.1f) / 0.62f), Pitch);
+		// Wings fold in tight for the spin, then open again to beat up into the hover.
+		const bool bSpinning = A >= 0.06f && A < 0.7f;
+		if (bSpinning && ActiveClip != 15)
+		{
+			PlayClip(15, RollAnim, 100000);
+		}
+		else if (!bSpinning && A >= 0.7f && ActiveClip == 15)
+		{
+			PlayClip(3, WaterTakeOffAnim, 100000);
+		}
 		const float RollRate = DeltaTime > 0.f ? FMath::DegreesToRadians(RollAngle - PrevRoll) / DeltaTime : 0.f;
 		PrevRoll = RollAngle;
 		EmitBreach(DeltaTime);
@@ -285,7 +318,11 @@ void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 
 	case EPhase::GroundLand:
 	{
-		// Level the body while the clip drops onto the feet; hand back to the anim blueprint as the clip ends.
+		// Level the body while the clip takes the weight; hand back to the anim blueprint as the clip ends. The body
+		// was lowered to meet the ground in the flare; let it rise back as the landing clip's pose blends in.
+		// The montage blend is linear over BlendTime: the reaching pose (body lowered so its feet were on the ground)
+		// hands over to the landing pose (feet on the ground with no lowering) at the same rate, so the feet stay put.
+		MeshDrop = LandDropStart * FMath::Max(0.f, 1.f - PhaseTime / FMath::Max(BlendTime, 0.05f));
 		ApplyRoll(0.f, LandPitchStart * (1.f - SmoothStep(PhaseTime / 0.35f)));
 		Move->Velocity.X = 0.f;
 		Move->Velocity.Y = 0.f;
@@ -298,6 +335,10 @@ void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 		return;
 	}
 
+	case EPhase::Trick:
+		TickTrick(DeltaTime);
+		return;
+
 	case EPhase::None:
 	default:
 		if (DripLeft > 0.f)
@@ -305,13 +346,27 @@ void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 			DripLeft -= DeltaTime;
 			EmitShakeOff(DeltaTime, 0.f, 0.12f * FMath::Clamp(DripLeft / DripTime, 0.f, 1.f));
 		}
+		if (BreachLeft > 0.f)
+		{
+			EmitBreach(DeltaTime);   // a plunge's splash
+		}
+		// Flying: a weightier, wider turn than on the ground.
+		Move->RotationRate.Yaw = Move->IsFlying() ? FlightTurnRate : GroundTurnRate;
+		if (Move->IsFlying())
+		{
+			if (HandleTrickKeys())
+			{
+				return;
+			}
+			TickDive(DeltaTime);
+		}
 		if (Move->IsFlying() && TickFlightOverWater(DeltaTime))
 		{
-			return;   // just touched down in the sea
+			return;   // just touched down (or plunged in)
 		}
 		if (Move->IsSwimming())
 		{
-			TickFloat(DeltaTime);
+			TickSwim(DeltaTime);
 		}
 		if (TickFire(DeltaTime))
 		{
@@ -666,7 +721,8 @@ bool UScalebornFlightAnimComponent::TickFlightOverWater(float DeltaTime)
 	float WaterZ = 0.f, GroundZ = 0.f;
 	const bool bWater = WaterSurfaceBelow(Loc, WaterZ);
 	const bool bGround = GroundBelow(Loc, GroundZ);
-	const bool bOverWater = bWater && (!bGround || WaterZ >= GroundZ - 5.f);
+	// Shallows count as ground: the dragon lands on its feet and stands in them rather than floating.
+	const bool bOverWater = bWater && (!bGround || WaterZ >= GroundZ + ShallowWaterDepth);
 	const float Bottom = Loc.Z - Dragon->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 	const bool bWasFlaring = bGroundFlare;
 	bGroundFlare = false;
@@ -675,10 +731,18 @@ bool UScalebornFlightAnimComponent::TickFlightOverWater(float DeltaTime)
 		const float Height = Bottom - WaterZ;
 		if (Height <= 0.f && Move->Velocity.Z < 0.f)
 		{
-			StartWaterLanding(WaterZ);
+			// A stoop (or anything coming in this fast) goes straight in and under; otherwise settle on the surface.
+			if (bDiving || bPullingOut || Move->Velocity.Z < -PlungeMinSpeed)
+			{
+				StartPlunge(WaterZ);
+			}
+			else
+			{
+				StartWaterLanding(WaterZ);
+			}
 			return true;
 		}
-		if (Move->Velocity.Z < -150.f && Height < FlareHeight)
+		if (!bDiving && Move->Velocity.Z < -150.f && Height < FlareHeight)
 		{
 			// Rearing back brakes the dive: the closer to touching down, the slower it may sink.
 			const float Near = FMath::Clamp(1.f - Height / FlareHeight, 0.f, 1.f);
@@ -691,6 +755,12 @@ bool UScalebornFlightAnimComponent::TickFlightOverWater(float DeltaTime)
 		// Like a bird: rear up steeply, brake with the wings, reach down with the legs, and set down when the
 		// hind feet touch. Once flaring it keeps flaring (unless it climbs away), so it doesn't flicker.
 		const float Height = Bottom - GroundZ;
+		// Already resting on the ground while still in flight (held down onto it, or drifted onto a shore): land.
+		if (Height <= 20.f && !bWasFlaring && Move->Velocity.Z <= 10.f)
+		{
+			StartGroundLanding(GroundZ);
+			return true;
+		}
 		const bool bDescending = Move->Velocity.Z < (bWasFlaring ? 50.f : -150.f);
 		if (bDescending && Height < GroundFlareHeight)
 		{
@@ -706,6 +776,11 @@ bool UScalebornFlightAnimComponent::TickFlightOverWater(float DeltaTime)
 			// on it (flying mode stops it a little above the floor, so allow a margin).
 			const USkeletalMeshComponent* Mesh = Dragon->GetMesh();
 			const float Toe = FMath::Min(Mesh->GetBoneLocation(TEXT("DEF-toe_L")).Z, Mesh->GetBoneLocation(TEXT("DEF-toe_R")).Z);
+			// Flight poses carry the body well above the capsule's base, so lower the visible body over the last
+			// few metres: the reaching feet arrive at the ground as the capsule does.
+			const float FeetAboveBase = FMath::Max(0.f, Toe + MeshDrop - Bottom);
+			const float WantDrop = FeetAboveBase * (1.f - FMath::Clamp(Height / GroundDropRange, 0.f, 1.f));
+			MeshDrop = FMath::FInterpTo(MeshDrop, WantDrop, DeltaTime, 8.f);
 			if (Toe - GroundZ <= 15.f || Height <= 20.f)
 			{
 				StartGroundLanding(GroundZ);
@@ -713,18 +788,54 @@ bool UScalebornFlightAnimComponent::TickFlightOverWater(float DeltaTime)
 			}
 		}
 	}
-	const float NewPitch = FMath::FInterpTo(PitchAngle, TargetPitch, DeltaTime, bGroundFlare ? 3.5f : 6.f);
-	if (!FMath::IsNearlyEqual(NewPitch, PitchAngle, 0.01f))
+	if (!bGroundFlare)
 	{
-		ApplyRoll(0.f, NewPitch);
+		MeshDrop = FMath::FInterpTo(MeshDrop, 0.f, DeltaTime, 4.f);
 	}
+	// Flight attitude, when not flaring to land: the nose follows the flight path and the body banks into turns.
+	// A stoop and its pull-out may point the nose almost straight down.
+	const bool bFlaring = bGroundFlare || TargetPitch != 0.f;
+	const bool bSteep = bDiving || bPullingOut;
+	TickAttitude(DeltaTime, bFlaring ? TargetPitch : TNumericLimits<float>::Max(), !bFlaring && !bSteep, bSteep ? 85.f : MaxFlightPitch);
 	return false;
+}
+
+void UScalebornFlightAnimComponent::TickAttitude(float DeltaTime, float TargetPitch, bool bBank, float MaxPitch)
+{
+	// TargetPitch = Max(): follow the path (nose down in a dive, up in a climb); otherwise hold the given pitch.
+	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	const UCharacterMovementComponent* Move = Dragon->GetCharacterMovement();
+	const FVector Vel = Move->Velocity;
+	const float Flat = FVector(Vel.X, Vel.Y, 0.f).Size();
+	if (TargetPitch == TNumericLimits<float>::Max())
+	{
+		const float PathPitch = FMath::RadiansToDegrees(FMath::Atan2(Vel.Z, FMath::Max(Flat, 1.f)));
+		const bool bSteep = bDiving || bPullingOut;
+		TargetPitch = (Flat > 200.f || bSteep) ? FMath::Clamp(PathPitch * (bSteep ? 1.f : 0.6f), -MaxPitch, MaxPitch) : 0.f;
+	}
+	const float Yaw = Dragon->GetActorRotation().Yaw;
+	const float YawRate = DeltaTime > 0.f ? FMath::FindDeltaAngleDegrees(PrevYaw, Yaw) / DeltaTime : 0.f;
+	PrevYaw = Yaw;
+	const float SpeedFactor = FMath::Clamp(Vel.Size() / FlySpeed, 0.f, 1.f);
+	const float TargetBank = bBank ? FMath::Clamp(YawRate * BankPerTurnRate * SpeedFactor, -MaxBank, MaxBank) : 0.f;
+	BankAngle = FMath::FInterpTo(BankAngle, TargetBank, DeltaTime, 3.f);
+	const float NewPitch = FMath::FInterpTo(PitchAngle, TargetPitch, DeltaTime, bGroundFlare ? 3.5f : 4.f);
+	// Positive roll lifts the right wing, so a right bank (right wing down) is a negative roll.
+	ApplyRoll(-BankAngle, NewPitch);
 }
 
 bool UScalebornFlightAnimComponent::GroundBelow(const FVector& Location, float& OutGroundZ) const
 {
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(ScalebornGroundBelow), false, GetOwner());
+	// Look through the swim volumes to the real ground or seabed underneath.
+	for (const TWeakObjectPtr<APhysicsVolume>& Volume : WaterVolumes)
+	{
+		if (Volume.IsValid())
+		{
+			Params.AddIgnoredActor(Volume.Get());
+		}
+	}
 	const FVector End = Location - FVector(0.f, 0.f, GroundTraceLength);
 	if (GetWorld()->LineTraceSingleByChannel(Hit, Location, End, ECC_Visibility, Params))
 	{
@@ -750,6 +861,8 @@ void UScalebornFlightAnimComponent::StartGroundLanding(float GroundZ)
 	Move->StopMovementImmediately();
 	Move->SetMovementMode(MOVE_Walking);
 	bGroundFlare = false;
+	LandDropStart = MeshDrop;
+	EmitDust(FVector(Loc.X, Loc.Y, GroundZ), 380.f, 110, 1.f);   // touchdown: the last wing beats blast the sand
 	// From the moment the pack's landing clip puts its feet down: the knees take the weight, the body dips and
 	// recovers, while the body levels out from its reared-up flare (rear feet first, then the front).
 	PlayClip(4, GroundLandAnim, 1, GroundTouchClipTime);
@@ -805,7 +918,7 @@ void UScalebornFlightAnimComponent::ApplyRoll(float Degrees, float PitchDegrees)
 	const FQuat Turn = FRotator(PitchDegrees, 0.f, 0.f).Quaternion() * Roll;
 	FTransform T = MeshBaseRelative;
 	T.SetRotation(Turn * MeshBaseRelative.GetRotation());
-	T.SetLocation(Turn.RotateVector(MeshBaseRelative.GetLocation()));
+	T.SetLocation(Turn.RotateVector(MeshBaseRelative.GetLocation()) - FVector(0.f, 0.f, MeshDrop));
 	Mesh->SetRelativeTransform(T);
 }
 
@@ -813,6 +926,19 @@ void UScalebornFlightAnimComponent::TickFlapping()
 {
 	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
 	const UCharacterMovementComponent* Move = Dragon ? Dragon->GetCharacterMovement() : nullptr;
+	if (Move && Move->IsSwimming() && bSubmerged)
+	{
+		// Underwater: slow, powerful wing strokes like a sea turtle when moving, a gentle glide when drifting.
+		const bool bStroking = Move->Velocity.Size() > (ActiveClip == 13 ? 120.f : 220.f);
+		UAnimInstance* SwimAnim = Dragon->GetMesh() ? Dragon->GetMesh()->GetAnimInstance() : nullptr;
+		const bool bPlaying = SwimAnim && ActiveMontage && SwimAnim->Montage_IsPlaying(ActiveMontage);
+		const int32 WantSwim = bStroking ? 13 : 14;
+		if (WantSwim != ActiveClip || !bPlaying)
+		{
+			PlayClip(WantSwim, bStroking ? FlyAnim : GlideAnim, 100000, 0.f, bStroking ? 0.55f : 0.6f);
+		}
+		return;
+	}
 	if (!Move || !Move->IsFlying())
 	{
 		StopClip();
@@ -827,17 +953,32 @@ void UScalebornFlightAnimComponent::TickFlapping()
 
 	UAnimInstance* Anim = Dragon->GetMesh() ? Dragon->GetMesh()->GetAnimInstance() : nullptr;
 	const bool bStillPlaying = Anim && ActiveMontage && Anim->Montage_IsPlaying(ActiveMontage);
+	if (Want > 0 && FMath::Abs(BankAngle) > BankClipAngle)
+	{
+		Want = BankAngle > 0.f ? 10 : 9;   // hard turn: the pack's banking wing beats (9 left, 10 right)
+	}
+	if (HeldActor.IsValid())
+	{
+		Want = Want == 0 ? 16 : 17;   // carrying: legs hanging down gripping it
+	}
 	if (bGroundFlare)
 	{
 		Want = 8;   // landing: braking beats with the legs reaching for the ground
 	}
+	if (bDiving)
+	{
+		Want = 12;  // stoop: wings folded back
+	}
 	if (Want != ActiveClip || !bStillPlaying)
 	{
-		PlayClip(Want, Want == 8 ? LandReachAnim : (Want == 2 ? FastFlyAnim : (Want == 1 ? FlyAnim : HoverAnim)), 100000);
+		const TSoftObjectPtr<UAnimSequence>& Seq = Want == 12 ? DiveAnim : Want == 8 ? LandReachAnim : Want == 16 ? CarryHoverAnim
+			: Want == 17 ? CarryFlyAnim : Want == 9 ? BankLeftAnim : Want == 10 ? BankRightAnim : Want == 2 ? FastFlyAnim
+			: Want == 1 ? FlyAnim : HoverAnim;
+		PlayClip(Want, Seq, 100000);
 	}
 }
 
-void UScalebornFlightAnimComponent::PlayClip(int32 ClipId, const TSoftObjectPtr<UAnimSequence>& Soft, int32 Loops, float StartAt)
+void UScalebornFlightAnimComponent::PlayClip(int32 ClipId, const TSoftObjectPtr<UAnimSequence>& Soft, int32 Loops, float StartAt, float Rate)
 {
 	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
 	UAnimInstance* Anim = Dragon && Dragon->GetMesh() ? Dragon->GetMesh()->GetAnimInstance() : nullptr;
@@ -847,7 +988,7 @@ void UScalebornFlightAnimComponent::PlayClip(int32 ClipId, const TSoftObjectPtr<
 		return;
 	}
 	// A dynamic montage in the slot blends out whatever was playing there (the previous clip) by itself.
-	ActiveMontage = Anim->PlaySlotAnimationAsDynamicMontage(Seq, SlotName, BlendTime, BlendTime, 1.f, Loops, -1.f, StartAt);
+	ActiveMontage = Anim->PlaySlotAnimationAsDynamicMontage(Seq, SlotName, BlendTime, BlendTime, Rate, Loops, -1.f, StartAt);
 	ActiveClip = ActiveMontage ? ClipId : -1;
 }
 

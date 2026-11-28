@@ -42,6 +42,7 @@ SWIM_ROOT = "/Game/FreeAnimationLibrary/Animations/Swim"
 SWIM_NAMES = ("anim_SwimIdle", "anim_Swim_Surface_Fwd", "anim_Swim_Surface_Left", "anim_Swim_Surface_Right")
 MOUNT_REVIEW = "/Game/Maps/Review/ScarlettWarriorBJourney"
 AIR_DISMOUNT = "Riding/Mount_Dismount_Animations/AS_Jump_Off_Dragon_Mid-Air"
+LANDING_FORWARD_ROLL = "Fab/Recovery/LandingForwardRoll"
 SOURCES = (
     ("Riding", "/Game/Dragon_Ride_Animation/Animations"),
     ("Combat/Saber", "/Game/Close_Combat_Bundle/Saber_Warrior_Pack/Animations"),
@@ -200,6 +201,55 @@ def configure_landing_roll(clip):
         raise RuntimeError(f"Could not save landing roll root motion: {clip.get_path_name()}")
 
 
+def match_animated_feet(clip, source):
+    path = clip.get_path_name()
+    poses = unreal.AnimPoseExtensions
+    space = unreal.AnimPoseSpaces.WORLD
+    options = unreal.AnimPoseEvaluationOptions(optional_skeletal_mesh=require_asset(RIDER_MESH), should_retarget=False)
+    key_count = source.get_editor_property("data_model_interface").get_number_of_keys()
+    samples = [poses.get_anim_pose_at_time(source, source.get_play_length() * i / (key_count - 1), options)
+               for i in range(key_count)]
+    model = clip.get_editor_property("data_model_interface")
+    tracks = set(model.get_bone_track_names())
+    controller = clip.get_editor_property("controller")
+    controller.open_bracket("Match foot IK to the animated feet", False)
+    try:
+        for side in ("l", "r"):
+            target = unreal.Name(f"ik_foot_{side}")
+            if target not in tracks and not controller.add_bone_curve(target, False):
+                raise RuntimeError(f"Could not add {path}/{target}")
+            # The foot rig reads these targets even with ground traces disabled.
+            keys = [unreal.MathLibrary.make_relative_transform(poses.get_bone_pose(pose, f"foot_{side}", space),
+                                                              poses.get_bone_pose(pose, "ik_foot_root", space))
+                    for pose in samples]
+            if not controller.set_bone_track_keys(target, [key.translation for key in keys],
+                                                  [key.rotation for key in keys], [key.scale3d for key in keys], False):
+                raise RuntimeError(f"Could not write {path}/{target}")
+    finally:
+        controller.close_bracket(False)
+
+    animation = unreal.AnimationLibrary
+    curve = "DisableLegIK"
+    curve_type = unreal.RawCurveTrackTypes.RCT_FLOAT
+    if animation.does_curve_exist(clip, curve, curve_type):
+        animation.remove_curve(clip, curve)
+    animation.add_curve(clip, curve, curve_type)
+    # These poses lift the feet away from the ground trace.
+    animation.add_float_curve_keys(clip, curve, [0.0, clip.get_play_length()], [1.0, 1.0])
+
+
+def prepare_landing_forward_roll():
+    path = f"{OUTPUT}/{LANDING_FORWARD_ROLL}"
+    source = require_asset(f"{OUTPUT}/Retargeted/Sword/Roll_F")
+    clip = require_asset(path) if assets.does_asset_exist(path) else assets.duplicate_asset(source.get_path_name(), path)
+    if not clip:
+        raise RuntimeError(f"Could not create Scarlett's forward landing roll at {path}")
+    match_animated_feet(clip, source)
+    if not assets.save_loaded_asset(clip, False):
+        raise RuntimeError(f"Could not save Scarlett's forward landing roll at {path}")
+    return clip
+
+
 def prepare_air_dismount(source):
     path = f"{OUTPUT}/{AIR_DISMOUNT}"
     clip = require_asset(path) if assets.does_asset_exist(path) else assets.duplicate_asset(source.get_path_name(), path)
@@ -222,6 +272,7 @@ def build_fab_shortlist():
     clips = motifect_clips(skeleton)
     clips.update(validated_clips(MARTIAL_COMBAT_FOLDER, MARTIAL_COMBAT_PREFIX, skeleton))
     clips.update(validated_clips(BUNDLE_COMBAT_FOLDER, BUNDLE_COMBAT_PREFIX, skeleton))
+    clips[LANDING_FORWARD_ROLL] = prepare_landing_forward_roll()
     report = {}
     for group, root, mesh, picks in FAB_GROUPS:
         ids = {f"{root}/Animations/{path}": f"Fab/{group}/{alias}" for alias, path in picks}

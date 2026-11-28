@@ -22,6 +22,7 @@ STRIKES = (
     ("SwordAdvance", sword, "Attack1", 1, 28, 0.40),
     ("SwordSweep", sword, "Attack4", 1, 24, 0.36),
 )
+DUAL_LUNGE = ("DualLunge", combat["dual"], "Anim_Attack_05", 6, 29, 0.34)
 SABRE_STRIKES = (
     ("SabreSlash", sabre, "AS_SW_Simple_Attack_1", 0, 23, 0.30),
     ("SabreAdvance", sabre, "AS_SW_Simple_Attack_2", 0, 26, 0.30),
@@ -85,6 +86,7 @@ def main():
     prefix = library["BUNDLE_COMBAT_PREFIX"]
     output = library["BUNDLE_COMBAT_FOLDER"]
     clips = {prefix + strike[0]: bake(*strike, mesh, output=output) for strike in STRIKES}
+    clips[prefix + DUAL_LUNGE[0]] = bake(*DUAL_LUNGE, mesh, output=output, animated_feet=True)
     sample_left = left_hand_sampler(mesh)
     clips.update({prefix + strike[0]: bake(*strike, mesh, output=output, sample_local=sample_left)
                   for strike in SABRE_STRIKES})
