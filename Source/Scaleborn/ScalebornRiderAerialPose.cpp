@@ -224,9 +224,9 @@ void UScalebornRiderAnimationComponent::ApplyAerialPose()
 		const int32 Calf = Pose.Find(Calves[SideIndex]);
 		const int32 Foot = Pose.Find(Feet[SideIndex]);
 		const int32 Shoulder = Pose.Find(UpperArms[SideIndex]);
-		const int32 Elbow = Pose.Find(Forearms[SideIndex]);
+		const int32 ElbowBoneIndex = Pose.Find(Forearms[SideIndex]);
 		const int32 Hand = Pose.Find(Hands[SideIndex]);
-		if (Thigh == INDEX_NONE || Calf == INDEX_NONE || Foot == INDEX_NONE || Shoulder == INDEX_NONE || Elbow == INDEX_NONE || Hand == INDEX_NONE)
+		if (Thigh == INDEX_NONE || Calf == INDEX_NONE || Foot == INDEX_NONE || Shoulder == INDEX_NONE || ElbowBoneIndex == INDEX_NONE || Hand == INDEX_NONE)
 		{
 			continue;
 		}
@@ -239,9 +239,9 @@ void UScalebornRiderAnimationComponent::ApplyAerialPose()
 			const FVector Heel = Hip + Forward * (0.37 * Femur) - Up * (0.25 * Femur) + Out * 4.0;
 			Pose.Reach(Thigh, Calf, Foot, Heel, Hip + Forward * 56.0 + Up * 32.0 + Out * 8.0, Tuck);
 			const FVector Shin = FMath::Lerp(Pose.Position(Calf), Pose.Position(Foot), 0.22);
-			Pose.Reach(Shoulder, Elbow, Hand, Shin + Out * 9.0 + Forward * 5.0,
+			Pose.Reach(Shoulder, ElbowBoneIndex, Hand, Shin + Out * 9.0 + Forward * 5.0,
 				ShoulderPosition + Out * 44.0 - Up * 22.0, Tuck);
-			Pose.Reach(Shoulder, Elbow, Hand, Pose.Position(Hand) + Out * 22.0 + Up * 10.0,
+			Pose.Reach(Shoulder, ElbowBoneIndex, Hand, Pose.Position(Hand) + Out * 22.0 + Up * 10.0,
 				ShoulderPosition + Out * 44.0 - Up * 16.0, Recover);
 			continue;
 		}
@@ -257,7 +257,7 @@ void UScalebornRiderAnimationComponent::ApplyAerialPose()
 			* (1.f - FMath::SmoothStep(0.77f, 0.97f, Phase));
 		const FVector Grip = SaddleGripCenter + FVector(0.0, CatchSide * 8.0 + Sign * 14.0, 0.0);
 		const FVector Goal = MeshWorld.InverseTransformPosition(Saddle.TransformPosition(Grip));
-		Pose.Reach(Shoulder, Elbow, Hand, Goal, ShoulderPosition + Out * 40.0 - Up * 32.0, Reach);
+		Pose.Reach(Shoulder, ElbowBoneIndex, Hand, Goal, ShoulderPosition + Out * 40.0 - Up * 32.0, Reach);
 
 		const double GripWeight = FMath::SmoothStep(0.23f, 0.34f, Phase) * Reach;
 		const int32 Palm = Pose.Find(Fingers[SideIndex][1][0]);

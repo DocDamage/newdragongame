@@ -25,7 +25,7 @@ namespace
 	const FName DragonActionSlot(TEXT("DefaultSlot"));
 	constexpr int32 LoopForever = 100000;
 
-	float Smooth(float X) { X = FMath::Clamp(X, 0.f, 1.f); return X * X * (3.f - 2.f * X); }
+	float SmoothDragonAction(float X) { X = FMath::Clamp(X, 0.f, 1.f); return X * X * (3.f - 2.f * X); }
 
 	/** Every clip the component knows, by id: the pack's, the tucked copies, the built action clips, the review crouch. */
 	void AddClips(TMap<FName, TSoftObjectPtr<UAnimSequence>>& Out)
@@ -394,7 +394,7 @@ void UScalebornDragonActionComponent::TickAction(float DeltaTime)
 		// Turn the body as the clip turns (root motion is off): each clip is a quarter turn, eased; a 180 chains two.
 		const float Quarter = FMath::Abs(Current.Param) > 100.f ? 90.f * FMath::Sign(Current.Param) : Current.Param;
 		FRotator R = D->GetActorRotation();
-		R.Yaw = Current.StartYaw + Quarter * Smooth((A - 0.1f) / 0.75f);
+		R.Yaw = Current.StartYaw + Quarter * SmoothDragonAction((A - 0.1f) / 0.75f);
 		D->SetActorRotation(R);
 		if (Current.Time >= Current.Length - 0.3f && FMath::Abs(Current.Param) > 100.f)
 		{
@@ -436,8 +436,8 @@ void UScalebornDragonActionComponent::TickAction(float DeltaTime)
 	case EKind::Climb:
 	{
 		// Rise up the face (first half), then over the lip onto the top.
-		const float Up = Smooth(A / 0.5f);
-		const float Over = Smooth((A - 0.4f) / 0.45f);
+		const float Up = SmoothDragonAction(A / 0.5f);
+		const float Over = SmoothDragonAction((A - 0.4f) / 0.45f);
 		FVector P = Current.From;
 		P.Z = FMath::Lerp(Current.From.Z, Current.To.Z, Up);
 		P.X = FMath::Lerp(Current.From.X, Current.To.X, Over);
@@ -449,7 +449,7 @@ void UScalebornDragonActionComponent::TickAction(float DeltaTime)
 	case EKind::SnapTurn:
 	{
 		// A 90 degree heading change in 0.6 s: velocity, body and camera all swing round together.
-		const float Step = Current.Param * (Smooth(FMath::Min(Current.Time / 0.6f, 1.f)) - Smooth(FMath::Min((Current.Time - DeltaTime) / 0.6f, 1.f)));
+		const float Step = Current.Param * (SmoothDragonAction(FMath::Min(Current.Time / 0.6f, 1.f)) - SmoothDragonAction(FMath::Min((Current.Time - DeltaTime) / 0.6f, 1.f)));
 		if (Step != 0.f)
 		{
 			const FQuat Q(FVector::UpVector, FMath::DegreesToRadians(Step));

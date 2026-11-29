@@ -16,7 +16,7 @@ namespace
 	const FName RopeJump(TEXT("Traversal/RopeJump"));
 	constexpr double HandHeight = 193.0;
 	constexpr double HandForward = 28.0;
-	constexpr float ReachTime = 0.24f;
+	constexpr float RopeReachTime = 0.24f;
 
 	FVector SwingPosition(const AScalebornSwingRope& Rope, const FVector& Direction, double Angle, double HalfHeight)
 	{
@@ -31,14 +31,14 @@ AScalebornSwingRope* UScalebornRiderActionComponent::FindSwingRope() const
 	{
 		return nullptr;
 	}
-	const FVector Chest = Rider->GetActorLocation() + FVector(0, 0, 63);
+	const FVector ChestLocation = Rider->GetActorLocation() + FVector(0, 0, 63);
 	const FVector Forward = FRotator(0, Rider->GetController()->GetControlRotation().Yaw, 0).Vector();
 	AScalebornSwingRope* Best = nullptr;
 	double BestDistance = FMath::Square(150.0);
 	const FCollisionQueryParams Query(SCENE_QUERY_STAT(ScarlettRopeGrab), false, Rider);
 	for (TActorIterator<AScalebornSwingRope> Rope(GetWorld()); Rope; ++Rope)
 	{
-		const FVector FromChest = Rope->GetGrip() - Chest;
+		const FVector FromChest = Rope->GetGrip() - ChestLocation;
 		const double Distance = FromChest.SizeSquared();
 		if (Rope->IsInUse() || Distance >= BestDistance
 			|| (FromChest.SizeSquared2D() > FMath::Square(45.0) && FVector::DotProduct(Forward, FromChest.GetSafeNormal2D()) < 0.2))
@@ -46,7 +46,7 @@ AScalebornSwingRope* UScalebornRiderActionComponent::FindSwingRope() const
 			continue;
 		}
 		FHitResult Hit;
-		if (!GetWorld()->LineTraceSingleByObjectType(Hit, Chest, Rope->GetGrip(), FCollisionObjectQueryParams(ECC_WorldStatic), Query))
+		if (!GetWorld()->LineTraceSingleByObjectType(Hit, ChestLocation, Rope->GetGrip(), FCollisionObjectQueryParams(ECC_WorldStatic), Query))
 		{
 			Best = *Rope;
 			BestDistance = Distance;
@@ -65,7 +65,7 @@ bool UScalebornRiderActionComponent::BeginRopeSwing(AScalebornSwingRope& Rope)
 	const double Along = FVector::DotProduct(Origin - Rope.GetActorLocation(), Direction) + HandForward;
 	const double Angle = FMath::Asin(FMath::Clamp(Along / Length, -0.55, 0.55));
 	const FVector Target = SwingPosition(Rope, Direction, Angle, Rider->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-	const float Rate = Animation->GetClipLength(RopeReach) / ReachTime;
+	const float Rate = Animation->GetClipLength(RopeReach) / RopeReachTime;
 	if (Axis.IsNearlyZero() || !TraversalCapsuleFits(Target) || !TraversalPathClear(Origin, Target) || Rate <= 0.f || !Rope.Claim(*Rider))
 	{
 		return false;
@@ -109,12 +109,12 @@ void UScalebornRiderActionComponent::TickRopeSwing(float DeltaTime)
 	{
 		const FVector Target = SwingPosition(*Rope, SwingDirection, SwingAngle, HalfHeight);
 		FHitResult Block;
-		Rider->SetActorLocation(FMath::Lerp(TechniqueOrigin, Target, FMath::SmoothStep(0.f, ReachTime, Elapsed)), true, &Block);
+		Rider->SetActorLocation(FMath::Lerp(TechniqueOrigin, Target, FMath::SmoothStep(0.f, RopeReachTime, Elapsed)), true, &Block);
 		if (Block.IsValidBlockingHit() || Block.bStartPenetrating)
 		{
 			ReleaseRopeSwing(false, true);
 		}
-		else if (Elapsed >= ReachTime)
+		else if (Elapsed >= RopeReachTime)
 		{
 			if (BeginCombat(ECombatAction::Technique, RopeHang, true, 0.85f))
 			{

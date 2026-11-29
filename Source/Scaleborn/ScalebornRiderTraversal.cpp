@@ -48,7 +48,7 @@ bool UScalebornRiderActionComponent::TryTraversal()
 	const double Radius = Capsule->GetScaledCapsuleRadius();
 	const double HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
 	const FVector Origin = Rider->GetActorLocation();
-	const FVector Feet = Origin - FVector::UpVector * HalfHeight;
+	const FVector FeetLocation = Origin - FVector::UpVector * HalfHeight;
 	const FVector Forward = FRotator(0.f, Rider->GetController()->GetControlRotation().Yaw, 0.f).Vector();
 	const FCollisionObjectQueryParams StaticObjects(ECC_WorldStatic);
 	const FCollisionQueryParams Query(SCENE_QUERY_STAT(ScarlettLedge), false, Rider);
@@ -58,7 +58,7 @@ bool UScalebornRiderActionComponent::TryTraversal()
 	const bool bAirborne = IsAirborne();
 	const auto TraceWall = [&](double Height)
 	{
-		const FVector Start = Feet + FVector::UpVector * Height;
+		const FVector Start = FeetLocation + FVector::UpVector * Height;
 		return World->LineTraceSingleByObjectType(Wall, Start, Start + Forward * (Radius + 112.0), StaticObjects, Query)
 			&& FMath::Abs(Wall.ImpactNormal.Z) <= 0.38 && FVector::DotProduct(Forward, Wall.ImpactNormal) <= -0.55;
 	};
@@ -74,7 +74,7 @@ bool UScalebornRiderActionComponent::TryTraversal()
 	for (const FVector Sample : { InsideEdge, InsideEdge + TowardLedge * 34.0,
 		InsideEdge + AlongLedge * (Radius * 0.8), InsideEdge - AlongLedge * (Radius * 0.8) })
 	{
-		const FVector Start(Sample.X, Sample.Y, Feet.Z + 325.0);
+		const FVector Start(Sample.X, Sample.Y, FeetLocation.Z + 325.0);
 		const FVector End(Sample.X, Sample.Y, Wall.ImpactPoint.Z + 3.0);
 		FHitResult Surface;
 		if (World->LineTraceSingleByObjectType(Surface, Start, End, StaticObjects, Query) && Movement->IsWalkable(Surface))
@@ -89,7 +89,7 @@ bool UScalebornRiderActionComponent::TryTraversal()
 	}
 
 	FVector Destination = Top.ImpactPoint + FVector::UpVector * (HalfHeight + 8.0);
-	const double Rise = Top.ImpactPoint.Z - Feet.Z;
+	const double Rise = Top.ImpactPoint.Z - FeetLocation.Z;
 	const bool bHang = bAirborne || Rise >= 122.0;
 	const FVector Lip(Wall.ImpactPoint.X, Wall.ImpactPoint.Y, Top.ImpactPoint.Z);
 	const double CrossingHeight = Top.ImpactPoint.Z + HalfHeight + 12.0;
@@ -378,10 +378,10 @@ void UScalebornRiderActionComponent::TickTraversal(float DeltaTime, float Progre
 	{
 		UpdateLedgeGrip(DeltaTime, false);
 		const FVector Rise(TechniqueOrigin.X, TechniqueOrigin.Y, TechniqueAnchor.Z);
-		const FVector Cross(TechniqueTarget.X, TechniqueTarget.Y, TechniqueAnchor.Z);
+		const FVector AcrossLedge(TechniqueTarget.X, TechniqueTarget.Y, TechniqueAnchor.Z);
 		Desired = Progress < 0.40f ? FMath::Lerp(TechniqueOrigin, Rise, FMath::SmoothStep(0.f, 0.40f, Progress))
-			: Progress < 0.80f ? FMath::Lerp(Rise, Cross, FMath::SmoothStep(0.40f, 0.80f, Progress))
-			: FMath::Lerp(Cross, TechniqueTarget, FMath::SmoothStep(0.80f, 1.0f, Progress));
+			: Progress < 0.80f ? FMath::Lerp(Rise, AcrossLedge, FMath::SmoothStep(0.40f, 0.80f, Progress))
+			: FMath::Lerp(AcrossLedge, TechniqueTarget, FMath::SmoothStep(0.80f, 1.0f, Progress));
 	}
 	FHitResult Block;
 	Rider->SetActorLocation(Desired, true, &Block);

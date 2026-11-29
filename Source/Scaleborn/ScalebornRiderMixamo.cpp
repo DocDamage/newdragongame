@@ -11,8 +11,8 @@ namespace
 {
 	constexpr TCHAR MixamoPrefix[] = TEXT("Mixamo/");
 	const FName SwimGroup(TEXT("Mixamo/Swimming"));
-	const FVector LeftGrip(6.56, 0.58, -0.13);
-	const FVector RightGrip(-6.56, -0.58, 0.13);
+	const FVector MixamoLeftGrip(6.56, 0.58, -0.13);
+	const FVector MixamoRightGrip(-6.56, -0.58, 0.13);
 
 	FTransform FitProp(const UStaticMesh& Mesh, double Length, double GripFraction, const FVector& Grip, const FVector& Direction)
 	{
@@ -151,18 +151,18 @@ void UScalebornRiderActionComponent::ShowMixamoProps()
 	if (MixamoGroup == FName(TEXT("Mixamo/Torch")))
 	{
 		Show(true, LoadObject<UStaticMesh>(nullptr, TEXT("/Game/CastleTown/Static_Mesh/Props/SM_Torch_A.SM_Torch_A")),
-			LeftHand, 55.0, 0.29, LeftGrip, FVector(0.10, 0.53, -0.84));
+			LeftHand, 55.0, 0.29, MixamoLeftGrip, FVector(0.10, 0.53, -0.84));
 	}
 	else if (MixamoGroup == FName(TEXT("Mixamo/Pro_Longbow")) && !Clip.Contains(TEXT("Unarmed")) && BowMeshes.IsValidIndex(BowModel))
 	{
-		Show(true, BowMeshes[BowModel], LeftHand, 146.0, 0.50, LeftGrip, FVector(0.608, 0.340, -0.717));
+		Show(true, BowMeshes[BowModel], LeftHand, 146.0, 0.50, MixamoLeftGrip, FVector(0.608, 0.340, -0.717));
 	}
 	else if (MixamoGroup == FName(TEXT("Mixamo/Great_Sword")) || MixamoGroup == FName(TEXT("Mixamo/Sword_And_Shield"))
 		|| Clip == TEXT("Mixamo/Actions/Sheathing_Sword"))
 	{
 		const bool bGreatSword = MixamoGroup == FName(TEXT("Mixamo/Great_Sword"));
 		Show(false, LoadObject<UStaticMesh>(nullptr, TEXT("/Game/CastleTown/Static_Mesh/Props/SM_Sword_01.SM_Sword_01")),
-			RightHand, bGreatSword ? 138.0 : 96.0, 0.13, RightGrip, FVector(0.075, -0.057, 0.996));
+			RightHand, bGreatSword ? 138.0 : 96.0, 0.13, MixamoRightGrip, FVector(0.075, -0.057, 0.996));
 		if (MixamoGroup == FName(TEXT("Mixamo/Sword_And_Shield")))
 		{
 			Show(true, LoadObject<UStaticMesh>(nullptr, TEXT("/Game/CastleTown/Static_Mesh/Props/SM_Shield_01.SM_Shield_01")),
