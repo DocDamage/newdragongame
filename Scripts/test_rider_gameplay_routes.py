@@ -230,10 +230,11 @@ def run():
         yield from until(lambda: clip() == "Fab/Interaction/ReleaseLever", "Lever release did not play", 6)
         yield from frames(70)
         yield from approach(crop, "Plant seeds")
-        for name in ("Dig_And_Plant_Seeds", "Watering", "Pull_Plant"):
+        harvest = "Pick_Fruit" if "Mixamo/Field_Work/Pick_Fruit" in map(str, anim.get_rider_animation_ids()) else "Pull_Plant"
+        for name in ("Dig_And_Plant_Seeds", "Watering", harvest):
             yield from tap("E")
             yield from until(lambda: clip().endswith("/" + name), f"Crop interaction missed {name}, saw {clip()}", 6)
-            yield from until(lambda: clip() != "Mixamo/Farming/" + name, f"{name} never finished", 14)
+            yield from until(lambda: not clip().endswith("/" + name), f"{name} never finished", 14)
             yield from frames(15)
         crate = next(obj for obj in fixtures if obj.get_editor_property("interaction") == unreal.ScalebornInteraction.CRATE and obj.get_owner() is None)
         yield from approach(crate, "Carry crate")

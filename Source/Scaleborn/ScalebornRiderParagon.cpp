@@ -70,7 +70,9 @@ namespace
 
 bool UScalebornRiderActionComponent::StartTechnique(ETechniqueAction Action, const TCHAR* Clip, float PlayRate, bool bLock)
 {
-	if (!BeginCombat(ECombatAction::Technique, Paragon(Clip), Action == ETechniqueAction::Sword, PlayRate))
+	const bool bQualified = FCString::Strchr(Clip, TEXT('/')) != nullptr;
+	const FName Id = bQualified ? ResolveGameplayAnimation(FName(Clip)) : Paragon(Clip);
+	if (!BeginCombat(ECombatAction::Technique, Id, Action == ETechniqueAction::Sword, PlayRate, bQualified))
 	{
 		return false;
 	}
@@ -90,9 +92,10 @@ bool UScalebornRiderActionComponent::StartTechnique(ETechniqueAction Action, con
 
 void UScalebornRiderActionComponent::NextTechniqueClip(const TCHAR* Clip, bool bLoop, float PlayRate)
 {
-	const FName DefaultClip = Paragon(Clip);
+	const bool bQualified = FCString::Strchr(Clip, TEXT('/')) != nullptr;
+	const FName DefaultClip = bQualified ? FName(Clip) : Paragon(Clip);
 	const FName Chosen = ResolveGameplayAnimation(DefaultClip);
-	if (BeginCombat(ECombatAction::Technique, Chosen, bLoop, PlayRate, Chosen != DefaultClip))
+	if (BeginCombat(ECombatAction::Technique, Chosen, bLoop, PlayRate, bQualified || Chosen != DefaultClip))
 	{
 		++TechniqueStage;
 	}
@@ -126,6 +129,8 @@ void UScalebornRiderActionComponent::FinishTechnique(bool bStopAnimation, bool b
 	RestoreLedgeMesh();
 	ClearSwingRope();
 	ClearAdvancedTechnique();
+	ClearPairedAction();
+	CoverWall.Reset();
 	if (DiveShield)
 	{
 		DiveShield->SetVisibility(false);
@@ -448,6 +453,12 @@ void UScalebornRiderActionComponent::TickTechnique(float DeltaTime)
 	case ETechniqueAction::WorldUse:
 		TickWorldInteraction(Progress);
 		break;
+	case ETechniqueAction::Cover:
+		TickFieldCover(DeltaTime, Progress);
+		break;
+	case ETechniqueAction::PairedAction:
+		TickPairedAction(DeltaTime, Progress);
+		break;
 	case ETechniqueAction::Traversal:
 		TickTraversal(DeltaTime, Progress);
 		break;
@@ -503,7 +514,11 @@ void UScalebornRiderActionComponent::TickTechnique(float DeltaTime)
 			if (FindTechniqueTarget(Hit, 2400.f))
 			{
 				TechniqueTarget = Hit.ImpactPoint + FVector(0, 0, 65);
-				NextTechniqueClip(TEXT("GroundCastFire"), false, 1.35f);
+				const FName Fire = PreferRiderClip(TEXT("Mixamo/Field_Combat/Fireball"));
+				if (Fire.IsNone() || ResolveGameplayAnimation(Paragon(TEXT("GroundCastFire"))) != Paragon(TEXT("GroundCastFire")))
+					NextTechniqueClip(TEXT("GroundCastFire"), false, 1.35f);
+				else
+					NextTechniqueClip(*Fire.ToString(), false, 2.6f);
 			}
 			else
 			{
@@ -513,7 +528,7 @@ void UScalebornRiderActionComponent::TickTechnique(float DeltaTime)
 		}
 		else if (TechniqueStage == 2)
 		{
-			if (Progress >= 0.36f && !bImpactApplied)
+			if (Progress >= (ActionClip == TEXT("Mixamo/Field_Combat/Fireball") ? .55f : .36f) && !bImpactApplied)
 			{
 				bImpactApplied = true;
 				ApplyAreaImpact(TechniqueTarget, 210.f, 32.f);
@@ -606,7 +621,9 @@ void UScalebornRiderActionComponent::TickTechnique(float DeltaTime)
 				bTechniqueFlying = true;
 				Movement->SetMovementMode(MOVE_Flying);
 			}
-			NextTechniqueClip(TEXT("GrapplePull"), false, 1.f);
+			const FName Flight = bAerialGrapple ? PreferRiderClip(TEXT("Mixamo/Field_Movement/Flying")) : NAME_None;
+			if (Flight.IsNone()) NextTechniqueClip(TEXT("GrapplePull"), false, 1.f);
+			else NextTechniqueClip(*Flight.ToString(), false, 1.7f);
 		}
 		else if (TechniqueStage == 2)
 		{
@@ -848,7 +865,10 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 	FName Desired;
 	bool bLoop = false;
 	float Rate = 1.f;
-	const bool bExistingSprint = bSprintHeld && (bSprintStride || LocomotionClip == SprintStart || LocomotionClip == SprintPivot);
+	const FName Pivot = EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades()
+		? PreferRiderClip(TEXT("Mixamo/Field_Movement/Sprint_Pivot"), SprintPivot) : SprintPivot;
+	const bool bPivoting = LocomotionClip == SprintPivot || LocomotionClip == Pivot;
+	const bool bExistingSprint = bSprintHeld && (bSprintStride || LocomotionClip == SprintStart || bPivoting);
 	const bool bJogWasLooping = BackJogPhase == EBackJogPhase::Loop;
 	if (bSneakHeld || bExistingSprint) BackJogPhase = EBackJogPhase::None;
 	const bool bJog = !bSneakHeld && !bExistingSprint && SelectBackwardJog(Input, LookYaw, Desired, bLoop, Rate);
@@ -868,12 +888,12 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 		const FVector Velocity = Rider->GetVelocity();
 		const bool bReversing = bSprintStride && Velocity.SizeSquared2D() > FMath::Square(275.f)
 			&& FVector::DotProduct(Input, Velocity.GetSafeNormal2D()) < -0.55;
-		if (bReversing || (LocomotionClip == SprintPivot && LocomotionTime < 0.40f))
+		if (bReversing || (bPivoting && LocomotionTime < 0.40f))
 		{
-			Desired = SprintPivot;
-			Rate = FMath::Max(1.f, Animation->GetClipLength(SprintPivot) / 0.46f);
+			Desired = Pivot;
+			Rate = FMath::Max(1.f, Animation->GetClipLength(Pivot) / 0.46f);
 		}
-		else if (bSprintStride || LocomotionClip == SprintPivot || (LocomotionClip == SprintStart && LocomotionTime >= 0.36f))
+		else if (bSprintStride || bPivoting || (LocomotionClip == SprintStart && LocomotionTime >= 0.36f))
 		{
 			const double Grade = -FVector::DotProduct(Input, Movement->CurrentFloor.HitResult.ImpactNormal);
 			Desired = Grade > 0.16 ? SprintUphill : Grade < -0.16 ? SprintDownhill : SprintLoop;
@@ -886,7 +906,7 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 			Rate = 2.2f;
 		}
 	}
-	else if (!bJog && (LocomotionClip == SprintStart || bSprintStride || LocomotionClip == SprintPivot
+	else if (!bJog && (LocomotionClip == SprintStart || bSprintStride || bPivoting
 		|| (LocomotionClip == SprintStop && LocomotionTime < 0.40f && !bMoving)))
 	{
 		Desired = SprintStop;

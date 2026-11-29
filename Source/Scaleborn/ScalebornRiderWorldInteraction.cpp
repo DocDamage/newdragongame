@@ -3,10 +3,22 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "ScalebornFabLocationDoor.h"
+#include "ScalebornFabGameplay.h"
+#include "ScalebornHyperSite.h"
 #include "ScalebornRiderAnimationComponent.h"
 #include "ScalebornRiderInteractable.h"
 #include "ScalebornOathShard.h"
 #include "ScalebornPlayerController.h"
+
+namespace
+{
+	constexpr int32 LiftCrate = 3;
+	constexpr int32 PlaceCrate = 4;
+	const FName CrateLiftClip(TEXT("Mixamo/Field_Work/Crate_Lift"));
+	const FName CratePlaceClip(TEXT("Mixamo/Field_Work/Tender_Placement"));
+	const FName HarvestClip(TEXT("Mixamo/Field_Work/Pick_Fruit"));
+}
 
 AScalebornRiderInteractable* UScalebornRiderActionComponent::FindWorldInteraction() const
 {
@@ -38,6 +50,7 @@ AScalebornRiderInteractable* UScalebornRiderActionComponent::FindWorldInteractio
 
 FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 {
+	if (TechniqueAction == ETechniqueAction::Cover) return TEXT("A / D Slide along cover   W Peek   E / Q Leave cover");
 	if (PushedBarrow.IsValid() && CombatAction == ECombatAction::None)
 	{
 		return PushedBarrow->IsWheelbarrowLoaded() ? TEXT("E / Y Park wheelbarrow   LMB Dump cargo") : TEXT("E / Y Park wheelbarrow");
@@ -53,11 +66,21 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 		if (const auto* Controller = Cast<AScalebornPlayerController>(Rider->GetController())) return Shard->GetUsePrompt(*Controller);
 	}
 	const AScalebornRiderInteractable* Target = FindWorldInteraction();
-	return Target ? Target->GetUsePrompt() : FString();
+	if (Target) return Target->GetUsePrompt();
+	if (CanUseActions() && IsOnFoot() && CombatAction == ECombatAction::None && FishingPhase == EScalebornFishingPhase::Idle)
+	{
+		if (const auto* Site = AScalebornHyperSite::FindNearby(*Rider)) return Site->GetUsePrompt();
+		if (const auto* Door = AScalebornFabLocationDoor::FindNearby(*Rider)) return Door->GetUsePrompt();
+	}
+	if (const FString Paired = GetPairedActionPrompt(); !Paired.IsEmpty()) return Paired;
+	FHitResult Wall;
+	return FindCoverSurface(Wall) ? TEXT("E / Y Take cover") : FString();
 }
 
 bool UScalebornRiderActionComponent::TryWorldInteraction()
 {
+	if (TechniqueAction == ETechniqueAction::Cover) return TryCover();
+	if (TechniqueAction == ETechniqueAction::PairedAction) return TryPairedAction();
 	if (PushedBarrow.IsValid())
 	{
 		if (CombatAction == ECombatAction::None) ReleaseWheelbarrow();
@@ -77,7 +100,8 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 				CarriedCrate.Reset();
 				return true;
 			}
-			ReleaseCarriedCrate();
+			if (!BeginWorldUse(*CarriedCrate.Get(), ResolveGameplayAnimation(CratePlaceClip), 4.5f, PlaceCrate))
+				ReleaseCarriedCrate();
 		}
 		return true;
 	}
@@ -99,23 +123,62 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 		}
 	}
 	AScalebornRiderInteractable* Target = FindWorldInteraction();
-	if (!Target) return TechniqueAction == ETechniqueAction::WorldUse;
+	if (!Target)
+	{
+		if (CanUseActions() && IsOnFoot() && CombatAction == ECombatAction::None && FishingPhase == EScalebornFishingPhase::Idle)
+		{
+			if (auto* Site = AScalebornHyperSite::FindNearby(*Rider))
+			{
+				if (!Site->Use(*Rider)) ShowMessage(TEXT("This station is unavailable"));
+				return true;
+			}
+			if (auto* Door = AScalebornFabLocationDoor::FindNearby(*Rider)) return Door->Use(*Rider);
+		}
+		return TechniqueAction == ETechniqueAction::WorldUse || TryPairedAction() || TryCover();
+	}
 	if (Target->IsWheelbarrow()) return BeginWheelbarrow(*Target);
 	if (Target->IsCrate())
 	{
-		Target->AttachCrate(*Rider, *Rider->GetMesh());
-		CarriedCrate = Target;
+		if (!BeginWorldUse(*Target, ResolveGameplayAnimation(CrateLiftClip), 3.2f, LiftCrate))
+		{
+			Target->AttachCrate(*Rider, *Rider->GetMesh());
+			CarriedCrate = Target;
+		}
 		return true;
 	}
-	const FName Clip = ResolveGameplayAnimation(Target->GetUseClip());
-	if (!BeginCombat(ECombatAction::Technique, Clip, false, 1.1f, true))
+	const FName Default = Target->GetUseClip();
+	const FName Selected = ResolveGameplayAnimation(Default);
+	if (Target->IsHearth())
+	{
+		if (auto* Controller = Cast<AScalebornPlayerController>(Rider->GetController()))
+		{
+			Controller->GetFabGameplay()->RestoreAtCamp();
+			BeginWorldUse(*Target, Selected, 1.f);
+			ShowMessage(TEXT("Rested and resupplied"));
+			return true;
+		}
+		return false;
+	}
+	const FName Clip = Selected == Default && Target->IsHarvestReady() ? PreferRiderClip(HarvestClip, Selected) : Selected;
+	const float Rate = Clip.ToString().StartsWith(TEXT("Mixamo/Field_Work/Pick_Fruit"))
+		? FMath::Max(1.f, Animation->GetClipLength(Clip) / 2.f) : 1.1f;
+	return BeginWorldUse(*Target, Clip, Rate);
+}
+
+bool UScalebornRiderActionComponent::BeginWorldUse(AScalebornRiderInteractable& Target, FName Clip, float Rate, int32 Stage)
+{
+	if (!BeginCombat(ECombatAction::Technique, Clip, false, Rate, true))
 	{
 		return false;
 	}
-	InteractionTarget = Target;
+	InteractionTarget = &Target;
 	TechniqueAction = ETechniqueAction::WorldUse;
-	TechniqueStage = 0;
-	Rider->SetActorRotation((Target->GetUsePoint() - Rider->GetActorLocation()).GetSafeNormal2D().Rotation());
+	TechniqueStage = Stage;
+	if (Stage != PlaceCrate)
+	{
+		const FVector Toward = (Target.GetUsePoint() - Rider->GetActorLocation()).GetSafeNormal2D();
+		if (!Toward.IsNearlyZero()) Rider->SetActorRotation(Toward.Rotation());
+	}
 	Rider->GetCharacterMovement()->StopMovementImmediately();
 	LockMovement();
 	return true;
@@ -130,10 +193,16 @@ void UScalebornRiderActionComponent::TickWorldInteraction(float Progress)
 		return;
 	}
 	const bool bLever = Target->IsLever();
-	if (Target->IsCrate() && Progress >= 0.46f && !bImpactApplied)
+	if (Target->IsCrate() && Progress >= (TechniqueStage == PlaceCrate ? .64f : .46f) && !bImpactApplied)
 	{
 		bImpactApplied = true;
-		ReleaseCarriedCrate(Rider->GetActorForwardVector() * 470.0 + FVector::UpVector * 275.0);
+		if (TechniqueStage == LiftCrate && !Target->GetOwner())
+		{
+			Target->AttachCrate(*Rider, *Rider->GetMesh());
+			CarriedCrate = Target;
+		}
+		else if (TechniqueStage == PlaceCrate) ReleaseCarriedCrate();
+		else if (TechniqueStage != LiftCrate) ReleaseCarriedCrate(Rider->GetActorForwardVector() * 470.0 + FVector::UpVector * 275.0);
 	}
 	else if (!Target->IsCrate() && (!bLever || TechniqueStage == 1) && Progress >= (Target->IsCow() ? 0.82f : 0.52f) && !bImpactApplied)
 	{

@@ -42,6 +42,12 @@ namespace ScalebornGameplayAnimation
 			if (Name.EndsWith(TEXT("_L"))) return ESlot::DodgeLeft;
 			if (Name.EndsWith(TEXT("_R"))) return ESlot::DodgeRight;
 		}
+		if (Id == TEXT("Mixamo/Field_Movement/Dodging_Back")) return ESlot::DodgeBack;
+		if (Id == TEXT("Mixamo/Field_Movement/Dodging_Left_Right_Dodge_Mirrored")) return ESlot::DodgeLeft;
+		if (Id == TEXT("Mixamo/Field_Movement/Dodging_Right")) return ESlot::DodgeRight;
+		if (Id == TEXT("Mixamo/Field_Combat/Cross_Punch") || Id == TEXT("Mixamo/Field_Combat/Hook_Punch")) return ESlot::Punch;
+		if (Id == TEXT("Mixamo/Field_Combat/Kicking") || Id == TEXT("Mixamo/Field_Combat/Leg_Sweep")) return ESlot::Kick;
+		if (Id == TEXT("Mixamo/Field_Combat/Stable_Sword_Inward_Slash")) return ESlot::SingleBlade;
 
 		// A role owns the impact or interaction. Require an authored attack family, and keep airborne,
 		// prop-only, grappling, aim offsets, and transition clips out of ground strike slots.
@@ -205,6 +211,11 @@ FName UScalebornRiderActionComponent::ResolveGameplayAnimation(FName DefaultClip
 {
 	const FName* Assigned = GameplayAnimations.Find(ScalebornGameplayAnimation::GetSlot(DefaultClip));
 	return Assigned ? *Assigned : GetAssignedGameplayAnimation(GetContextualGameplayRole(DefaultClip), DefaultClip);
+}
+
+FName UScalebornRiderActionComponent::PreferRiderClip(FName Preferred, FName Fallback) const
+{
+	return Animation->GetClipLength(Preferred) > 0.f ? Preferred : Fallback;
 }
 
 bool UScalebornRiderActionComponent::BeginAssignedStrike(bool bKick, const FVector& Facing)

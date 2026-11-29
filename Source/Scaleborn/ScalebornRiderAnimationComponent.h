@@ -121,6 +121,7 @@ public:
 	bool IsPlayingGroundLanding() const { return !GroundLandingClip.IsNone() && ActiveClip == GroundLandingClip; }
 	void PlaySoftLanding(FName Override = NAME_None);
 	float GetClipLength(FName ClipId) const;
+	UAnimSequence* GetPairedAnimation(FName ClipId) const;
 	float GetActiveMontageLength() const;
 
 protected:

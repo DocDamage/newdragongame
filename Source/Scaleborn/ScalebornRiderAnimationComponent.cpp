@@ -269,6 +269,11 @@ float UScalebornRiderAnimationComponent::GetClipLength(FName ClipId) const
 	return Clip ? Clip->GetPlayLength() : 0.f;
 }
 
+UAnimSequence* UScalebornRiderAnimationComponent::GetPairedAnimation(FName ClipId) const
+{
+	return ResolveClip(ClipId);
+}
+
 float UScalebornRiderAnimationComponent::GetActiveMontageLength() const
 {
 	return ActiveMontage ? ActiveMontage->GetPlayLength() : 0.f;

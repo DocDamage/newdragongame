@@ -240,6 +240,11 @@ void UScalebornRiderActionComponent::ToggleWeapon(EScalebornRiderWeapon Weapon)
 			return;
 		}
 		if (Weapon == EScalebornRiderWeapon::Torch && Weapon != EquippedWeapon && !IsOnFoot()) return;
+		if (Weapon == EScalebornRiderWeapon::Rifle && EquippedWeapon == Weapon
+			&& BeginCombat(ECombatAction::EquipmentStow, ResolveGameplayAnimation(TEXT("Mixamo/Field_Combat/Rifle_Stow")), false, 2.6f, true))
+		{
+			return;
+		}
 		if (IsOnFoot() && Weapon == EquippedWeapon && UsesSwordLoadout()
 			&& BeginCombat(ECombatAction::EquipmentStow, ResolveGameplayAnimation(Weapon == EScalebornRiderWeapon::SwordShield
 				? TEXT("Mixamo/Sword_And_Shield/Sheath_Sword_1") : TEXT("Mixamo/Actions/Sheathing_Sword"))))
@@ -249,7 +254,11 @@ void UScalebornRiderActionComponent::ToggleWeapon(EScalebornRiderWeapon Weapon)
 		SetEquippedWeapon(Weapon == EquippedWeapon ? EScalebornRiderWeapon::None : Weapon);
 		if (HasFirearm() && IsOnFoot())
 		{
-			BeginCombat(ECombatAction::EquipmentDraw, GetFirearmClip(TEXT("Equip")), false, 1.25f, true);
+			const FName Default = GetFirearmClip(TEXT("Equip"));
+			const FName Field = EquippedWeapon == EScalebornRiderWeapon::Rifle && !HasGameplayAnimationBinding(Default)
+				? PreferRiderClip(TEXT("Mixamo/Field_Combat/Rifle_Draw")) : NAME_None;
+			if (Field.IsNone() || !BeginCombat(ECombatAction::EquipmentDraw, Field, false, 2.45f, true))
+				BeginCombat(ECombatAction::EquipmentDraw, Default, false, 1.25f, true);
 			return;
 		}
 		if (EquippedWeapon == EScalebornRiderWeapon::Torch && IsOnFoot())

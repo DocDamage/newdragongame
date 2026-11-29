@@ -5,6 +5,7 @@
 #include "ScalebornBeachSentry.generated.h"
 
 class AScalebornBallista;
+class UAnimSequence;
 class UStaticMeshComponent;
 class UScalebornRiderAnimationLibrary;
 
@@ -23,6 +24,10 @@ public:
 	void AssignBallista(AScalebornBallista& Weapon);
 	void HearDistraction(const FVector& Point);
 	void Greet(const ACharacter& Rider);
+	bool CanJoinPairedMove() const;
+	bool PlayPairedAnimation(ACharacter& Rider, FName Id, UAnimSequence& Clip, float Duration, bool bLoop);
+	void EndPairedAnimation();
+	bool IsPairedWith(const ACharacter& Rider) const { return PairedRider.Get() == &Rider; }
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Encounter")
 	EScalebornBeachRole GetBeachRole() const { return Role; }
@@ -73,6 +78,7 @@ private:
 	TObjectPtr<UScalebornRiderAnimationLibrary> ParagonLibrary;
 
 	TWeakObjectPtr<AScalebornBallista> Ballista;
+	TWeakObjectPtr<ACharacter> PairedRider;
 	int32 LastBallistaShot = 0;
 	EState State = EState::Patrol;
 	EScalebornBeachRole Role = EScalebornBeachRole::Sentry;

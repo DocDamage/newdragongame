@@ -7,6 +7,7 @@
 class ACharacter;
 class AController;
 class APlayerController;
+class AScalebornBeachSentry;
 class AScalebornSwingRope;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
@@ -202,7 +203,8 @@ private:
 	enum class ETechniqueAction : uint8
 	{
 		None, BackEvade, Stagger, Dive, GroundCast, HoverCast, Sword, Grapple, Recall, Emote, ShieldDive, Traversal,
-		Portal, Ward, Distraction, PlantSword, Shadowstrike, AirBrake, Knockdown, RopeSwing, WorldUse
+		Portal, Ward, Distraction, PlantSword, Shadowstrike, AirBrake, Knockdown, RopeSwing, WorldUse,
+		Cover, PairedAction
 	};
 	enum class EAttackDirection : uint8 { Neutral, Forward, Side, Back };
 	enum class EComboWeapon : uint8 { Unarmed, Blades, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, ShatteredOath };
@@ -233,6 +235,7 @@ private:
 	bool BeginWeaponCombo(EComboWeapon Weapon);
 	bool BeginEvade(const FVector& Input);
 	bool BeginAcrobaticEvade(const FVector2D& Stick, bool bAcrobatics, bool bSideSkip);
+	FName PreferRiderClip(FName Preferred, FName Fallback = NAME_None) const;
 	void ClearCombo();
 	void TickCombat(float DeltaTime);
 	void HeavyAttack(bool bPressed);
@@ -251,6 +254,17 @@ private:
 	bool BeginLedgeClimb();
 	AScalebornRiderInteractable* FindWorldInteraction() const;
 	void TickWorldInteraction(float Progress);
+	bool BeginWorldUse(AScalebornRiderInteractable& Target, FName Clip, float Rate, int32 Stage = 0);
+	bool FindCoverSurface(FHitResult& Hit) const;
+	bool TryCover();
+	void TickFieldCover(float DeltaTime, float Progress);
+	enum class EPairedMove : uint8 { Takedown, Throw, Stealth, Brutal, Subdue, Slam, Restrain, Count };
+	AScalebornBeachSentry* FindPairedTarget(EPairedMove& Move) const;
+	FString GetPairedActionPrompt() const;
+	bool TryPairedAction();
+	bool StartPairedStage(AScalebornBeachSentry& Target, FName PlayerClip, FName PartnerClip, float Duration, bool bLoop = false);
+	void TickPairedAction(float DeltaTime, float Progress);
+	void ClearPairedAction();
 	bool TryThrowCarriedCrate();
 	void ReleaseCarriedCrate(const FVector& Velocity = FVector::ZeroVector);
 	bool BeginWheelbarrow(AScalebornRiderInteractable& Barrow);
@@ -563,6 +577,10 @@ private:
 	double LedgeHopDirection = 0.0;
 	TWeakObjectPtr<AScalebornRiderInteractable> InteractionTarget;
 	TWeakObjectPtr<AScalebornRiderInteractable> CarriedCrate;
+	TWeakObjectPtr<UPrimitiveComponent> CoverWall;
+	FVector CoverNormal = FVector::ZeroVector;
+	TWeakObjectPtr<AScalebornBeachSentry> PairedTarget;
+	EPairedMove PairedMove = EPairedMove::Takedown;
 	TWeakObjectPtr<AScalebornRiderInteractable> PushedBarrow;
 	FVector PreviousBarrowPusherSpot = FVector::ZeroVector;
 	float BarrowTurn = 0.f;

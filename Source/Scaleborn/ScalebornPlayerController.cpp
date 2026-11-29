@@ -14,6 +14,7 @@
 #include "InputKeyEventArgs.h"
 #include "ScalebornDragonActionComponent.h"
 #include "ScalebornFabGameplay.h"
+#include "ScalebornHyperSite.h"
 #include "ScalebornFlightAnimComponent.h"
 #include "ScalebornRiderActionComponent.h"
 #include "ScalebornRiderAnimationComponent.h"
@@ -193,6 +194,12 @@ void AScalebornPlayerController::SimulateKey(FName KeyName, bool bPressed)
 	InputKey(FInputKeyEventArgs::CreateSimulated(FKey(KeyName), bPressed ? IE_Pressed : IE_Released, bPressed ? 1.f : 0.f));
 }
 
+void AScalebornPlayerController::SimulateMouseMotion(FVector2D Delta)
+{
+	InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::MouseX, IE_Axis, Delta.X, 1));
+	InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::MouseY, IE_Axis, Delta.Y, 1));
+}
+
 void AScalebornPlayerController::OnJumpPressed()
 {
 	if (UScalebornRiderActionComponent* Actions = GetRiderActions(); Actions && Actions->TryTraversalJump())
@@ -322,6 +329,7 @@ void AScalebornPlayerController::SwitchTo(APawn* NewPawn)
 
 void AScalebornPlayerController::ToggleDragon()
 {
+	if (AScalebornHyperSite::IsPicking(*this)) return;
 	APawn* Current = GetPawn();
 	UScalebornRiderAnimationComponent* Animation = GetRiderAnimation();
 	UScalebornRiderActionComponent* Actions = GetRiderActions();
@@ -488,6 +496,7 @@ UScalebornRiderAnimationComponent* AScalebornPlayerController::GetRiderAnimation
 
 void AScalebornPlayerController::OnRiderAttack()
 {
+	if (AScalebornHyperSite::IsPicking(*this)) return;
 	if (UScalebornRiderActionComponent* Actions = GetRiderActions())
 	{
 		Actions->Attack(false, GetRiderMovementInput());

@@ -494,7 +494,12 @@ void UScalebornRiderActionComponent::TickAdvancedTechnique(float DeltaTime, floa
 		break;
 	case ETechniqueAction::Knockdown:
 		if (TechniqueStage == 0 && bEnd) NextTechniqueClip(TEXT("GroundDownIdle"), true);
-		else if (TechniqueStage == 1 && Elapsed >= 1.1f) NextTechniqueClip(StandUp, false, 2.1f);
+		else if (TechniqueStage == 1 && Elapsed >= 1.1f)
+		{
+			const FName Recovery = PreferRiderClip(TEXT("Mixamo/Hit_Reactions/Getting_Up"));
+			if (Recovery.IsNone()) NextTechniqueClip(StandUp, false, 2.1f);
+			else NextTechniqueClip(*Recovery.ToString(), false, 2.35f);
+		}
 		else if (TechniqueStage == 2 && bEnd) FinishTechnique();
 		else if (TechniqueStage == 3)
 		{

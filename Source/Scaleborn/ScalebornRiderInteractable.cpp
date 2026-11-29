@@ -40,6 +40,11 @@ void AScalebornRiderInteractable::RefreshVisual()
 	Pivot->SetRelativeTransform(FTransform::Identity);
 	Visual->SetRelativeTransform(FTransform::Identity);
 	Visual->SetCollisionEnabled(Interaction == EScalebornInteraction::Door ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+	if (IsHearth())
+	{
+		Visual->SetStaticMesh(nullptr);
+		return;
+	}
 	if (IsCow() || IsWheelbarrow())
 	{
 		RefreshFarmVisual();
@@ -82,12 +87,14 @@ FVector AScalebornRiderInteractable::GetUsePoint() const
 	if (IsWheelbarrow()) return GetActorLocation() - GetActorForwardVector() * 75.0 + FVector::UpVector * 73.0;
 	if (IsCrate()) return Visual->Bounds.Origin;
 	if (Interaction == EScalebornInteraction::Crop) return GetActorLocation() + FVector(0.0, 0.0, 25.0);
+	if (IsHearth()) return GetActorLocation() + FVector(0.0, 0.0, 100.0);
 	return Interaction == EScalebornInteraction::Lever ? Pivot->GetComponentLocation()
 		: FVector(Visual->Bounds.Origin.X, Visual->Bounds.Origin.Y, GetActorLocation().Z + 95.0);
 }
 
 FString AScalebornRiderInteractable::GetUsePrompt() const
 {
+	if (IsHearth()) return TEXT("E / Y Rest by the hearth");
 	if (Interaction == EScalebornInteraction::Lever) return TEXT("E / Y Pull lever");
 	if (IsCow()) return CanMilk() ? TEXT("E / Y Milk cow") : FString();
 	if (IsWheelbarrow()) return TEXT("E / Y Push wheelbarrow");
@@ -101,6 +108,7 @@ FString AScalebornRiderInteractable::GetUsePrompt() const
 
 FName AScalebornRiderInteractable::GetUseClip() const
 {
+	if (IsHearth()) return FName(TEXT("Fab/Camp/RestByFire"));
 	if (Interaction == EScalebornInteraction::Lever) return FName(TEXT("Fab/Interaction/ReachLever"));
 	if (IsCow()) return FName(TEXT("Mixamo/Farming/Cow_Milking"));
 	if (IsCrate()) return FName(TEXT("Mixamo/Farming/Holding_Idle"));
@@ -114,6 +122,7 @@ FName AScalebornRiderInteractable::GetUseClip() const
 
 void AScalebornRiderInteractable::ApplyUse()
 {
+	if (IsHearth()) return;
 	if (IsCow())
 	{
 		MilkReadyTime = GetWorld()->GetTimeSeconds() + 35.0;

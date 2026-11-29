@@ -129,7 +129,8 @@ def run():
             assert delta.y * sign > 47 and abs(delta.x) < 4 and abs(delta.z) < 4, delta
             distances.append(round(delta.y, 1))
         yield from tap("W")
-        yield from until(lambda: clip() == "Traversal/LedgeClimb", "W did not start the climb")
+        climb = "Traversal/LedgeClimbBraced" if "Traversal/LedgeClimbBraced" in map(str, anim.get_rider_animation_ids()) else "Traversal/LedgeClimb"
+        yield from until(lambda: clip() == climb, "W did not start the climb")
         yield from until(move.is_moving_on_ground, "Scarlett did not land on the deck")
         land = rider.get_actor_location()
         assert land.x > base.x + 123 and abs(land.z - (base.z + 238 + half_height)) < 10, land
@@ -175,10 +176,11 @@ def run():
     def vault():
         yield from prep(y=-640)
         yield from tap("Z")
-        assert clip() == "Fab/Traversal/Vault", clip()
+        vault = "Mixamo/Field_Movement/Vault_Over_Box" if "Mixamo/Field_Movement/Vault_Over_Box" in map(str, anim.get_rider_animation_ids()) else "Fab/Traversal/Vault"
+        assert clip() == vault, clip()
         yield from until(move.is_moving_on_ground, "Vault did not finish")
         assert rider.get_actor_location().x - base.x > 175, rider.get_actor_location()
-        return {"clip": "Fab/Traversal/Vault"}
+        return {"clip": vault}
 
     yield from record("existing_vault", vault())
 

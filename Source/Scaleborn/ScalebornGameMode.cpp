@@ -7,6 +7,7 @@
 #include "GameFramework/Character.h"
 #include "Materials/MaterialInterface.h"
 #include "ScalebornBeachSentry.h"
+#include "ScalebornFabLocationDoor.h"
 #include "ScalebornFabRegions.h"
 #include "ScalebornHUD.h"
 #include "ScalebornPlayerController.h"
@@ -144,6 +145,7 @@ void AScalebornGameMode::RestartPlayer(AController* NewPlayer)
 	const FVector Right = Player->GetActorRightVector();
 	PlacePracticeSwing(*World, Origin, Forward, Right);
 	PlaceBeachInteractions(*World, Origin, Forward, Right);
+	AScalebornFabLocationDoor::PlaceHome(*World, *Player);
 	FVector Ground;
 	if (!TActorIterator<AScalebornPracticeTarget>(World)
 		&& FindBeachGround(*World, Origin + Forward * 335.0 + Right * 280.0, Ground))

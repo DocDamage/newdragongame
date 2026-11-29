@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import traceback
 from zipfile import ZipFile
 
@@ -35,7 +36,7 @@ def loose_group(stem):
     name = stem.lower()
     if "torch" in name:
         return "Torch"
-    if any(word in name for word in ("hang", "braced", "shimmy")):
+    if any(word in name for word in ("hang", "braced", "shimmy", "ledge")):
         return "Climbing"
     if any(word in name for word in ("swing", "wall crash")):
         return "Swinging"
@@ -43,6 +44,19 @@ def loose_group(stem):
         return "Swimming"
     if name in ("butterfly twirl", "macaco side"):
         return "Acrobatics"
+    if any(word in name for word in ("cover", "sneaking", "peek")) or name == "ducking":
+        return "Cover"
+    if any(word in name for word in ("hostage", "assassination", "takedown", "shoulder throw", "strangl", "being carried")):
+        return "Paired Actions"
+    if any(word in name for word in ("pick fruit", "picking up", "lifting object", "placement", "reaching down")):
+        return "Field Work"
+    if name.startswith("dodging") or name in ("pivot", "front flip", "jump over", "jumping over into combat", "vault over box", "flying"):
+        return "Field Movement"
+    if name in ("being electrocuted", "taking punch", "big body blow", "getting thrown", "sweep fall", "getting up", "stand up", "wobbling"):
+        return "Hit Reactions"
+    if name in ("block", "cross punch", "hook punch", "kicking", "leg sweep", "double dagger stab",
+                "stable sword inward slash", "grab and slam", "fireball", "grab and put back rifle", "unarmed equip over shoulder"):
+        return "Field Combat"
     return "Actions"
 
 
@@ -64,9 +78,13 @@ def stage(pilot):
             filename.write_bytes(data)
         aliases[alias], sources[alias] = name, origin
 
-    for file in sorted(FOLDER.glob("*.fbx")):
+    loose_files = list(FOLDER.glob("*.fbx"))
+    for folder in FOLDER.glob("Mixamo *"):
+        if folder.is_dir():
+            loose_files.extend(folder.rglob("*.fbx"))
+    for file in sorted(loose_files):
         if file.stem not in EXISTING:
-            add(loose_group(file.stem), file.stem, file.read_bytes(), file.name)
+            add(loose_group(file.stem), file.stem, file.read_bytes(), file.relative_to(FOLDER).as_posix())
     reference = None
     for archive in sorted(FOLDER.glob("* Pack.zip")):
         group = archive.stem.removesuffix(" Pack")
@@ -165,11 +183,52 @@ def measure(clip, mesh):
     return local
 
 
+def field_segments(entries, mesh):
+    """Extract practical gameplay timing from the longer vendor takes."""
+    definitions = (
+        ("Field_Combat/Block", "Block_Hold", 47, 57, False, 0, True),
+        ("Hit_Reactions/Taking_Punch", "Punch_Impact", 25, 59, False, 0, False),
+        ("Field_Combat/Grab_And_Put_Back_Rifle", "Rifle_Draw", 12, 96, False, 0, False),
+        ("Field_Combat/Grab_And_Put_Back_Rifle", "Rifle_Stow", 120, 219, False, 0, False),
+        ("Field_Work/Lifting_Object", "Crate_Lift", 2, 150, False, 0, False),
+        ("Field_Work/Picking_Up", "Ground_Pickup", 23, 110, False, 0, False),
+        ("Field_Movement/Front_Flip", "Flip_Evade", 0, 50, True, .32, False),
+        ("Field_Movement/Pivot", "Sprint_Pivot", 14, 43, False, 0, False),
+        ("Cover/Ducking", "Duck_Hold", 37, 45, False, 0, True),
+    )
+    if not any(f"Mixamo/{source}" in entries for source, *_ in definitions):
+        return {}
+    bake = runpy.run_path(str(PROJECT / "Scripts/build_motifect_combat.py"))["make_segment"]
+    result = {}
+    for source, name, start, end, root_motion, travel, freeze in definitions:
+        original = entries.get(f"Mixamo/{source}")
+        if not original:
+            continue
+        output = f"{DEST}/Gameplay"
+        asset_name = "MX_Gameplay_" + name
+        path = f"{output}/{asset_name}"
+        sample = None
+        if freeze:
+            model = original.get_editor_property("data_model_interface")
+            names = set(model.get_bone_track_names())
+            pose = unreal.AnimPoseExtensions.get_anim_pose_at_time(
+                original, start / 30, unreal.AnimPoseEvaluationOptions(optional_skeletal_mesh=mesh, should_retarget=False))
+            frozen = {bone: unreal.AnimPoseExtensions.get_bone_pose(pose, bone, unreal.AnimPoseSpaces.LOCAL)
+                      for bone in unreal.AnimPoseExtensions.get_bone_names(pose) if bone in names}
+            sample = lambda _pose: frozen
+        if shared.ASSETS.does_asset_exist(path):
+            clip = shared.BUILD["require_asset"](path)
+        else:
+            clip = bake(asset_name, DEST, original.get_name(), start, end, travel, mesh, output=output,
+                        root_motion=root_motion, animated_feet=True, should_retarget=False, sample_local=sample)
+        result[f"Mixamo/{source.split('/')[0]}/{name}"] = (clip, source)
+    return result
+
+
 def run(pilot):
     unreal.SystemLibrary.execute_console_command(None, "Interchange.FeatureFlags.Import.FBX 0")
     build = shared.BUILD
     aliases, sources = stage(pilot)
-    groups = dict(Counter(alias.split("/")[1] for alias in aliases))
     names = list(dict.fromkeys(aliases.values()))
     unreal.log(f"SCALEBORN MIXAMO staged {len(aliases)} entries and {len(names)} unique clips")
     source = shared.import_fbx("SK_MixamoReference", destination=SOURCE, staging=STAGING)
@@ -181,10 +240,16 @@ def run(pilot):
         raise RuntimeError("Could not save the shared Mixamo skeleton")
     target = build["require_asset"](build["RIDER_MESH"])
     target_skeleton = target.get_editor_property("skeleton")
-    clips, measurements = {}, {}
-    for start in range(0, len(names), 20):
-        originals = import_set(names[start:start + 20], skeleton)
-        if start == 0:
+    catalog = build["get_or_create_library"](LIBRARY)
+    previous = {str(alias): clip for alias, clip in catalog.get_editor_property("clips").items()}
+    clips = {name: clip for alias, name in aliases.items() if (clip := previous.get(alias))
+             and clip.get_name() == name and clip.get_editor_property("skeleton") == target_skeleton
+             and clip.get_play_length() > 0}
+    pending = [name for name in names if name not in clips]
+    donor = None
+    for start in range(0, len(pending), 20):
+        originals = import_set(pending[start:start + 20], skeleton)
+        if donor is None:
             donor = create_retargeter(source, target, next(iter(originals.values())))
         entries = {name: shared.ASSETS.find_asset_data(clip.get_path_name()) for name, clip in originals.items()}
         retargeted = build["retarget"]("Mixamo", list(entries.values()), target, output=DEST,
@@ -199,16 +264,20 @@ def run(pilot):
             build["match_animated_feet"](clip, clip)
             if not shared.ASSETS.save_loaded_asset(clip, False):
                 raise RuntimeError(f"Could not save {name}")
-            if pilot or any(name.endswith("_" + label) for label in PILOT):
-                measurements[name] = measure(clip, target)
         unreal.log(f"SCALEBORN MIXAMO retargeted {len(clips)}/{len(names)} clips")
-    catalog = build["get_or_create_library"](LIBRARY)
+    measurements = {name: measure(clip, target) for name, clip in clips.items()
+                    if pilot or any(name.endswith("_" + label) for label in PILOT)}
     entries = {alias: clips[name] for alias, name in aliases.items()}
     if not pilot:
+        for alias, (clip, source) in field_segments(entries, target).items():
+            entries[alias] = clip
+            sources[alias] = sources[f"Mixamo/{source}"]
         catalog.set_editor_property("clips", entries)
         if not shared.ASSETS.save_loaded_asset(catalog, False):
             raise RuntimeError("Could not save Scarlett's Mixamo animation library")
-    return {"count": len(aliases), "unique": len(names), "groups": groups, "sample_poses": measurements,
+    groups = dict(Counter(alias.split("/")[1] for alias in entries))
+    return {"count": len(entries), "unique": len({clip.get_path_name() for clip in entries.values()}),
+            "groups": groups, "sample_poses": measurements,
             "entries": {alias: {"source": sources[alias], "asset": clip.get_path_name(), "seconds": clip.get_play_length()}
                         for alias, clip in entries.items()}}
 

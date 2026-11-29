@@ -69,6 +69,10 @@
 			"Enabled": true
 		},
 		{
+			"Name": "CommonUI",
+			"Enabled": true
+		},
+		{
 			"Name": "CMC_PLUS",
 			"Enabled": true,
 			"MarketplaceURL": "https://venty.gitbook.io/cmc-plus"

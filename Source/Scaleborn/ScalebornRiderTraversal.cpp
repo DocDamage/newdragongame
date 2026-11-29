@@ -16,10 +16,12 @@ namespace
 	const FName LedgeHang(TEXT("Fab/Traversal/LedgeHang"));
 	const FName PullUp(TEXT("Fab/Traversal/LedgePullUp"));
 	const FName LedgeReach(TEXT("Traversal/LedgeReach"));
+	const FName LedgeReachBraced(TEXT("Traversal/LedgeReachBraced"));
 	const FName LedgeHold(TEXT("Traversal/LedgeHold"));
 	const FName ShimmyLeft(TEXT("Traversal/ShimmyLeft"));
 	const FName ShimmyRight(TEXT("Traversal/ShimmyRight"));
 	const FName LedgeClimb(TEXT("Traversal/LedgeClimb"));
+	const FName LedgeClimbBraced(TEXT("Traversal/LedgeClimbBraced"));
 	const FName LedgeDrop(TEXT("Traversal/LedgeDrop"));
 	constexpr double GripHeight = 182.0;
 	constexpr double GripDepth = 44.0;
@@ -137,8 +139,16 @@ bool UScalebornRiderActionComponent::TryTraversal()
 		}
 	}
 	const FName DefaultClip = Clip;
-	if (bUseMixamo) Clip = ResolveGameplayAnimation(Clip);
-	const float Rate = bUseMixamo ? Animation->GetClipLength(Clip) / 0.38f : bHang ? 1.f : 1.2f;
+	Clip = ResolveGameplayAnimation(Clip);
+	if (bUseMixamo && bAirborne && Clip == LedgeReach) Clip = PreferRiderClip(LedgeReachBraced, LedgeReach);
+	if (DefaultClip == Vault && Clip == Vault)
+	{
+		const FName Parkour = HasDrawnBlades() ? FName(TEXT("Mixamo/Field_Movement/Jumping_Over_Into_Combat"))
+			: Rise <= 68.0 ? FName(TEXT("Mixamo/Field_Movement/Jump_Over")) : FName(TEXT("Mixamo/Field_Movement/Vault_Over_Box"));
+		Clip = PreferRiderClip(Parkour, Vault);
+	}
+	const float Rate = bUseMixamo ? Animation->GetClipLength(Clip) / 0.38f
+		: DefaultClip == Vault && Clip != Vault ? FMath::Max(1.0f, Animation->GetClipLength(Clip) / .81f) : bHang ? 1.f : 1.2f;
 	if ((!bHang && !TraversalCapsuleFits(Destination)) || !BeginCombat(ECombatAction::Technique, Clip, bHang && !bUseMixamo, Rate, Clip != DefaultClip))
 	{
 		return false;
@@ -202,7 +212,9 @@ bool UScalebornRiderActionComponent::BeginLedgeClimb()
 		return false;
 	}
 	const FName DefaultClip = bMixamoLedge ? LedgeClimb : PullUp;
-	const FName Clip = ResolveGameplayAnimation(DefaultClip);
+	const FName Assigned = ResolveGameplayAnimation(DefaultClip);
+	const FName Clip = bMixamoLedge && !HasDrawnBlades() && Assigned == LedgeClimb
+		? PreferRiderClip(LedgeClimbBraced, Assigned) : Assigned;
 	const float Duration = bMixamoLedge ? 1.55f : Animation->GetClipLength(DefaultClip) / 1.25f;
 	if (!BeginCombat(ECombatAction::Technique, Clip, false, Animation->GetClipLength(Clip) / FMath::Max(0.01f, Duration), Clip != DefaultClip))
 	{

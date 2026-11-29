@@ -23,6 +23,10 @@ CLIPS = (
     ("RopeHang", "Swinging/Start_Swinging", 23, 42, "rope"),
     ("RopeJump", "Swinging/Swing_To_Land_2", 11, 34, "rope_drop"),
 )
+OPTIONAL_CLIPS = (
+    ("LedgeReachBraced", "Climbing/Jumping_To_Hanging_Ledge_Hit_To_Hanging_Braced", 3, 44, "reach"),
+    ("LedgeClimbBraced", "Climbing/Climbing_Pulling_Up_To_A_Ledge", 0, None, "climb"),
+)
 
 
 def smooth(x):
@@ -87,7 +91,8 @@ def run():
     source = json.loads((PROJECT / "Saved/mixamo_animations.json").read_text(encoding="utf-8"))["entries"]
     mesh = BUILD["require_asset"](BUILD["RIDER_MESH"])
     entries = {}
-    for name, alias, first, last, kind in CLIPS:
+    available = [clip for clip in OPTIONAL_CLIPS if f"Mixamo/{clip[1]}" in source]
+    for name, alias, first, last, kind in (*CLIPS, *available):
         clip = BUILD["require_asset"](source[f"Mixamo/{alias}"]["asset"])
         last = round(clip.get_play_length() * 30) if last is None else last
         folder = clip.get_path_name().rsplit("/", 1)[0]

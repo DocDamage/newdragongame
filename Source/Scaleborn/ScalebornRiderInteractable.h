@@ -10,7 +10,7 @@ class UStaticMeshComponent;
 UENUM(BlueprintType)
 enum class EScalebornInteraction : uint8
 {
-	Door, Lever, Crop, Crate, Cow, Wheelbarrow
+	Door, Lever, Crop, Crate, Cow, Wheelbarrow, Hearth
 };
 
 UCLASS()
@@ -42,6 +42,8 @@ public:
 	bool IsActivated() const { return bActivated; }
 
 	bool IsCrate() const { return Interaction == EScalebornInteraction::Crate; }
+	bool IsHearth() const { return Interaction == EScalebornInteraction::Hearth; }
+	bool IsHarvestReady() const { return Interaction == EScalebornInteraction::Crop && CropStage == 2; }
 	void AttachCrate(AActor& Carrier, USceneComponent& Mesh);
 	void ReleaseCrate(const FVector& Velocity);
 	bool IsLever() const { return Interaction == EScalebornInteraction::Lever; }

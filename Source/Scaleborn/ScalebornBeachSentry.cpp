@@ -123,6 +123,38 @@ void AScalebornBeachSentry::Greet(const ACharacter& Rider)
 	}
 }
 
+bool AScalebornBeachSentry::CanJoinPairedMove() const
+{
+	return !IsCrew() && CanBeDamaged() && Health > 0.f && !Ballista.IsValid() && !PairedRider.IsValid()
+		&& GetCharacterMovement()->IsMovingOnGround();
+}
+
+bool AScalebornBeachSentry::PlayPairedAnimation(ACharacter& Rider, FName Id, UAnimSequence& Clip, float Duration, bool bLoop)
+{
+	if ((!IsPairedWith(Rider) && !CanJoinPairedMove()) || Duration <= 0.f || !GetMesh()->GetSkeletalMeshAsset()
+		|| Clip.GetSkeleton() != GetMesh()->GetSkeletalMeshAsset()->GetSkeleton()) return false;
+	ChangeState(EState::React);
+	PairedRider = &Rider;
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+	GetMesh()->PlayAnimation(&Clip, bLoop);
+	GetMesh()->SetPlayRate(Clip.GetPlayLength() / Duration);
+	ActiveClip = Id;
+	return true;
+}
+
+void AScalebornBeachSentry::EndPairedAnimation()
+{
+	if (!PairedRider.IsValid() && !PairedRider.IsStale()) return;
+	PairedRider.Reset();
+	if (Health > 0.f)
+	{
+		GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		ChangeState(EState::Patrol);
+		Play(TEXT("SentryIdle"), true);
+	}
+}
+
 void AScalebornBeachSentry::BeginPlay()
 {
 	Super::BeginPlay();
@@ -498,6 +530,8 @@ void AScalebornBeachSentry::FightAsSpecialist(ACharacter& Target, const FVector&
 void AScalebornBeachSentry::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (PairedRider.IsValid()) return;
+	if (PairedRider.IsStale()) EndPairedAnimation();
 	Elapsed += DeltaSeconds;
 	GuardCooldown = FMath::Max(0.f, GuardCooldown - DeltaSeconds);
 	ChargeCooldown = FMath::Max(0.f, ChargeCooldown - DeltaSeconds);
@@ -616,6 +650,7 @@ float AScalebornBeachSentry::TakeDamage(float Damage, const FDamageEvent& Event,
 	{
 		return 0.f;
 	}
+	EndPairedAnimation();
 	const AActor* Source = DamageInstigator && DamageInstigator->GetPawn() ? DamageInstigator->GetPawn() : Causer;
 	const FVector Incoming = Source ? (Source->GetActorLocation() - GetActorLocation()).GetSafeNormal2D() : GetActorForwardVector();
 	const double Forward = FVector::DotProduct(Incoming, GetActorForwardVector());

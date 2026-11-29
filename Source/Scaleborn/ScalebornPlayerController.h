@@ -113,6 +113,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Testing")
 	void SimulateKey(FName KeyName, bool bPressed);
 
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Testing")
+	void SimulateMouseMotion(FVector2D Delta);
+
 	/** Testing (console): hurt the flown or nearest dragon, from an angle around it (0 front, 90 right). */
 	UFUNCTION(BlueprintCallable, Exec, Category = "Scaleborn|Testing")
 	void DragonHit(float Amount, float FromAngle = 0.f);

@@ -69,6 +69,36 @@ namespace ScalebornRiderRoutes
 	};
 
 	const FClipRoute Routes[] = {
+		{TEXT("Mixamo/Field_Combat/Fireball"), TEXT("Ground spell release"), TEXT("Release the ground spell with G")},
+		{TEXT("Mixamo/Field_Combat/Block"), TEXT("Unarmed guard start"), TEXT("Hold right mouse while unarmed")},
+		{TEXT("Mixamo/Field_Combat/Block_Hold"), TEXT("Unarmed guard loop"), TEXT("Hold right mouse while unarmed")},
+		{TEXT("Mixamo/Field_Combat/Rifle_Draw"), TEXT("Rifle Equip"), TEXT("Draw the rifle with Period")},
+		{TEXT("Mixamo/Field_Combat/Rifle_Stow"), TEXT("Rifle stow"), TEXT("Stow the drawn rifle with Period")},
+		{TEXT("Mixamo/Field_Combat/Unarmed_Equip_Over_Shoulder"), TEXT("Greatsword draw"), TEXT("Equip a greatsword")},
+		{TEXT("Mixamo/Hit_Reactions/Punch_Impact"), TEXT("Unarmed hit Forward"), TEXT("Take a frontal hit")},
+		{TEXT("Mixamo/Hit_Reactions/Getting_Up"), TEXT("Knockdown recovery"), TEXT("Stand up after a knockdown")},
+		{TEXT("Mixamo/Hit_Reactions/Stand_Up"), TEXT("Knockdown recovery"), TEXT("Stand up after a knockdown")},
+		{TEXT("Mixamo/Field_Work/Pick_Fruit"), TEXT("Crop harvest"), TEXT("Harvest a mature crop with E")},
+		{TEXT("Mixamo/Field_Work/Pick_Fruit_1"), TEXT("Crop harvest"), TEXT("Harvest a mature crop with E")},
+		{TEXT("Mixamo/Field_Work/Crate_Lift"), TEXT("Crate pickup"), TEXT("Lift a crate with E")},
+		{TEXT("Mixamo/Field_Work/Lifting_Object"), TEXT("Crate pickup"), TEXT("Lift a crate with E")},
+		{TEXT("Mixamo/Field_Work/Ground_Pickup"), TEXT("Crate pickup"), TEXT("Lift a crate with E")},
+		{TEXT("Mixamo/Field_Work/Picking_Up"), TEXT("Crate pickup"), TEXT("Lift a crate with E")},
+		{TEXT("Mixamo/Field_Work/Reaching_Down"), TEXT("Crate pickup"), TEXT("Lift a crate with E")},
+		{TEXT("Mixamo/Field_Work/Tender_Placement"), TEXT("Crate placement"), TEXT("Set a carried crate down with E")},
+		{TEXT("Mixamo/Cover/Cover_To_Stand"), TEXT("Leave cover"), TEXT("Press E in cover")},
+		{TEXT("Mixamo/Cover/Cover_To_Stand_1"), TEXT("Leave cover"), TEXT("Press E in cover")},
+		{TEXT("Mixamo/Cover/Left_Cover_Sneak"), TEXT("Cover slide left")},
+		{TEXT("Mixamo/Cover/Left_Cover_Sneak_1"), TEXT("Cover slide left"), TEXT("Hold A in cover")},
+		{TEXT("Mixamo/Cover/Right_Cover_Sneak"), TEXT("Cover slide right"), TEXT("Hold D in cover")},
+		{TEXT("Mixamo/Paired_Actions/Double_Leg_Takedown_Attacker"), TEXT("Unarmed takedown")},
+		{TEXT("Mixamo/Paired_Actions/Double_Leg_Takedown_Attacker_1"), TEXT("Unarmed takedown"), TEXT("Use E in front of an enemy sentry while unarmed")},
+		{TEXT("Mixamo/Field_Movement/Jump_Over"), TEXT("Vault"), TEXT("Vault a low obstacle with Z")},
+		{TEXT("Mixamo/Field_Movement/Jumping_Over_Into_Combat"), TEXT("Vault"), TEXT("Vault with a drawn blade using Z")},
+		{TEXT("Mixamo/Field_Movement/Vault_Over_Box"), TEXT("Vault"), TEXT("Vault an obstacle with Z")},
+		{TEXT("Fab/Traversal/Vault"), TEXT("Vault")},
+		{TEXT("Traversal/LedgeReachBraced"), TEXT("Ledge grab"), TEXT("Grab a ledge from the air with Z")},
+		{TEXT("Traversal/LedgeClimbBraced"), TEXT("Ledge climb"), TEXT("Climb from a hanging ledge with Space")},
 		{TEXT("Mixamo/Farming/Cow_Milking"), TEXT("Milk cow"), TEXT("Milk a cow with E")},
 		{TEXT("Mixamo/Farming/Wheelbarrow_Walk"), TEXT("Wheelbarrow walk"), TEXT("Push a wheelbarrow")},
 		{TEXT("Mixamo/Farming/Wheelbarrow_Walk_2"), TEXT("Wheelbarrow walk")},
@@ -526,7 +556,8 @@ FName UScalebornRiderActionComponent::GetRiderLandingAnimation(FName DefaultClip
 bool UScalebornRiderActionComponent::HasGameplayGuard() const
 {
 	return HasDrawnBlades() || UsesSwordLoadout() || EquippedWeapon == EScalebornRiderWeapon::Hammer
-		|| EquippedWeapon == EScalebornRiderWeapon::Polearm;
+		|| EquippedWeapon == EScalebornRiderWeapon::Polearm
+		|| (EquippedWeapon == EScalebornRiderWeapon::None && !PreferRiderClip(TEXT("Mixamo/Field_Combat/Block")).IsNone());
 }
 
 FName UScalebornRiderActionComponent::GetGameplayGuard(const TCHAR* Phase, FName DefaultClip, double Forward, double Side) const
@@ -549,13 +580,19 @@ FName UScalebornRiderActionComponent::GetGameplayGuard(const TCHAR* Phase, FName
 		DefaultClip = IsStaffEquipped() ? FName(TEXT("Fab/MotifectMartialArts/staff_block"))
 			: FName(TEXT("Weapons/Spear/2Hand/Pose01/A_2H_Block_01"));
 	}
+	else if (EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades())
+	{
+		DefaultClip = PreferRiderClip(bStart || bHit ? FName(TEXT("Mixamo/Field_Combat/Block"))
+			: FName(TEXT("Mixamo/Field_Combat/Block_Hold")), DefaultClip);
+	}
 	const TCHAR* HitSide = FMath::Abs(Side) > FMath::Abs(Forward) ? Directions[Side > 0.0 ? 2 : 6] : Directions[Forward < 0.0 ? 4 : 0];
 	return GetAssignedGameplayAnimation(Role(GetGameplayEquipment(), Phase, bHit ? HitSide : TEXT("")), DefaultClip);
 }
 
 float UScalebornRiderActionComponent::ModifyIncomingDamage(float Damage, const AActor* Source) const
 {
-	if (!UsesSwordLoadout() || !bGuardHeld || !Source || !IsOnFoot())
+	const bool bUnarmed = EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades();
+	if ((!UsesSwordLoadout() && !bUnarmed) || !bGuardHeld || !Source || !IsOnFoot())
 	{
 		return Damage;
 	}
@@ -563,7 +600,7 @@ float UScalebornRiderActionComponent::ModifyIncomingDamage(float Damage, const A
 		|| (CombatAction == ECombatAction::React && ActionClip == GetGameplayGuard(TEXT("guard hit"), NAME_None));
 	const FVector Direction = (Source->GetActorLocation() - Rider->GetActorLocation()).GetSafeNormal2D();
 	return bGuarding && FVector::DotProduct(Direction, Rider->GetActorForwardVector()) >= 0.4
-		? Damage * (EquippedWeapon == EScalebornRiderWeapon::SwordShield ? 0.2f : 0.5f) : Damage;
+		? Damage * (bUnarmed ? 0.68f : EquippedWeapon == EScalebornRiderWeapon::SwordShield ? 0.2f : 0.5f) : Damage;
 }
 
 bool UScalebornRiderActionComponent::BeginLoadoutStrike(const FAttackRequest& Request, int32 Index)
