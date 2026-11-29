@@ -51,6 +51,10 @@
 			"Enabled": false
 		},
 		{
+			"Name": "PCG",
+			"Enabled": true
+		},
+		{
 			"Name": "ClothSetupKit",
 			"Enabled": true,
 			"Optional": true
@@ -63,6 +67,47 @@
 		{
 			"Name": "EnhancedInput",
 			"Enabled": true
+		},
+		{
+			"Name": "CMC_PLUS",
+			"Enabled": true,
+			"MarketplaceURL": "https://venty.gitbook.io/cmc-plus"
+		},
+		{
+			"Name": "EasyDisplayCustomNotificationWidget",
+			"Enabled": true,
+			"MarketplaceURL": "https://www.fab.com/listings/9283989c-bd26-4f2b-913b-2570300f1b4f",
+			"SupportedTargetPlatforms": [
+				"Win64"
+			]
+		},
+		{
+			"Name": "AdvancedInteractionSystem",
+			"Enabled": true
+		},
+		{
+			"Name": "SolidCompassSystem",
+			"Enabled": true
+		},
+		{
+			"Name": "RadialWeaponWheel",
+			"Enabled": true
+		},
+		{
+			"Name": "DynamicRope",
+			"Enabled": true
+		},
+		{
+			"Name": "FootstepKitLite",
+			"Enabled": true,
+			"MarketplaceURL": "https://www.fab.com/listings/a590fe62-bbb6-4ee6-9bde-971ca77589df",
+			"PlatformAllowList": ["Win64"]
+		},
+		{
+			"Name": "GmSimpleFishMovementTemplate",
+			"Enabled": true,
+			"MarketplaceURL": "https://www.fab.com/listings/f6ea4830-16b9-48ea-ae09-9510cb637d87",
+			"PlatformAllowList": ["Win64"]
 		}
 	]
 }

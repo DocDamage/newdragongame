@@ -12,5 +12,6 @@ class SCALEBORN_API AScalebornGameMode : public AGameModeBase
 
 public:
 	AScalebornGameMode();
+	virtual void StartPlay() override;
 	virtual void RestartPlayer(AController* NewPlayer) override;
 };

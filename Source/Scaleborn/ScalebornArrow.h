@@ -16,13 +16,16 @@ class SCALEBORN_API AScalebornArrow : public AActor
 
 public:
 	AScalebornArrow();
-	void Launch(UStaticMesh* Model, const FVector& Direction, AActor* Mount);
+	void Launch(UStaticMesh* Model, const FVector& Direction, AActor* Mount, float InDamage);
+	void IgnoreActor(AActor* Actor);
 	static constexpr float Speed = 7200.f;
 	static constexpr float GravityScale = 0.45f;
 	static constexpr float HalfLength = 38.5f;
 	static constexpr float MeshHeight = 3.2f;
 
 private:
+	float Damage = 32.f;
+
 	UFUNCTION()
 	void OnArrowStopped(const FHitResult& Hit);
 

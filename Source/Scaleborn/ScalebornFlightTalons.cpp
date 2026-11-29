@@ -13,6 +13,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PhysicsVolume.h"
 #include "GameFramework/PlayerController.h"
+#include "ScalebornDragonActionComponent.h"
 
 namespace
 {
@@ -127,6 +128,14 @@ void UScalebornFlightAnimComponent::DropHeld(bool bThrow)
 	}
 	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
 	const FVector Velocity = bThrow ? Dragon->GetCharacterMovement()->Velocity : FVector::ZeroVector;
+	if (bThrow)
+	{
+		// Let go in the air: the talons open (hovering) or fling it away (flying).
+		if (UScalebornDragonActionComponent* Actions = GetOwner()->FindComponentByClass<UScalebornDragonActionComponent>())
+		{
+			Actions->OnTalonsReleased(Velocity.Size() > FlySpeed);
+		}
+	}
 	Actor->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 	Actor->SetActorEnableCollision(true);
 	if (ACharacter* Character = Cast<ACharacter>(Actor))

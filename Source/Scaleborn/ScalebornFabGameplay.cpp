@@ -1,0 +1,606 @@
+#include "ScalebornFabGameplay.h"
+
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Blueprint/UserWidget.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/InputComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "PhysicsEngine/PhysicsHandleComponent.h"
+#include "ScalebornHUD.h"
+#include "UObject/StructOnScope.h"
+#include "UObject/UnrealType.h"
+
+namespace
+{
+	constexpr double LockRange = 2100.0;
+	constexpr double ForceRange = 1700.0;
+
+	FString PropertyKey(const FString& Name)
+	{
+		FString Key = Name.ToLower();
+		Key.ReplaceInline(TEXT(" "), TEXT(""));
+		Key.ReplaceInline(TEXT("_"), TEXT(""));
+		return Key;
+	}
+
+	template <class T>
+	T* FabProperty(const UStruct* Owner, const TCHAR* Key)
+	{
+		for (TFieldIterator<T> It(Owner); It; ++It)
+		{
+			if (PropertyKey(It->GetName()) == Key)
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	UFunction* FabFunction(UObject* Object, const TCHAR* Key)
+	{
+		if (Object)
+		{
+			for (TFieldIterator<UFunction> It(Object->GetClass()); It; ++It)
+			{
+				if (PropertyKey(It->GetName()) == Key)
+					return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	bool CallFab(UObject* Object, const TCHAR* Key, TFunctionRef<void(UFunction*, void*)> SetParams)
+	{
+		if (UFunction* Function = FabFunction(Object, Key))
+		{
+			FStructOnScope Params(Function);
+			SetParams(Function, Params.GetStructMemory());
+			Object->ProcessEvent(Function, Params.GetStructMemory());
+			return true;
+		}
+		return false;
+	}
+
+	bool CallFab(UObject* Object, const TCHAR* Key)
+	{
+		return CallFab(Object, Key, [](UFunction*, void*) {});
+	}
+
+	FNumericProperty* Numeric(FProperty* Property)
+	{
+		if (FEnumProperty* Enum = CastField<FEnumProperty>(Property))
+			return Enum->GetUnderlyingProperty();
+		return CastField<FNumericProperty>(Property);
+	}
+
+	const UEnum* PropertyEnum(const FProperty* Property)
+	{
+		if (const FEnumProperty* Enum = CastField<FEnumProperty>(Property))
+			return Enum->GetEnum();
+		if (const FByteProperty* Byte = CastField<FByteProperty>(Property))
+			return Byte->Enum;
+		return nullptr;
+	}
+
+	double ReadNumber(FProperty* Property, const void* Value)
+	{
+		const FNumericProperty* Number = Numeric(Property);
+		if (!Number || !Value)
+			return 0;
+		return Number->IsFloatingPoint() ? Number->GetFloatingPointPropertyValue(Value)
+			: static_cast<double>(Number->GetSignedIntPropertyValue(Value));
+	}
+
+	double ReadNumber(UObject* Object, const TCHAR* Key)
+	{
+		FProperty* Field = Object ? FabProperty<FProperty>(Object->GetClass(), Key) : nullptr;
+		return Field ? ReadNumber(Field, Field->ContainerPtrToValuePtr<void>(Object)) : 0.0;
+	}
+
+	void WriteNumber(FProperty* Property, void* Container, double Value)
+	{
+		if (const FNumericProperty* Number = Numeric(Property))
+		{
+			void* Place = Property->ContainerPtrToValuePtr<void>(Container);
+			if (Number->IsFloatingPoint())
+				Number->SetFloatingPointPropertyValue(Place, Value);
+			else
+				Number->SetIntPropertyValue(Place, static_cast<int64>(Value));
+		}
+	}
+
+	void SetObject(UObject* Owner, const TCHAR* Key, UObject* Value)
+	{
+		if (FObjectPropertyBase* Field = Owner ? FabProperty<FObjectPropertyBase>(Owner->GetClass(), Key) : nullptr;
+			Field && (!Value || Value->IsA(Field->PropertyClass)))
+		{
+			Field->SetObjectPropertyValue_InContainer(Owner, Value);
+		}
+	}
+
+	UObject* GetObject(UObject* Owner, const TCHAR* Key)
+	{
+		if (FObjectPropertyBase* Field = Owner ? FabProperty<FObjectPropertyBase>(Owner->GetClass(), Key) : nullptr)
+			return Field->GetObjectPropertyValue_InContainer(Owner);
+		return nullptr;
+	}
+
+	void ForEachStat(UObject* Object, const TCHAR* Key, TFunctionRef<void(int64, const FString&, double)> Visit)
+	{
+		FMapProperty* Field = Object ? FabProperty<FMapProperty>(Object->GetClass(), Key) : nullptr;
+		const UEnum* Enum = Field ? PropertyEnum(Field->KeyProp) : nullptr;
+		if (!Enum)
+			return;
+		FScriptMapHelper Map(Field, Field->ContainerPtrToValuePtr<void>(Object));
+		for (FScriptMapHelper::FIterator It(Map); It; ++It)
+		{
+			const int64 Index = static_cast<int64>(ReadNumber(Field->KeyProp, Map.GetKeyPtr(It.GetInternalIndex())));
+			Visit(Index, Enum->GetDisplayNameTextByValue(Index).ToString(), ReadNumber(Field->ValueProp, Map.GetValuePtr(It.GetInternalIndex())));
+		}
+	}
+
+	void InitializeBaseAttributes(UObject* Stats)
+	{
+		FMapProperty* Field = Stats ? FabProperty<FMapProperty>(Stats->GetClass(), TEXT("baseattributes")) : nullptr;
+		const UEnum* Enum = Field ? PropertyEnum(Field->KeyProp) : nullptr;
+		if (!Enum || !Numeric(Field->ValueProp))
+			return;
+		FScriptMapHelper Map(Field, Field->ContainerPtrToValuePtr<void>(Stats));
+		if (Map.Num() > 0)
+			return;
+		for (int32 I = 0; I < Enum->NumEnums() - 1; ++I)
+		{
+			if (Enum->GetDisplayNameTextByIndex(I).ToString().Equals(TEXT("None"), ESearchCase::IgnoreCase))
+				continue;
+			const int32 Slot = Map.AddDefaultValue_Invalid_NeedsRehash();
+			Numeric(Field->KeyProp)->SetIntPropertyValue(Map.GetKeyPtr(Slot), Enum->GetValueByIndex(I));
+			FNumericProperty* Value = Numeric(Field->ValueProp);
+			if (Value->IsFloatingPoint())
+				Value->SetFloatingPointPropertyValue(Map.GetValuePtr(Slot), 10.0);
+			else
+				Value->SetIntPropertyValue(Map.GetValuePtr(Slot), static_cast<int64>(10));
+		}
+		Map.Rehash();
+	}
+
+	UActorComponent* AttachFab(APawn& Pawn, const TCHAR* ClassPath)
+	{
+		if (UClass* Class = LoadClass<UActorComponent>(nullptr, ClassPath))
+		{
+			UActorComponent* Value = NewObject<UActorComponent>(&Pawn, Class);
+			Pawn.AddInstanceComponent(Value);
+			Value->RegisterComponent();
+			return Value;
+		}
+		return nullptr;
+	}
+
+	UUserWidget* MakeWidget(APlayerController* Player, const TCHAR* ClassPath)
+	{
+		if (Player && Player->IsLocalController())
+		{
+			if (UClass* Class = LoadClass<UUserWidget>(nullptr, ClassPath))
+			{
+				return CreateWidget(Player, Class);
+			}
+		}
+		return nullptr;
+	}
+
+	FVector TargetPoint(const AActor& Target)
+	{
+		return Target.GetActorLocation() + FVector(0, 0, 44);
+	}
+}
+
+UScalebornFabGameplay::UScalebornFabGameplay()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+}
+
+APlayerController* UScalebornFabGameplay::Player() const
+{
+	return Cast<APlayerController>(GetOwner());
+}
+
+bool UScalebornFabGameplay::RiderIsControlled() const
+{
+	return Rider.IsValid() && Player() && Player()->GetPawn() == Rider.Get();
+}
+
+void UScalebornFabGameplay::SetRider(APawn* Pawn)
+{
+	if (!Pawn || Rider == Pawn)
+		return;
+	if (Rider.IsValid())
+	{
+		EndForce();
+		SetLockedTarget(nullptr);
+		Rider->OnTakeAnyDamage.RemoveDynamic(this, &UScalebornFabGameplay::OnRiderDamage);
+	}
+	if (UAnimInstance* Animation = HandyAnimation.Get())
+	{
+		Animation->OnMontageEnded.RemoveDynamic(this, &UScalebornFabGameplay::OnHandyMontageEnded);
+	}
+	HandyActionManager = nullptr;
+	HandyAnimation.Reset();
+	HandyMontage.Reset();
+	Rider = Pawn;
+	Stats = nullptr;
+	Leveling = nullptr;
+	TargetSystem = nullptr;
+	Psychokinesis = nullptr;
+	InstalledForceActor.Reset();
+	bPackComponentsInitialized = false;
+	Pawn->OnTakeAnyDamage.AddUniqueDynamic(this, &UScalebornFabGameplay::OnRiderDamage);
+}
+
+void UScalebornFabGameplay::EnsurePackComponents()
+{
+	if (!Rider.IsValid() || bPackComponentsInitialized)
+		return;
+	bPackComponentsInitialized = true;
+	Leveling = AttachFab(*Rider, TEXT("/Game/SoulslikeStatsSystem/SoulslikeSystems/Components/BPC_Leveling.BPC_Leveling_C"));
+	Stats = AttachFab(*Rider, TEXT("/Game/SoulslikeStatsSystem/SoulslikeSystems/Components/BPC_stats.BPC_stats_C"));
+	InitializeBaseAttributes(Stats);
+	TargetSystem = AttachFab(*Rider, TEXT("/Game/ALTSSystem/Blueprints/AC_TargetSystem.AC_TargetSystem_C"));
+	if (TargetSystem)
+	{
+		SetObject(TargetSystem, TEXT("character"), Rider.Get());
+		// The vendor's demo tick casts to its demo character. The controller supplies camera updates and native targets.
+		TargetSystem->SetComponentTickEnabled(false);
+	}
+	Psychokinesis = AttachFab(*Rider, TEXT("/Game/Psychokinesis_Pack/Blueprints/Telekinesis/BP_Telekinesis_Component.BP_Telekinesis_Component_C"));
+	HandyActionManager = AttachFab(*Rider, TEXT("/Game/HandyActionBase/Blueprint/BPC_HandyActionManager.BPC_HandyActionManager_C"));
+	RefreshStats(true);
+}
+
+void UScalebornFabGameplay::OnRiderCombatAnimation(UAnimInstance& Animation, UAnimMontage& Montage)
+{
+	if (!HandyActionManager)
+		return;
+
+	if (HandyAnimation.Get() != &Animation)
+	{
+		if (UAnimInstance* Previous = HandyAnimation.Get())
+		{
+			Previous->OnMontageEnded.RemoveDynamic(this, &UScalebornFabGameplay::OnHandyMontageEnded);
+		}
+		Animation.OnMontageEnded.AddUniqueDynamic(this, &UScalebornFabGameplay::OnHandyMontageEnded);
+		HandyAnimation = &Animation;
+	}
+	HandyMontage = &Montage;
+	CallFab(HandyActionManager, TEXT("onanimstart"));
+}
+
+void UScalebornFabGameplay::OnHandyMontageEnded(UAnimMontage* Montage, bool)
+{
+	if (HandyMontage.Get() == Montage)
+	{
+		CallFab(HandyActionManager, TEXT("onanimcomplete"));
+		HandyMontage.Reset();
+	}
+}
+
+void UScalebornFabGameplay::BindInput(UInputComponent& Input)
+{
+	Input.BindKey(EKeys::MiddleMouseButton, IE_Pressed, this, &UScalebornFabGameplay::ToggleLock);
+	Input.BindKey(EKeys::LeftBracket, IE_Pressed, this, &UScalebornFabGameplay::CycleLeft);
+	Input.BindKey(EKeys::RightBracket, IE_Pressed, this, &UScalebornFabGameplay::CycleRight);
+	Input.BindKey(EKeys::M, IE_Pressed, this, &UScalebornFabGameplay::BeginForce);
+	Input.BindKey(EKeys::M, IE_Released, this, &UScalebornFabGameplay::EndForce);
+	Input.BindKey(EKeys::Tab, IE_Pressed, this, &UScalebornFabGameplay::ToggleStats);
+	Input.BindKey(EKeys::PageUp, IE_Pressed, this, &UScalebornFabGameplay::PreviousAttribute);
+	Input.BindKey(EKeys::PageDown, IE_Pressed, this, &UScalebornFabGameplay::NextAttribute);
+	Input.BindKey(EKeys::Enter, IE_Pressed, this, &UScalebornFabGameplay::UpgradeAttribute).bConsumeInput = false;
+}
+
+bool UScalebornFabGameplay::CanSeeTarget(const AActor& Target) const
+{
+	const APlayerController* PC = Player();
+	FVector Eye;
+	FRotator View;
+	PC->GetPlayerViewPoint(Eye, View);
+	FHitResult Hit;
+	const FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornLock), false, Rider.Get());
+	return !GetWorld()->LineTraceSingleByChannel(Hit, Eye, TargetPoint(Target), ECC_Visibility, Query) || Hit.GetActor() == &Target;
+}
+
+void UScalebornFabGameplay::ToggleLock()
+{
+	if (LockedTarget.IsValid())
+		SetLockedTarget(nullptr);
+	else
+		ChooseTarget(0);
+}
+
+void UScalebornFabGameplay::CycleLeft() { ChooseTarget(-1); }
+void UScalebornFabGameplay::CycleRight() { ChooseTarget(1); }
+
+void UScalebornFabGameplay::ChooseTarget(int32 Direction)
+{
+	if (!RiderIsControlled() || !Player())
+		return;
+	const FVector Origin = Rider->GetActorLocation();
+	FVector Eye;
+	FRotator View;
+	Player()->GetPlayerViewPoint(Eye, View);
+	const float Center = LockedTarget.IsValid() && Direction != 0
+		? (LockedTarget->GetActorLocation() - Origin).Rotation().Yaw : View.Yaw;
+	AActor* Best = nullptr;
+	double BestScore = TNumericLimits<double>::Max();
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		AActor& Target = **It;
+		const FVector Offset = Target.GetActorLocation() - Origin;
+		if (!Target.ActorHasTag(TEXT("ScalebornDamageable")) || !Target.CanBeDamaged()
+			|| Offset.SizeSquared() > FMath::Square(LockRange) || &Target == LockedTarget.Get())
+			continue;
+		const FVector ToTarget = TargetPoint(Target) - Eye;
+		const float Angle = FMath::FindDeltaAngleDegrees(Center, Direction == 0 ? ToTarget.Rotation().Yaw : Offset.Rotation().Yaw);
+		if ((Direction == 0 && FMath::Abs(Angle) > 75.f) || (Direction != 0 && Direction * Angle < 4.f))
+			continue;
+		const double ScreenAngle = Direction == 0
+			? FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(ToTarget.GetSafeNormal(), View.Vector()), -1.0, 1.0)))
+			: FMath::Abs(Angle);
+		const double Score = ScreenAngle * 28.0 + Offset.Size() * 0.24;
+		if (Score < BestScore && CanSeeTarget(Target))
+		{
+			BestScore = Score;
+			Best = &Target;
+		}
+	}
+	if (Best)
+		SetLockedTarget(Best);
+}
+
+void UScalebornFabGameplay::SetLockedTarget(AActor* Target)
+{
+	LockedTarget = Target;
+	SetObject(TargetSystem, TEXT("currentenemy"), Target);
+	SetObject(TargetSystem, TEXT("enemy"), Target);
+	if (TargetSystem)
+	{
+		if (FBoolProperty* State = FabProperty<FBoolProperty>(TargetSystem->GetClass(), TEXT("lock")))
+			State->SetPropertyValue_InContainer(TargetSystem, Target != nullptr);
+	}
+	OccludedSeconds = 0.f;
+	if (Target && !TargetMarker)
+	{
+		TargetMarker = MakeWidget(Player(), TEXT("/Game/ALTSSystem/Widget/WB_LockonTarget.WB_LockonTarget_C"));
+		if (TargetMarker)
+		{
+			TargetMarker->AddToPlayerScreen(5);
+			TargetMarker->SetAlignmentInViewport(FVector2D(0.5));
+			TargetMarker->SetDesiredSizeInViewport(FVector2D(38));
+		}
+	}
+	if (TargetMarker)
+		TargetMarker->SetVisibility(Target ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+}
+
+void UScalebornFabGameplay::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, TickFunction);
+	EnsurePackComponents();
+	if (Psychokinesis && !InstalledForceActor.IsValid())
+	{
+		InstalledForceActor = Cast<AActor>(GetObject(Psychokinesis, TEXT("bptelekinesis")));
+		if (InstalledForceActor.IsValid())
+			InstalledForceActor->SetActorTickEnabled(false);
+	}
+	const AActor* Target = LockedTarget.Get();
+	if (Target && RiderIsControlled() && Target->CanBeDamaged()
+		&& FVector::DistSquared(Target->GetActorLocation(), Rider->GetActorLocation()) < FMath::Square(LockRange * 1.2))
+	{
+		OccludedSeconds = CanSeeTarget(*Target) ? 0.f : OccludedSeconds + DeltaTime;
+		if (OccludedSeconds > 0.65f)
+			SetLockedTarget(nullptr);
+		else
+		{
+			APlayerController* PC = Player();
+			const FRotator Facing = (TargetPoint(*Target) - Rider->GetPawnViewLocation()).Rotation();
+			PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(), Facing, DeltaTime, 8.f));
+			FVector2D Screen;
+			if (TargetMarker && PC->ProjectWorldLocationToScreen(TargetPoint(*Target), Screen, true))
+				TargetMarker->SetPositionInViewport(Screen);
+		}
+	}
+	else if (LockedTarget.IsStale() || LockedTarget.IsValid() || (TargetMarker && TargetMarker->GetVisibility() != ESlateVisibility::Collapsed))
+	{
+		SetLockedTarget(nullptr);
+	}
+	if (LastDamageTimer > 0.f && (LastDamageTimer -= DeltaTime) <= 0.f && DamageIndicator)
+		DamageIndicator->SetVisibility(ESlateVisibility::Collapsed);
+	if (ForceHandle.IsValid() && ForceProp.IsValid())
+	{
+		FVector View;
+		FRotator Facing;
+		Player()->GetPlayerViewPoint(View, Facing);
+		ForceHandle->SetTargetLocation(Rider->GetActorLocation() + Facing.Vector() * 420.0 + FVector(0, 0, 70));
+		if (!RiderIsControlled())
+			EndForce();
+	}
+}
+
+void UScalebornFabGameplay::OnRiderDamage(AActor* Damaged, float Damage, const UDamageType*, AController* Instigator, AActor* Causer)
+{
+	if (Damage <= 0.f || !Damaged)
+		return;
+	Health = FMath::Max(0.f, Health - Damage);
+	const AActor* Source = Instigator && Instigator->GetPawn() != Damaged ? Instigator->GetPawn() : Causer;
+	SpawnBlood(*Damaged, Source);
+	if (!Player() || !Player()->IsLocalController() || !Source || Source == Damaged)
+		return;
+	if (!DamageIndicator)
+	{
+		DamageIndicator = MakeWidget(Player(), TEXT("/Game/Screen_Damage_Indicator/UI/WBP_DamageIndicator.WBP_DamageIndicator_C"));
+		if (DamageIndicator)
+			DamageIndicator->AddToPlayerScreen(10);
+	}
+	if (DamageIndicator)
+	{
+		LastDamageTimer = 1.2f;
+		const float Angle = FMath::FindDeltaAngleDegrees(Player()->GetControlRotation().Yaw,
+			(Source->GetActorLocation() - Damaged->GetActorLocation()).Rotation().Yaw);
+		DamageIndicator->SetRenderTransformAngle(Angle);
+		DamageIndicator->SetVisibility(ESlateVisibility::HitTestInvisible);
+		CallFab(DamageIndicator, TEXT("playfading"));
+	}
+}
+
+bool UScalebornFabGameplay::HasDamageIndicator() const
+{
+	return IsValid(DamageIndicator) && LastDamageTimer > 0.f;
+}
+
+void UScalebornFabGameplay::SpawnBlood(AActor& Victim, const AActor* Source)
+{
+	if (Victim.GetNetMode() == NM_DedicatedServer)
+		return;
+	if (UNiagaraSystem* System = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Vefects/VFX_Free_Blood/VFX/Particles/Once/NS_Blood_Splat_Directional_01_Floor_Once.NS_Blood_Splat_Directional_01_Floor_Once")))
+	{
+		const FVector Away = Source ? Victim.GetActorLocation() - Source->GetActorLocation() : Victim.GetActorForwardVector();
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(&Victim, System, Victim.GetActorLocation() + FVector(0, 0, 35),
+			Away.GetSafeNormal2D().Rotation(), FVector(0.65));
+	}
+}
+
+void UScalebornFabGameplay::BeginForce()
+{
+	if (!RiderIsControlled())
+		return;
+	ForceActor = InstalledForceActor;
+	if (ForceActor.IsValid())
+	{
+		ForceActor->SetActorTickEnabled(true);
+		CallFab(ForceActor.Get(), TEXT("engage"));
+	}
+	FVector Eye;
+	FRotator Aim;
+	Player()->GetPlayerViewPoint(Eye, Aim);
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornForce), false, Rider.Get());
+	FHitResult Hit;
+	if (GetWorld()->SweepSingleByChannel(Hit, Eye, Eye + Aim.Vector() * ForceRange, FQuat::Identity,
+		ECC_Visibility, FCollisionShape::MakeSphere(13), Query) && Hit.GetComponent() && Hit.GetComponent()->IsSimulatingPhysics())
+	{
+		ForceProp = Hit.GetComponent();
+		if (ForceActor.IsValid())
+		{
+			FArrayProperty* Targets = FabProperty<FArrayProperty>(ForceActor->GetClass(), TEXT("grabbedtargets"));
+			if (Targets && FScriptArrayHelper(Targets, Targets->ContainerPtrToValuePtr<void>(ForceActor.Get())).Num() > 0)
+				return;
+			CallFab(ForceActor.Get(), TEXT("stop"));
+			ForceActor->SetActorTickEnabled(false);
+			ForceActor.Reset();
+		}
+		UPhysicsHandleComponent* Handle = NewObject<UPhysicsHandleComponent>(Rider.Get());
+		Rider->AddInstanceComponent(Handle);
+		Handle->RegisterComponent();
+		Handle->GrabComponentAtLocationWithRotation(ForceProp.Get(), Hit.BoneName, Hit.ImpactPoint, Hit.GetComponent()->GetComponentRotation());
+		ForceHandle = Handle;
+	}
+}
+
+void UScalebornFabGameplay::EndForce()
+{
+	if (ForceActor.IsValid())
+	{
+		CallFab(ForceActor.Get(), TEXT("stop"));
+		ForceActor->SetActorTickEnabled(false);
+	}
+	ForceActor.Reset();
+	if (UPhysicsHandleComponent* Handle = ForceHandle.Get())
+	{
+		Handle->ReleaseComponent();
+		Handle->DestroyComponent();
+	}
+	ForceHandle.Reset();
+	if (ForceProp.IsValid() && RiderIsControlled())
+		ForceProp->AddImpulse(Player()->GetControlRotation().Vector() * 1120.f + FVector(0, 0, 160), NAME_None, true);
+	ForceProp.Reset();
+}
+
+void UScalebornFabGameplay::RefreshStats(bool bFill)
+{
+	CallFab(Stats, TEXT("recalcderivedstatsfrombaseattributes"));
+	CallFab(Stats, TEXT("totalderivedstats"));
+	const float PreviousMax = MaxHealth;
+	ForEachStat(Stats, TEXT("totalderived"), [this](int64, const FString& Display, double Value)
+	{
+		if ((Display.Contains(TEXT("Health")) || Display.Contains(TEXT("HP"))) && Value >= 10.0)
+			MaxHealth = Value;
+	});
+	Attributes.Reset();
+	ForEachStat(Stats, TEXT("baseattributes"), [this](int64 Key, const FString& Label, double Value)
+	{
+		Attributes.Emplace(Key, FString::Printf(TEXT("%s   %d"), *Label, FMath::RoundToInt32(Value)));
+	});
+	Attributes.Sort([](const auto& A, const auto& B) { return A.Key < B.Key; });
+	SelectedAttribute = FMath::Clamp(SelectedAttribute, 0, FMath::Max(0, Attributes.Num() - 1));
+	Health = bFill ? MaxHealth : FMath::Clamp(Health + MaxHealth - PreviousMax, 0.f, MaxHealth);
+}
+
+void UScalebornFabGameplay::RestoreAtCamp() { RefreshStats(true); }
+
+void UScalebornFabGameplay::AwardDefeat()
+{
+	CallFab(Leveling, TEXT("increaseupgradecurrency"), [](UFunction* Fn, void* Params)
+	{
+		WriteNumber(FabProperty<FProperty>(Fn, TEXT("amounttoincreaseby")), Params, 50);
+	});
+}
+
+void UScalebornFabGameplay::ToggleStats() { if (Rider.IsValid()) bShowStats = !bShowStats; }
+void UScalebornFabGameplay::NextAttribute() { if (bShowStats && Attributes.Num()) SelectedAttribute = (SelectedAttribute + 1) % Attributes.Num(); }
+void UScalebornFabGameplay::PreviousAttribute() { if (bShowStats && Attributes.Num()) SelectedAttribute = (SelectedAttribute + Attributes.Num() - 1) % Attributes.Num(); }
+
+void UScalebornFabGameplay::UpgradeAttribute()
+{
+	if (!bShowStats || !Attributes.IsValidIndex(SelectedAttribute) || !RiderIsControlled())
+		return;
+	const double Currency = ReadNumber(Leveling, TEXT("upgradecurrency"));
+	const double Price = ReadNumber(Leveling, TEXT("neededupgradecurrnecy"));
+	if (!Stats || !Leveling || Currency < Price)
+		return;
+	const double PreviousLevel = ReadNumber(Leveling, TEXT("level"));
+	const FString PreviousAttribute = Attributes[SelectedAttribute].Value;
+	CallFab(Stats, TEXT("modifybaseattributes"), [this](UFunction* Fn, void* Params)
+	{
+		WriteNumber(FabProperty<FProperty>(Fn, TEXT("key")), Params, Attributes[SelectedAttribute].Key);
+	});
+	RefreshStats(false);
+	if (Attributes.IsValidIndex(SelectedAttribute) && Attributes[SelectedAttribute].Value != PreviousAttribute)
+	{
+		if (ReadNumber(Leveling, TEXT("level")) == PreviousLevel)
+			CallFab(Leveling, TEXT("increasecurrentlevel"));
+		if (ReadNumber(Leveling, TEXT("upgradecurrency")) == Currency)
+			WriteNumber(FabProperty<FProperty>(Leveling->GetClass(), TEXT("upgradecurrency")), Leveling, Currency - Price);
+	}
+}
+
+void UScalebornFabGameplay::DrawStats(AScalebornHUD& HUD)
+{
+	if (!Rider.IsValid())
+		return;
+	HUD.DrawText(FString::Printf(TEXT("Health %.0f / %.0f"), Health, MaxHealth), FLinearColor(0.88f, 0.78f, 0.64f), 35, 34);
+	if (!bShowStats)
+		return;
+	HUD.DrawRect(FLinearColor(0.04f, 0.035f, 0.043f, 0.92f), 24, 62, 315, 90 + 24 * Attributes.Num());
+	const FString Title = FString::Printf(TEXT("Level %d    Currency %d / %d"), FMath::RoundToInt32(ReadNumber(Leveling, TEXT("level"))),
+		FMath::RoundToInt32(ReadNumber(Leveling, TEXT("upgradecurrency"))), FMath::RoundToInt32(ReadNumber(Leveling, TEXT("neededupgradecurrnecy"))));
+	HUD.DrawText(Title, FLinearColor::White, 38, 74);
+	for (int32 Index = 0; Index < Attributes.Num(); ++Index)
+	{
+		HUD.DrawText(Attributes[Index].Value, Index == SelectedAttribute ? FLinearColor(1.0f, 0.76f, 0.32f) : FLinearColor::White,
+			38, 101 + 24 * Index);
+	}
+	HUD.DrawText(TEXT("PgUp / PgDn select    Enter upgrade"), FLinearColor(0.8f, 0.76f, 0.69f), 38, 108 + 24 * Attributes.Num());
+}

@@ -110,7 +110,7 @@ def register_segments(baked_clips, library_path=None):
     if not assets.save_loaded_asset(catalog, False):
         raise RuntimeError("Could not save Scarlett's combat clip catalog")
     all_clips = {}
-    for path in (library_tools["BASE_LIBRARY"], library_tools["FAB_LIBRARY"], library_tools["WEAPON_LIBRARY"]):
+    for path in dict.fromkeys((library_tools["BASE_LIBRARY"], library_tools["FAB_LIBRARY"], library_tools["WEAPON_LIBRARY"], library_path)):
         if assets.does_asset_exist(path):
             all_clips.update({str(key): value for key, value in library_tools["require_asset"](path).get_editor_property("clips").items()})
     groups = Counter()

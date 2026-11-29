@@ -30,8 +30,9 @@ AScalebornArrow::AScalebornArrow()
 	Movement->OnProjectileStop.AddDynamic(this, &AScalebornArrow::OnArrowStopped);
 }
 
-void AScalebornArrow::Launch(UStaticMesh* Model, const FVector& Direction, AActor* Mount)
+void AScalebornArrow::Launch(UStaticMesh* Model, const FVector& Direction, AActor* Mount, float InDamage)
 {
+	Damage = InDamage;
 	Collision->IgnoreActorWhenMoving(GetOwner(), true);
 	if (Mount)
 	{
@@ -47,11 +48,19 @@ void AScalebornArrow::OnArrowStopped(const FHitResult& Hit)
 	AActor* Target = Hit.GetActor();
 	if (Target && Target->CanBeDamaged() && (Target->IsA<APawn>() || Target->ActorHasTag(TEXT("ScalebornDamageable"))))
 	{
-		UGameplayStatics::ApplyPointDamage(Target, 32.f, GetActorForwardVector(), Hit,
+		UGameplayStatics::ApplyPointDamage(Target, Damage, GetActorForwardVector(), Hit,
 			GetInstigatorController(), this, UDamageType::StaticClass());
 	}
 	if (UPrimitiveComponent* Surface = Hit.GetComponent(); IsValid(Surface) && Surface->Mobility == EComponentMobility::Movable)
 	{
 		AttachToComponent(Surface, FAttachmentTransformRules::KeepWorldTransform, Hit.BoneName);
+	}
+}
+
+void AScalebornArrow::IgnoreActor(AActor* Actor)
+{
+	if (Actor)
+	{
+		Collision->IgnoreActorWhenMoving(Actor, true);
 	}
 }

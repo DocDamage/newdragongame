@@ -272,6 +272,7 @@ def build_fab_shortlist():
     clips = motifect_clips(skeleton)
     clips.update(validated_clips(MARTIAL_COMBAT_FOLDER, MARTIAL_COMBAT_PREFIX, skeleton))
     clips.update(validated_clips(BUNDLE_COMBAT_FOLDER, BUNDLE_COMBAT_PREFIX, skeleton))
+    clips.update(validated_clips(f"{OUTPUT}/Fab/Paragon", "Fab/Paragon/", skeleton))
     clips[LANDING_FORWARD_ROLL] = prepare_landing_forward_roll()
     report = {}
     for group, root, mesh, picks in FAB_GROUPS:

@@ -1,15 +1,19 @@
 #include "ScalebornPlayerController.h"
 
+#include "Components/InputComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
 #include "EngineUtils.h"
 #include "EnhancedPlayerInput.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/Character.h"
+#include "Templates/Invoke.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputKeyEventArgs.h"
+#include "ScalebornDragonActionComponent.h"
+#include "ScalebornFabGameplay.h"
 #include "ScalebornFlightAnimComponent.h"
 #include "ScalebornRiderActionComponent.h"
 #include "ScalebornRiderAnimationComponent.h"
@@ -17,6 +21,7 @@
 
 AScalebornPlayerController::AScalebornPlayerController()
 {
+	FabGameplay = CreateDefaultSubobject<UScalebornFabGameplay>(TEXT("FabGameplay"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> MoveAction(TEXT("/Game/Input/Actions/IA_Move.IA_Move"));
 	RiderMoveAction = MoveAction.Object;
 	RiderContexts = {
@@ -37,13 +42,27 @@ void AScalebornPlayerController::BeginPlay()
 		GEngine->AddOnScreenDebugMessage(-1, 9.f, FColor::White,
 			TEXT("LMB Attack   V Kick   R Swords   2 Axe   3 Bow   4 Swap model   RMB Aim / guard   Q Dodge / cancel   E Mount   F Fish\n"
 			     "Gamepad   X / RT Attack   B Kick   RB Swords   D-pad Left Axe / Up Bow / Right Swap model / Down Fish\n"
-			     "LT Aim / guard   LB Dodge / cancel   Y Mount   A Jump / take off"));
+			     "LT Aim / guard   LB Dodge / cancel   Y Mount   A Jump / take off\n"
+			     "Alt Heavy / charged bow   Ctrl Sneak   Shift Sprint   C Dive   G Ground cast   H Hover   T Sword throw\n"
+			     "X Grapple   B Recall   F5 Meditate   F6 Wait   F7 Quiet signal\n"
+			     "5 Air flourish   Shift+C Shield dive   6 Blade flourish   7 Bow balance   8 Salute   9 Celebrate\n"
+			     "Z / L3 Grab ledge or rope   A/D Shimmy   W / Space Climb   S / Q Drop from ledge\n"
+			     "W/S Pump rope swing   Space Jump off   Q Let go   Ctrl+E Grounded neck slide\n"
+			     "1 Spear / staff   0 Hammer   - Knife   Hammer equipped: 4 / Shift+4 select, LMB play\n"
+			     "Spear / blades: F8 animation group   F9 animation   Shift reverses   LMB play\n"
+			     "Ctrl+F8 Mixamo group   Ctrl+F9 Mixamo animation   Shift reverses   F10 play / stop\n"
+			     "Shift Sprint   double-tap and hold Shift Run Like Hell\n"
+			     "Left Shift+Q with A/D Cartwheel or W Parkour roll   Ctrl+Q with A/D Side skip   Right Shift+W Skipping\n"
+			     "J Channel   K Ward dragon   N Distraction   P Plant / recall sword   Y Mark / strike   I Crew gesture   U Camp\n"
+			     "MMB Lock on   [ / ] Switch target   Hold M Psychokinesis   Tab Stats\n"
+			     "Jump off in flight   E / Y    Air roll   Q / LB    Flip   Space / A    Dive   C / R3"));
 	}
 }
 
 void AScalebornPlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
+	FabGameplay->BindInput(*InputComponent);
 	InputComponent->BindKey(EKeys::E, IE_Pressed, this, &AScalebornPlayerController::ToggleDragon);
 	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Top, IE_Pressed, this, &AScalebornPlayerController::ToggleDragon);
 	// Same keys as the dragon's IA_Jump. The pack's jump never reaches flight from the keyboard, so take-off
@@ -54,11 +73,14 @@ void AScalebornPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::V, IE_Pressed, this, &AScalebornPlayerController::OnRiderKick).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::R, IE_Pressed, this, &AScalebornPlayerController::OnRiderToggleBlades).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &AScalebornPlayerController::OnRiderToggleAxe).bConsumeInput = false;
+	InputComponent->BindKey(EKeys::One, IE_Pressed, this, &AScalebornPlayerController::OnRiderTogglePolearm).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::Three, IE_Pressed, this, &AScalebornPlayerController::OnRiderToggleBow).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::Four, IE_Pressed, this, &AScalebornPlayerController::OnRiderCycleWeaponModel).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &AScalebornPlayerController::OnRiderGuardPressed).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::RightMouseButton, IE_Released, this, &AScalebornPlayerController::OnRiderGuardReleased).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::Q, IE_Pressed, this, &AScalebornPlayerController::OnRiderEvade).bConsumeInput = false;
+	InputComponent->BindKey(EKeys::C, IE_Pressed, this, &AScalebornPlayerController::OnRiderDive).bConsumeInput = false;
+	InputComponent->BindKey(EKeys::Gamepad_RightThumbstick, IE_Pressed, this, &AScalebornPlayerController::OnRiderDive).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::F, IE_Pressed, this, &AScalebornPlayerController::OnRiderFish).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::Gamepad_RightTrigger, IE_Pressed, this, &AScalebornPlayerController::OnRiderAttack).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Left, IE_Pressed, this, &AScalebornPlayerController::OnRiderAttack).bConsumeInput = false;
@@ -71,6 +93,81 @@ void AScalebornPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::Gamepad_DPad_Left, IE_Pressed, this, &AScalebornPlayerController::OnRiderToggleAxe).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::Gamepad_DPad_Up, IE_Pressed, this, &AScalebornPlayerController::OnRiderToggleBow).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::Gamepad_DPad_Right, IE_Pressed, this, &AScalebornPlayerController::OnRiderCycleWeaponModel).bConsumeInput = false;
+
+	const auto BindHeld = [this](FKey Key, auto Callback, bool bBindRelease)
+	{
+		const auto Bind = [this, Key, Callback](EInputEvent Event, bool bPressed)
+		{
+			FInputKeyBinding Binding(FInputChord(Key), Event);
+			Binding.bConsumeInput = false;
+			Binding.KeyDelegate.GetDelegateForManualSet().BindWeakLambda(this, [this, Callback, bPressed]
+			{
+				if (UScalebornRiderActionComponent* Actions = GetRiderActions())
+				{
+					Invoke(Callback, *Actions, bPressed);
+				}
+			});
+			InputComponent->KeyBindings.Add(MoveTemp(Binding));
+		};
+		Bind(IE_Pressed, true);
+		if (bBindRelease)
+		{
+			Bind(IE_Released, false);
+		}
+	};
+	BindHeld(EKeys::Zero, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Hammer); }, false);
+	BindHeld(EKeys::Hyphen, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Knife); }, false);
+	for (const FKey Key : {EKeys::F8, EKeys::F9})
+	{
+		BindHeld(Key, [this, Key](UScalebornRiderActionComponent& Actions, bool)
+		{
+			const bool bReverse = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+			if (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl))
+			{
+				Actions.CycleMixamoAnimation(Key == EKeys::F8, bReverse);
+			}
+			else
+			{
+				Actions.CycleWeaponPackAnimation(Key == EKeys::F8, bReverse);
+			}
+		}, false);
+	}
+	BindHeld(EKeys::F10, [](UScalebornRiderActionComponent& Actions, bool) { Actions.PlayMixamoAnimation(); }, false);
+	BindHeld(EKeys::LeftControl, &UScalebornRiderActionComponent::SetSneaking, true);
+	BindHeld(EKeys::LeftShift, &UScalebornRiderActionComponent::SetSprinting, true);
+	BindHeld(EKeys::RightShift, &UScalebornRiderActionComponent::SetSkipping, true);
+	BindHeld(EKeys::X, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleCrawl(); }, false);
+	const auto Traverse = [](UScalebornRiderActionComponent& Actions, bool) { Actions.TryTraversal(); };
+	BindHeld(EKeys::Z, Traverse, false);
+	BindHeld(EKeys::Gamepad_LeftThumbstick, Traverse, false);
+	const auto BindTechnique = [&BindHeld](FKey Key, EScalebornRiderTechnique Technique, bool bBindRelease = false)
+	{
+		BindHeld(Key, [Technique](UScalebornRiderActionComponent& Actions, bool bPressed)
+		{
+			Actions.UseTechnique(Technique, bPressed);
+		}, bBindRelease);
+	};
+	BindTechnique(EKeys::LeftAlt, EScalebornRiderTechnique::HeavyAttack, true);
+	BindTechnique(EKeys::G, EScalebornRiderTechnique::GroundCast, true);
+	BindTechnique(EKeys::H, EScalebornRiderTechnique::HoverCast, true);
+	BindTechnique(EKeys::T, EScalebornRiderTechnique::SwordThrow, true);
+	BindTechnique(EKeys::X, EScalebornRiderTechnique::Grapple);
+	BindTechnique(EKeys::B, EScalebornRiderTechnique::Recall);
+	BindTechnique(EKeys::F5, EScalebornRiderTechnique::Meditate);
+	BindTechnique(EKeys::F6, EScalebornRiderTechnique::Wait);
+	BindTechnique(EKeys::F7, EScalebornRiderTechnique::QuietSignal);
+	InputComponent->BindKey(EKeys::Five, IE_Pressed, this, &AScalebornPlayerController::OnRiderAerialFlourish);
+	BindTechnique(EKeys::Six, EScalebornRiderTechnique::DaggerFlourish);
+	BindTechnique(EKeys::Seven, EScalebornRiderTechnique::BowBalance);
+	BindTechnique(EKeys::Eight, EScalebornRiderTechnique::Salute);
+	BindTechnique(EKeys::Nine, EScalebornRiderTechnique::Celebrate);
+	BindTechnique(EKeys::J, EScalebornRiderTechnique::Portal, true);
+	BindTechnique(EKeys::K, EScalebornRiderTechnique::Ward, true);
+	BindTechnique(EKeys::N, EScalebornRiderTechnique::Distraction, true);
+	BindTechnique(EKeys::P, EScalebornRiderTechnique::PlantSword);
+	BindTechnique(EKeys::Y, EScalebornRiderTechnique::Shadowstrike, true);
+	BindTechnique(EKeys::I, EScalebornRiderTechnique::CrewGesture);
+	BindTechnique(EKeys::U, EScalebornRiderTechnique::Camp);
 }
 
 void AScalebornPlayerController::SimulateKey(FName KeyName, bool bPressed)
@@ -80,7 +177,14 @@ void AScalebornPlayerController::SimulateKey(FName KeyName, bool bPressed)
 
 void AScalebornPlayerController::OnJumpPressed()
 {
-	TakeOff();
+	if (UScalebornRiderActionComponent* Actions = GetRiderActions(); Actions && Actions->TryTraversalJump())
+	{
+		return;
+	}
+	if (!TryAerialFlip())
+	{
+		TakeOff();
+	}
 }
 
 bool AScalebornPlayerController::TakeOff()
@@ -131,9 +235,14 @@ void AScalebornPlayerController::OnPossess(APawn* InPawn)
 		Flap->RegisterComponent();
 		InPawn->AddInstanceComponent(Flap);
 	}
+	if (bDragon)
+	{
+		EnsureDragonActions(InPawn);
+	}
 	if (!bDragon)
 	{
 		Rider = InPawn;
+		FabGameplay->SetRider(InPawn);
 	}
 	ApplyContexts(bDragon ? DragonContexts : RiderContexts);
 }
@@ -192,10 +301,23 @@ void AScalebornPlayerController::SwitchTo(APawn* NewPawn)
 void AScalebornPlayerController::ToggleDragon()
 {
 	APawn* Current = GetPawn();
-	UScalebornRiderAnimationComponent* Animation = IsValid(Rider) ? Rider->FindComponentByClass<UScalebornRiderAnimationComponent>() : nullptr;
+	UScalebornRiderAnimationComponent* Animation = GetRiderAnimation();
 	UScalebornRiderActionComponent* Actions = GetRiderActions();
-	if (!Current || !Animation || bSwitchingRide || (Actions && Actions->IsLandingRollActive()))
+	if (!Current || !Animation || bSwitchingRide || Animation->IsRideTransitionActive()
+		|| (Actions && (Actions->IsLandingRollActive() || Actions->IsCrawling())))
 	{
+		return;
+	}
+	if (IsRiderAerialDismount())
+	{
+		ACharacter* Dragon = AerialDragon.Get();
+		const UScalebornDragonActionComponent* DragonActions = Dragon ? Dragon->FindComponentByClass<UScalebornDragonActionComponent>() : nullptr;
+		if (!bCatchRequested && Dragon && Dragon->GetCharacterMovement()->IsFlying() && (!DragonActions || !DragonActions->IsDowned()))
+		{
+			bCatchRequested = true;
+			bPreviousDragonAirPhysics = Dragon->GetCharacterMovement()->bRunPhysicsWithNoController;
+			Dragon->GetCharacterMovement()->bRunPhysicsWithNoController = true;
+		}
 		return;
 	}
 
@@ -211,17 +333,24 @@ void AScalebornPlayerController::ToggleDragon()
 		return;
 	}
 
+	const UCharacterMovementComponent* DragonMovement = Dragon->GetCharacterMovement();
+	ACharacter* DepartedDragon = bDismount && (DragonMovement->IsFlying() || DragonMovement->IsFalling()) ? Dragon : nullptr;
 	FScalebornRideFinished Finished = FScalebornRideFinished::CreateWeakLambda(this,
-		[this, Target = TWeakObjectPtr<APawn>(Next)](bool bCompleted)
+		[this, Target = TWeakObjectPtr<APawn>(Next), Departed = TWeakObjectPtr<ACharacter>(DepartedDragon)](bool bCompleted)
 		{
-			FinishRideSwitch(Target.Get(), bCompleted);
+			FinishRideSwitch(Target.Get(), Departed.Get(), bCompleted);
 		});
-	const bool bStarted = bDismount ? Animation->BeginDismount(MoveTemp(Finished)) : Animation->BeginMount(*Dragon, MoveTemp(Finished));
+	const bool bNeckSlide = IsInputKeyDown(EKeys::LeftControl);
+	const bool bStarted = bDismount ? Animation->BeginDismount(MoveTemp(Finished), bNeckSlide) : Animation->BeginMount(*Dragon, MoveTemp(Finished));
 	if (bStarted)
 	{
 		if (Actions)
 		{
 			Actions->ResetActions();
+		}
+		if (UScalebornDragonActionComponent* DragonActions = EnsureDragonActions(Dragon); DragonActions && bDismount)
+		{
+			DragonActions->OnRiderDismounting(Animation->IsRideClipOnLeft(), Animation->IsAirDismount());
 		}
 		bSwitchingRide = true;
 		SetIgnoreMoveInput(true);
@@ -240,7 +369,57 @@ void AScalebornPlayerController::ToggleDragon()
 	}
 }
 
-void AScalebornPlayerController::FinishRideSwitch(APawn* NewPawn, bool bCompleted)
+UScalebornDragonActionComponent* AScalebornPlayerController::EnsureDragonActions(APawn* Dragon) const
+{
+	if (!Dragon || !Dragon->ActorHasTag(DragonTag))
+	{
+		return nullptr;
+	}
+	UScalebornDragonActionComponent* Actions = Dragon->FindComponentByClass<UScalebornDragonActionComponent>();
+	if (!Actions)
+	{
+		Actions = NewObject<UScalebornDragonActionComponent>(Dragon, TEXT("ScalebornDragonActions"));
+		Actions->RegisterComponent();
+		Dragon->AddInstanceComponent(Actions);
+	}
+	return Actions;
+}
+
+UScalebornDragonActionComponent* AScalebornPlayerController::GetNearbyDragonActions() const
+{
+	return GetPawn() && !IsControllingDragon() ? EnsureDragonActions(FindDragonNear(GetPawn())) : nullptr;
+}
+
+void AScalebornPlayerController::DragonHit(float Amount, float FromAngle)
+{
+	// Testing: hurt the nearest dragon (or the one being flown) from a direction around it (0 front, 90 right).
+	APawn* Dragon = IsControllingDragon() ? GetPawn() : nullptr;
+	if (!Dragon && GetPawn())
+	{
+		Dragon = FindDragonNear(GetPawn());
+	}
+	if (UScalebornDragonActionComponent* Actions = EnsureDragonActions(Dragon))
+	{
+		const FVector Dir = FRotator(0.f, Dragon->GetActorRotation().Yaw + FromAngle, 0.f).Vector();
+		Actions->ApplyDragonDamage(Amount, Dragon->GetActorLocation() + Dir * 800.f);
+	}
+}
+
+void AScalebornPlayerController::DragonAction(FName ClipId)
+{
+	// Testing: play any of the dragon's action clips by id (see UScalebornDragonActionComponent::Clips).
+	APawn* Dragon = IsControllingDragon() ? GetPawn() : nullptr;
+	if (!Dragon && GetPawn())
+	{
+		Dragon = FindDragonNear(GetPawn());
+	}
+	if (UScalebornDragonActionComponent* Actions = EnsureDragonActions(Dragon))
+	{
+		Actions->PlayAction(ClipId, 1.f, 5);
+	}
+}
+
+void AScalebornPlayerController::FinishRideSwitch(APawn* NewPawn, ACharacter* DepartedDragon, bool bCompleted)
 {
 	bSwitchingRide = false;
 	SetIgnoreMoveInput(false);
@@ -248,6 +427,13 @@ void AScalebornPlayerController::FinishRideSwitch(APawn* NewPawn, bool bComplete
 	{
 		SetControlRotation(NewPawn->GetActorRotation());
 		SwitchTo(NewPawn);
+		if (ACharacter* RiderCharacter = Cast<ACharacter>(NewPawn); RiderCharacter && DepartedDragon)
+		{
+			UScalebornRiderAnimationComponent* Animation = GetRiderAnimation();
+			const TOptional<FScalebornDismountMomentum> Momentum = Animation
+				? Animation->ConsumeDismountMomentum() : TOptional<FScalebornDismountMomentum>();
+			BeginAerialDismount(*RiderCharacter, *DepartedDragon, false, Momentum ? &Momentum.GetValue() : nullptr);
+		}
 	}
 	else if (GEngine && IsLocalController())
 	{
@@ -261,9 +447,20 @@ bool AScalebornPlayerController::IsRiderAimingBow() const
 	return Actions && Actions->IsAimingBow();
 }
 
+bool AScalebornPlayerController::ShouldShowRiderReticle() const
+{
+	const UScalebornRiderActionComponent* Actions = GetRiderActions();
+	return Actions && (Actions->IsAimingBow() || Actions->IsAimingTechnique());
+}
+
 UScalebornRiderActionComponent* AScalebornPlayerController::GetRiderActions() const
 {
 	return IsValid(Rider) ? Rider->FindComponentByClass<UScalebornRiderActionComponent>() : nullptr;
+}
+
+UScalebornRiderAnimationComponent* AScalebornPlayerController::GetRiderAnimation() const
+{
+	return IsValid(Rider) ? Rider->FindComponentByClass<UScalebornRiderAnimationComponent>() : nullptr;
 }
 
 void AScalebornPlayerController::OnRiderAttack()
@@ -301,6 +498,14 @@ void AScalebornPlayerController::OnRiderToggleAxe()
 	}
 }
 
+void AScalebornPlayerController::OnRiderTogglePolearm()
+{
+	if (UScalebornRiderActionComponent* Actions = GetRiderActions())
+	{
+		Actions->ToggleWeapon(EScalebornRiderWeapon::Polearm);
+	}
+}
+
 void AScalebornPlayerController::OnRiderToggleBow()
 {
 	if (UScalebornRiderActionComponent* Actions = GetRiderActions())
@@ -309,11 +514,28 @@ void AScalebornPlayerController::OnRiderToggleBow()
 	}
 }
 
+FString AScalebornPlayerController::GetWeaponPackPrompt() const
+{
+	const UScalebornRiderActionComponent* Actions = GetRiderActions();
+	if (!Actions)
+	{
+		return FString();
+	}
+	const FString Mixamo = Actions->GetMixamoPrompt();
+	return Mixamo.IsEmpty() ? Actions->GetWeaponPackPrompt() : Mixamo;
+}
+
+FString AScalebornPlayerController::GetTraversalPrompt() const
+{
+	const UScalebornRiderActionComponent* Actions = GetRiderActions();
+	return Actions ? Actions->GetTraversalPrompt() : FString();
+}
+
 void AScalebornPlayerController::OnRiderCycleWeaponModel()
 {
 	if (UScalebornRiderActionComponent* Actions = GetRiderActions())
 	{
-		Actions->CycleWeaponModel();
+		Actions->CycleWeaponModel(IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
 	}
 }
 
@@ -335,9 +557,44 @@ void AScalebornPlayerController::OnRiderGuardReleased()
 
 void AScalebornPlayerController::OnRiderEvade()
 {
+	if (TryAerialRoll())
+	{
+		return;
+	}
 	if (UScalebornRiderActionComponent* Actions = GetRiderActions())
 	{
-		Actions->EvadeOrCancel();
+		const bool bKeyboard = WasInputKeyJustPressed(EKeys::Q);
+		const bool bSideSkip = bKeyboard && (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl));
+		const bool bAcrobatics = bKeyboard && IsInputKeyDown(EKeys::LeftShift) && !bSideSkip;
+		FVector2D Stick = GetRiderMovementInput();
+		if (bAcrobatics || bSideSkip)
+		{
+			const FVector2D Keys(static_cast<int32>(IsInputKeyDown(EKeys::D)) - static_cast<int32>(IsInputKeyDown(EKeys::A)),
+				static_cast<int32>(IsInputKeyDown(EKeys::W)) - static_cast<int32>(IsInputKeyDown(EKeys::S)));
+			if (!Keys.IsNearlyZero())
+			{
+				Stick = Keys;
+			}
+		}
+		Actions->EvadeOrCancel(Stick, bAcrobatics, bSideSkip);
+	}
+}
+
+void AScalebornPlayerController::OnRiderDive()
+{
+	if (UScalebornRiderActionComponent* Actions = GetRiderActions(); Actions && !IsControllingDragon())
+	{
+		const ACharacter* RiderCharacter = Cast<ACharacter>(GetPawn());
+		if (IsRiderAerialDismount() && RiderCharacter && WillLandWithin(*RiderCharacter, 0.22f))
+		{
+			return;
+		}
+		const bool bShield = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::Gamepad_LeftTrigger);
+		Actions->UseTechnique(bShield ? EScalebornRiderTechnique::ShieldDive : EScalebornRiderTechnique::DiveAttack, true);
+		if (Actions->IsDiveAttacking())
+		{
+			LandingRollUntil = -1.0;
+		}
 	}
 }
 

@@ -5,7 +5,15 @@ Saved/
 .vs/
 Content/
 /SourceArt/
+/Plugins/AdvancedInteractionSystem/
 /Plugins/ClothSetupKit/
+/Plugins/CMC_PLUS/
+/Plugins/DynamicRope/
+/Plugins/EasyDisplayCustomNotificationWidget/
+/Plugins/FootstepKitLite/
+/Plugins/GmSimpleFishMovementTemplate/
+/Plugins/RadialWeaponWheel/
+/Plugins/SolidCompassSystem/
 /Plugins/*/Resources/
 /Config/DefaultEditorPerProjectUserSettings.ini
 *.uasset

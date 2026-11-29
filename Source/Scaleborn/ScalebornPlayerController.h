@@ -7,6 +7,11 @@
 class UInputAction;
 class UInputMappingContext;
 class UScalebornRiderActionComponent;
+class UScalebornRiderAnimationComponent;
+struct FScalebornDismountMomentum;
+class ACharacter;
+class UScalebornDragonActionComponent;
+class UScalebornFabGameplay;
 
 /**
  * Player controller for Scarlett and her dragon. Mount and dismount animations finish before possession
@@ -30,7 +35,25 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Scaleborn")
 	bool IsRiderAimingBow() const;
 
+	bool ShouldShowRiderReticle() const;
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Aerial")
+	FString GetAerialPrompt() const;
+	FString GetTraversalPrompt() const;
+	FString GetWeaponPackPrompt() const;
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Aerial")
+	bool IsRiderAerialDismount() const;
+
+	bool IsAerialLandingRollBuffered() const;
+	bool IsLowHoverDismount() const;
+	void EndAerialDismount();
+	void KnockRiderOff(ACharacter& Dragon, const FVector& AwayFromHit);
+
 	bool HasRiderMovementInput() const;
+	FVector2D GetRiderMovementInput() const;
+	UScalebornDragonActionComponent* GetNearbyDragonActions() const;
+	UScalebornFabGameplay* GetFabGameplay() const { return FabGameplay; }
 
 	/** Controlled dragon takes off from the ground or the water (see UScalebornFlightAnimComponent). Bound to Space. */
 	UFUNCTION(BlueprintCallable, Category = "Scaleborn")
@@ -39,6 +62,14 @@ public:
 	/** Testing: feed a key press/release through the real input pipeline (Enhanced Input and key bindings). */
 	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Testing")
 	void SimulateKey(FName KeyName, bool bPressed);
+
+	/** Testing (console): hurt the flown or nearest dragon, from an angle around it (0 front, 90 right). */
+	UFUNCTION(BlueprintCallable, Exec, Category = "Scaleborn|Testing")
+	void DragonHit(float Amount, float FromAngle = 0.f);
+
+	/** Testing (console): play one of the dragon's action clips by id, e.g. "DragonAction Roar_Rage". */
+	UFUNCTION(BlueprintCallable, Exec, Category = "Scaleborn|Testing")
+	void DragonAction(FName ClipId);
 
 	/** How close Scarlett must be to a dragon (cm, centre to centre) to take control of it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Scaleborn")
@@ -67,25 +98,57 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
 	virtual void OnPossess(APawn* InPawn) override;
+	virtual void PlayerTick(float DeltaTime) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	UPROPERTY(VisibleAnywhere, Category = "Scaleborn")
+	TObjectPtr<UScalebornFabGameplay> FabGameplay;
+
 	void OnJumpPressed();
 	void OnRiderAttack();
 	void OnRiderKick();
 	void OnRiderToggleBlades();
 	void OnRiderToggleAxe();
+	void OnRiderTogglePolearm();
 	void OnRiderToggleBow();
 	void OnRiderCycleWeaponModel();
 	void OnRiderGuardPressed();
 	void OnRiderGuardReleased();
 	void OnRiderEvade();
+	void OnRiderDive();
+	void OnRiderAerialFlourish();
 	void OnRiderFish();
-	FVector2D GetRiderMovementInput() const;
 	UScalebornRiderActionComponent* GetRiderActions() const;
-	void FinishRideSwitch(APawn* NewPawn, bool bCompleted);
+	UScalebornRiderAnimationComponent* GetRiderAnimation() const;
+	/** The dragon's action component (attacks, idles, reactions), added the first time it's needed. */
+	class UScalebornDragonActionComponent* EnsureDragonActions(APawn* Dragon) const;
+	void FinishRideSwitch(APawn* NewPawn, ACharacter* DepartedDragon, bool bCompleted);
 	APawn* FindDragonNear(const APawn* From) const;
 	void ApplyContexts(const TArray<TSoftObjectPtr<UInputMappingContext>>& Contexts);
 	void SwitchTo(APawn* NewPawn);
+
+	enum class EAerialLaunch : uint8 { None, LowHover, Flight, KnockedOff };
+	void BeginAerialDismount(ACharacter& RiderCharacter, ACharacter& Dragon, bool bKnockedOff,
+		const FScalebornDismountMomentum* Momentum = nullptr);
+	bool WillLandWithin(const ACharacter& RiderCharacter, float Seconds) const;
+	bool TryAerialRoll();
+	bool TryAerialFlip();
+	void UpdateDragonCatch(ACharacter& RiderCharacter, float DeltaTime);
+
+	TWeakObjectPtr<ACharacter> AerialDragon;
+	EAerialLaunch AerialLaunch = EAerialLaunch::None;
+	double AerialStart = 0.0;
+	TOptional<FVector> DismountFallVelocity;
+	double LandingRollUntil = -1.0;
+	float PreviousAirControl = 0.f;
+	float PreviousAirSpeed = 0.f;
+	bool bRiderIgnoredDragon = false;
+	bool bDragonIgnoredRider = false;
+	bool bCatchRequested = false;
+	bool bPreviousDragonAirPhysics = false;
+	bool bLandingRollWindow = false;
+	bool bBracedForLanding = false;
 
 	/** The non-dragon pawn this controller returns to (Scarlett). */
 	UPROPERTY(Transient)

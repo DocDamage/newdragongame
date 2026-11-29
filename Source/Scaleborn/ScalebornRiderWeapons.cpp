@@ -2,6 +2,7 @@
 
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -15,6 +16,11 @@ namespace
 	const FName BowDraw(TEXT("Fab/Archery/Draw"));
 	const FName BowReady(TEXT("Fab/Archery/Ready"));
 	const FName BowRelease(TEXT("Fab/Archery/Release"));
+	const FName BowQuick(TEXT("Fab/Paragon/BowQuick"));
+	const FName BowVolley(TEXT("Fab/Paragon/BowVolley"));
+	const FName PowerDraw(TEXT("Fab/Paragon/PowerDraw"));
+	const FName PowerHold(TEXT("Fab/Paragon/PowerHold"));
+	const FName PowerFire(TEXT("Fab/Paragon/PowerFire"));
 	const FName AirBowDraw(TEXT("Fab/AgileCombat/AirBowDraw"));
 	const FName AirBowHold(TEXT("Fab/AgileCombat/AirBowHold"));
 	const FName AirBowRelease(TEXT("Fab/AgileCombat/AirBowRelease"));
@@ -26,6 +32,32 @@ namespace
 	const FName AxeIdle(TEXT("Fab/Warrax/Idle"));
 	const FName AxeWalk(TEXT("Fab/Warrax/Walk"));
 	const FName AxeRun(TEXT("Fab/Warrax/Run"));
+	const FName SpearLocomotion[] = {
+		TEXT("Weapons/New/SpearIdle"), TEXT("Weapons/New/SpearWalk"), TEXT("Weapons/New/SpearRun")
+	};
+	const FName HammerIdle(TEXT("Weapons/New/HammerIdle"));
+	const FName HammerWalk[] = {
+		TEXT("Weapons/New/HammerWalk"), TEXT("Weapons/Hammer/AS_2-Walk_back-LOOP"),
+		TEXT("Weapons/Hammer/AS_2-Walk_to_the_left-LOOP"), TEXT("Weapons/Hammer/AS_2-Walk_to_the_right-LOOP")
+	};
+	const FName HammerRun[] = {
+		TEXT("Weapons/New/HammerRun"), TEXT("Weapons/Hammer/AS_2-Run_back-LOOP"),
+		TEXT("Weapons/Hammer/AS_2-Run_to_the_left-LOOP"), TEXT("Weapons/Hammer/AS_2-Run_to_the_right-LOOP")
+	};
+	const FName HammerDash[] = {
+		TEXT("Weapons/Hammer/AS_2-Dash_straight_ahead"), TEXT("Weapons/Hammer/AS_2-Dash_back"),
+		TEXT("Weapons/Hammer/AS_2-Dash_to_the_left"), TEXT("Weapons/Hammer/AS_2-Dash_to_the_right")
+	};
+	const FName HammerHolsterClip(TEXT("Weapons/Hammer/AS_1-Holster_his_weapon"));
+
+	int32 HammerDirection(const FVector& Local)
+	{
+		if (FMath::Abs(Local.Y) > FMath::Abs(Local.X))
+		{
+			return Local.Y < 0.0 ? 2 : 3;
+		}
+		return Local.X < 0.0 ? 1 : 0;
+	}
 	const FName LeftHand(TEXT("hand_l"));
 	const FName RightHand(TEXT("hand_r"));
 	const FName QuiverBone(TEXT("spine_03"));
@@ -102,7 +134,9 @@ namespace
 	bool IsWeaponLocomotion(FName Clip)
 	{
 		return Clip == BowReady || Clip == BowWalk || Clip == BowRun || Clip == MountedBowHeld
-			|| Clip == AxeIdle || Clip == AxeWalk || Clip == AxeRun;
+			|| Clip == AxeIdle || Clip == AxeWalk || Clip == AxeRun
+			|| TArrayView<const FName>(SpearLocomotion).Contains(Clip) || Clip == HammerIdle
+			|| TArrayView<const FName>(HammerWalk).Contains(Clip) || TArrayView<const FName>(HammerRun).Contains(Clip);
 	}
 }
 
@@ -128,9 +162,24 @@ void UScalebornRiderActionComponent::LoadWeaponMeshes()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> QuiverAsset(TEXT("/Game/Scaleborn/Rider/Weapons/LeatherQuiver/historic_medieval_weapon_quiver_leather_full_01_xiwkfdk_high/StaticMeshes/SM_LeatherQuiver"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> ArrowAsset(TEXT("/Game/Scaleborn/Rider/Weapons/WoodArrow/historic_medieval_weapon_arrow_wood_03_xjsjfcp_high/StaticMeshes/SM_WoodArrow"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> CordMaterial(TEXT("/Game/Scaleborn/Rider/Weapons/Bowstrings/M_Bowstring"));
+	for (const TCHAR* Path : {
+		TEXT("/Game/Scaleborn/Rider/Weapons/New/SharkhookSpear/SM_SharkhookSpear"),
+		TEXT("/Game/Scaleborn/Rider/Weapons/New/OrnamentalSpear/SM_OrnamentalSpear"),
+		TEXT("/Game/Scaleborn/Rider/Weapons/New/WoodenStaff/SM_WoodenStaff"),
+		TEXT("/Game/Scaleborn/Rider/Weapons/New/NecromancerStaff/SM_NecromancerStaff") })
+	{
+		ConstructorHelpers::FObjectFinder<UStaticMesh> Mesh(Path);
+		PolearmMeshes.Add(Mesh.Object);
+	}
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Hammer(TEXT("/Game/Scaleborn/Rider/Weapons/New/MoltenFaceHammer/SM_MoltenFaceHammer"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Knife(TEXT("/Game/Scaleborn/Rider/Weapons/New/ButcherKnife/SM_ButcherKnife"));
 	QuiverMesh = QuiverAsset.Object;
 	ArrowMesh = ArrowAsset.Object;
 	BowstringBaseMaterial = CordMaterial.Object;
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> SpearRig(TEXT("/Game/SpearAnimationsV2/Mesh/SK_Spear"));
+	HammerMesh = Hammer.Object;
+	KnifeMesh = Knife.Object;
+	SpearAnimationMesh = SpearRig.Object;
 }
 
 void UScalebornRiderActionComponent::ToggleWeapon(EScalebornRiderWeapon Weapon)
@@ -148,8 +197,19 @@ void UScalebornRiderActionComponent::ToggleWeapon(EScalebornRiderWeapon Weapon)
 	{
 		return;
 	}
-	const EComboWeapon Next = Weapon == EquippedWeapon ? EComboWeapon::Unarmed
-		: Weapon == EScalebornRiderWeapon::Axe ? EComboWeapon::Axe : EComboWeapon::Bow;
+	EComboWeapon Next = EComboWeapon::Unarmed;
+	if (Weapon != EquippedWeapon)
+	{
+		switch (Weapon)
+		{
+		case EScalebornRiderWeapon::Axe: Next = EComboWeapon::Axe; break;
+		case EScalebornRiderWeapon::Bow: Next = EComboWeapon::Bow; break;
+		case EScalebornRiderWeapon::Polearm: Next = EComboWeapon::Polearm; break;
+		case EScalebornRiderWeapon::Hammer: Next = EComboWeapon::Hammer; break;
+		case EScalebornRiderWeapon::Knife: Next = EComboWeapon::Knife; break;
+		default: break;
+		}
+	}
 	if (QueueWeaponCombo(Next))
 	{
 		return;
@@ -157,11 +217,16 @@ void UScalebornRiderActionComponent::ToggleWeapon(EScalebornRiderWeapon Weapon)
 	EndBowAction();
 	if (CombatAction == ECombatAction::None)
 	{
+		if (IsOnFoot() && Weapon == EScalebornRiderWeapon::Hammer && EquippedWeapon == Weapon
+			&& BeginCombat(ECombatAction::Stow, HammerHolsterClip, false, 2.6f))
+		{
+			return;
+		}
 		SetEquippedWeapon(Weapon == EquippedWeapon ? EScalebornRiderWeapon::None : Weapon);
 	}
 }
 
-void UScalebornRiderActionComponent::CycleWeaponModel()
+void UScalebornRiderActionComponent::CycleWeaponModel(bool bReverse)
 {
 	if (!CanUseActions() || CombatAction != ECombatAction::None || (!IsOnFoot() && !GetMountedBowController()))
 	{
@@ -177,14 +242,39 @@ void UScalebornRiderActionComponent::CycleWeaponModel()
 		BowModel = (BowModel + 1) % BowMeshes.Num();
 		SetEquippedWeapon(EquippedWeapon);
 	}
+	else if (EquippedWeapon == EScalebornRiderWeapon::Hammer)
+	{
+		CycleHammerAnimation(bReverse);
+	}
+	else if (EquippedWeapon == EScalebornRiderWeapon::Polearm)
+	{
+		for (int32 Offset = 1; Offset < PolearmMeshes.Num(); ++Offset)
+		{
+			const int32 Candidate = (PolearmModel + Offset) % PolearmMeshes.Num();
+			if (PolearmMeshes[Candidate])
+			{
+				PolearmModel = Candidate;
+				SetEquippedWeapon(EquippedWeapon);
+				break;
+			}
+		}
+	}
 }
 
 void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Weapon)
 {
 	const bool bBow = Weapon == EScalebornRiderWeapon::Bow;
-	const bool bAxe = Weapon == EScalebornRiderWeapon::Axe;
-	UStaticMesh* Model = bBow ? BowMeshes[BowModel].Get() : bAxe ? AxeMeshes[AxeModel].Get() : nullptr;
-	if ((bBow || bAxe) && (!Model || (bBow && !ArrowMesh)))
+	UStaticMesh* Model = nullptr;
+	switch (Weapon)
+	{
+	case EScalebornRiderWeapon::Axe: Model = AxeMeshes[AxeModel]; break;
+	case EScalebornRiderWeapon::Bow: Model = BowMeshes[BowModel]; break;
+	case EScalebornRiderWeapon::Polearm: Model = PolearmMeshes[PolearmModel]; break;
+	case EScalebornRiderWeapon::Hammer: Model = HammerMesh; break;
+	case EScalebornRiderWeapon::Knife: Model = KnifeMesh; break;
+	default: break;
+	}
+	if (Weapon != EScalebornRiderWeapon::None && (!Model || (bBow && !ArrowMesh)))
 	{
 		return;
 	}
@@ -231,12 +321,18 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 				Quiver->SetWorldTransform(FTransform(FRotationMatrix::MakeFromXZ(Back, Diagonal).ToQuat(), Origin, FVector(0.85f)));
 			}
 		}
+		else if (Weapon == EScalebornRiderWeapon::Polearm || Weapon == EScalebornRiderWeapon::Hammer)
+		{
+			HeldWeapon->SetCustomPrimitiveDataVector4(BowLimbFlexDataIndex, FVector4(0, 0, 0, 0));
+			UpdateTwoHandedWeaponGrip();
+		}
 		else
 		{
 			HeldWeapon->SetCustomPrimitiveDataVector4(BowLimbFlexDataIndex, FVector4(0, 0, 0, 0));
 			const FVector Shaft(0.075f, -0.057f, 0.996f);
 			const FQuat Rotation = FRotationMatrix::MakeFromZX(Shaft, FVector(-0.689f, 0.189f, -0.700f)).ToQuat();
-			const FVector Grip(0.f, 0.f, FMath::Max(25.0, Model->GetBoundingBox().Min.Z + 35.0));
+			const double Bottom = Model->GetBoundingBox().Min.Z;
+			const FVector Grip(0.f, 0.f, Weapon == EScalebornRiderWeapon::Knife ? Bottom + 8.0 : FMath::Max(25.0, Bottom + 35.0));
 			HeldWeapon->SetRelativeTransform(FTransform(Rotation, RightGrip - Rotation.RotateVector(Grip)));
 		}
 	}
@@ -249,6 +345,26 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 		Quiver->SetVisibility(bBow);
 	}
 	TickBowstring(0.f);
+}
+
+void UScalebornRiderActionComponent::UpdateTwoHandedWeaponGrip()
+{
+	const bool bHammer = EquippedWeapon == EScalebornRiderWeapon::Hammer;
+	if (!HeldWeapon || (!bHammer && EquippedWeapon != EScalebornRiderWeapon::Polearm))
+	{
+		return;
+	}
+	const USkeletalMeshComponent* Mesh = Rider->GetMesh();
+	const FTransform RightHandTransform = Mesh->GetSocketTransform(RightHand);
+	const FVector Left = Mesh->GetSocketTransform(LeftHand).TransformPosition(LeftGrip);
+	const FVector ToLeftHand = RightHandTransform.InverseTransformPosition(Left) - RightGrip;
+	const FVector Shaft = bHammer || bPackOneHandedSpear ? FVector(0.075, -0.057, 0.996).GetSafeNormal()
+		: ToLeftHand.SizeSquared() >= FMath::Square(9.0) ? ToLeftHand.GetSafeNormal()
+		: FVector(0.21, -0.58, 0.79).GetSafeNormal();
+	const FQuat Rotation = FQuat::FindBetweenNormals(FVector::UpVector, Shaft);
+	const FBox Bounds = HeldWeapon->GetStaticMesh()->GetBoundingBox();
+	const double GripAlongShaft = FMath::Lerp(Bounds.Min.Z, Bounds.Max.Z, bHammer ? 0.27 : 0.43);
+	HeldWeapon->SetRelativeTransform(FTransform(Rotation, RightGrip - Rotation.RotateVector(FVector(0, 0, GripAlongShaft))));
 }
 
 void UScalebornRiderActionComponent::SetUpBowstring()
@@ -378,14 +494,41 @@ void UScalebornRiderActionComponent::TickWeaponLocomotion()
 	{
 		return;
 	}
-	const bool bBow = EquippedWeapon == EScalebornRiderWeapon::Bow;
 	const double Speed = Rider->GetVelocity().Size2D();
-	const FName Desired = Speed < 25.0 ? (bBow ? BowReady : AxeIdle)
-		: Speed < 285.0 ? (bBow ? BowWalk : AxeWalk) : (bBow ? BowRun : AxeRun);
+	const int32 Gait = Speed < 25.0 ? 0 : Speed < 285.0 ? 1 : 2;
+	FName Desired;
+	switch (EquippedWeapon)
+	{
+	case EScalebornRiderWeapon::Bow:
+		Desired = Gait == 0 ? BowReady : Gait == 1 ? BowWalk : BowRun;
+		break;
+	case EScalebornRiderWeapon::Axe:
+		Desired = Gait == 0 ? AxeIdle : Gait == 1 ? AxeWalk : AxeRun;
+		break;
+	case EScalebornRiderWeapon::Polearm:
+		Desired = SpearLocomotion[Gait];
+		break;
+	case EScalebornRiderWeapon::Hammer:
+	{
+		const FVector Local = Rider->GetActorTransform().InverseTransformVectorNoScale(Rider->GetVelocity());
+		const int32 Direction = HammerDirection(Local);
+		Desired = Gait == 0 ? HammerIdle : bSprintHeld && !bSneakHeld ? HammerRun[Direction] : HammerWalk[Direction];
+		break;
+	}
+	default:
+		return;
+	}
 	if (Desired != Active)
 	{
 		Animation->PlayRiderAnimation(Desired, true);
 	}
+}
+
+bool UScalebornRiderActionComponent::BeginHammerDash(const FVector& Input)
+{
+	const FVector Local = Rider->GetActorTransform().InverseTransformVectorNoScale(Input);
+	Rider->GetCharacterMovement()->StopMovementImmediately();
+	return BeginCombat(ECombatAction::Evade, HammerDash[HammerDirection(Local)], false, 2.5f);
 }
 
 APlayerController* UScalebornRiderActionComponent::GetMountedBowController() const
@@ -451,6 +594,32 @@ bool UScalebornRiderActionComponent::IsAimingBow() const
 	return CombatAction == ECombatAction::BowDraw || CombatAction == ECombatAction::BowAim || CombatAction == ECombatAction::BowFire;
 }
 
+void UScalebornRiderActionComponent::SetChargedBow(bool bPressed)
+{
+	if (!bPressed)
+	{
+		if (bChargedBow && CombatAction != ECombatAction::BowFire)
+		{
+			bBowShotQueued = true;
+		}
+		return;
+	}
+	if (bChargedBow || !CanUseActions() || !IsOnFoot() || FishingPhase != EScalebornFishingPhase::Idle
+		|| (CombatAction != ECombatAction::None && CombatAction != ECombatAction::BowAim && CombatAction != ECombatAction::BowDraw)
+		|| bBowShotQueued || !BeginCombat(ECombatAction::BowDraw, PowerDraw, false, 2.f))
+	{
+		return;
+	}
+	bChargedBow = true;
+	bBowShotQueued = false;
+	bBowFollowUpQueued = false;
+	Rider->GetCharacterMovement()->StopMovementImmediately();
+	if (!MovementLockController.IsValid())
+	{
+		LockMovement();
+	}
+}
+
 void UScalebornRiderActionComponent::SetBowAiming(bool bHeld)
 {
 	bBowAimHeld = bHeld;
@@ -459,7 +628,7 @@ void UScalebornRiderActionComponent::SetBowAiming(bool bHeld)
 	{
 		BeginBowDraw(false);
 	}
-	else if (!bHeld && !bBowShotQueued && CombatAction != ECombatAction::BowFire)
+	else if (!bHeld && !bChargedBow && !bBowShotQueued && CombatAction != ECombatAction::BowFire)
 	{
 		if (IsAimingBow())
 		{
@@ -471,6 +640,10 @@ void UScalebornRiderActionComponent::SetBowAiming(bool bHeld)
 
 void UScalebornRiderActionComponent::RequestBowShot()
 {
+	if (bChargedBow)
+	{
+		return;
+	}
 	if (CombatAction == ECombatAction::None)
 	{
 		BeginBowDraw(true);
@@ -485,7 +658,7 @@ void UScalebornRiderActionComponent::RequestBowShot()
 	}
 }
 
-void UScalebornRiderActionComponent::BeginBowDraw(bool bFireWhenReady)
+void UScalebornRiderActionComponent::BeginBowDraw(bool bFireWhenReady, bool bRapidFollowUp)
 {
 	const APlayerController* MountedController = GetMountedBowController();
 	const bool bInAir = IsAirborne();
@@ -494,7 +667,8 @@ void UScalebornRiderActionComponent::BeginBowDraw(bool bFireWhenReady)
 		MountedAimPose = SelectMountedBowPose(*Rider->GetMesh(), *MountedController, MountedAimPose);
 	}
 	const FName Draw = MountedController ? MountedBowPoses[MountedAimPose].Aim : bInAir ? AirBowDraw : BowDraw;
-	const float PlayRate = MountedController ? 1.f : bFireWhenReady || bInAir ? 1.25f : 0.75f;
+	bRapidBowShot = bRapidFollowUp && !MountedController && !bInAir;
+	const float PlayRate = MountedController ? 1.f : bRapidBowShot ? 1.75f : bFireWhenReady || bInAir ? 1.25f : 0.75f;
 	if (!BeginCombat(ECombatAction::BowDraw, Draw, false, PlayRate))
 	{
 		EndBowAction();
@@ -527,9 +701,11 @@ void UScalebornRiderActionComponent::EndBowAction(bool bStopAnimation)
 		Animation->StopRiderAnimation();
 	}
 	CombatAction = ECombatAction::None;
+	bChargedBow = false;
 	bBowShotQueued = false;
 	bBowFollowUpQueued = false;
 	MountedAimPose = INDEX_NONE;
+	bRapidBowShot = false;
 	if (NockedArrow)
 	{
 		NockedArrow->SetVisibility(false);
@@ -553,12 +729,12 @@ void UScalebornRiderActionComponent::TickBow(float Progress)
 	Rider->SetActorRotation(FRotator(0.f, AimYaw, 0.f));
 	if (CombatAction == ECombatAction::BowFire)
 	{
-		if (Progress >= 0.10f && !bImpactApplied)
+		if (Progress >= (bChargedBow ? 0.16f : 0.10f) && !bImpactApplied)
 		{
 			bImpactApplied = true;
 			FireBow();
 		}
-		if (bImpactApplied && Progress >= 0.62f)
+		if (!bChargedBow && bImpactApplied && Progress >= 0.62f)
 		{
 			if (UseBufferedCombatInput(true))
 			{
@@ -566,12 +742,13 @@ void UScalebornRiderActionComponent::TickBow(float Progress)
 			}
 			if (bBowFollowUpQueued)
 			{
-				BeginBowDraw(true);
+				BeginBowDraw(true, true);
 				return;
 			}
 		}
 		if (Progress >= 1.f)
 		{
+			bChargedBow = false;
 			if (bBowAimHeld)
 			{
 				BeginBowDraw(false);
@@ -585,18 +762,27 @@ void UScalebornRiderActionComponent::TickBow(float Progress)
 		return;
 	}
 	UpdateNockedArrow();
-	if (CombatAction == ECombatAction::BowAim || Progress >= 0.86f)
+	if (bChargedBow && !IsOnFoot())
+	{
+		EndBowAction();
+		return;
+	}
+	if (CombatAction == ECombatAction::BowAim || Progress >= (bChargedBow ? 0.93f : 0.86f))
 	{
 		if (bBowShotQueued)
 		{
 			bBowShotQueued = false;
-			if (!BeginCombat(ECombatAction::BowFire, IsAirborne() ? AirBowRelease : BowRelease, false, bBowAimHeld ? 1.f : 1.18f))
+			const FName DefaultFire = bChargedBow ? PowerFire : (IsAirborne() ? AirBowRelease : BowRelease);
+			const FName Fire = DefaultFire != BowRelease ? DefaultFire : bRapidBowShot ? BowVolley : bBowAimHeld ? BowRelease : BowQuick;
+			const float Rate = bChargedBow ? 1.8f : bRapidBowShot ? 1.5f : bBowAimHeld ? 1.f : 1.18f;
+			if (!BeginCombat(ECombatAction::BowFire, Fire, false, Rate)
+				&& (Fire == DefaultFire || !BeginCombat(ECombatAction::BowFire, DefaultFire, false, Rate)))
 			{
 				EndBowAction();
 			}
 		}
 		else if (CombatAction == ECombatAction::BowDraw
-			&& !BeginCombat(ECombatAction::BowAim, IsAirborne() ? AirBowHold : BowReady, true))
+			&& !BeginCombat(ECombatAction::BowAim, bChargedBow ? PowerHold : (IsAirborne() ? AirBowHold : BowReady), true))
 		{
 			EndBowAction();
 		}
@@ -715,6 +901,6 @@ void UScalebornRiderActionComponent::FireBow()
 	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	if (AScalebornArrow* Arrow = GetWorld()->SpawnActor<AScalebornArrow>(Origin, Direction.Rotation(), Spawn))
 	{
-		Arrow->Launch(ArrowMesh, Direction, Mount);
+		Arrow->Launch(ArrowMesh, Direction, Mount, bChargedBow ? 55.f : 32.f);
 	}
 }

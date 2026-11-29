@@ -8,6 +8,10 @@
 #include "ScalebornRiderAnimationComponent.h"
 #include "ScalebornRiderActionComponent.h"
 
+#if WITH_SCALEBORN_FOOTSTEP_LITE
+#include "FSLFootstepComponent.h"
+#endif
+
 UScalebornOutfitComponent::UScalebornOutfitComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
@@ -97,6 +101,16 @@ void UScalebornOutfitComponent::BeginPlay()
 		Character->AddInstanceComponent(RiderActions);
 		RiderActions->RegisterComponent();
 	}
+#if WITH_SCALEBORN_FOOTSTEP_LITE
+	if (!Character->FindComponentByClass<UFSLFootstepComponent>())
+	{
+		UFSLFootstepComponent* Footsteps = NewObject<UFSLFootstepComponent>(Character, TEXT("ScarlettFootsteps"));
+		Footsteps->SetMesh(Driver);
+		Footsteps->AddTickPrerequisiteComponent(Driver);
+		Character->AddInstanceComponent(Footsteps);
+		Footsteps->RegisterComponent();
+	}
+#endif
 }
 
 void UScalebornOutfitComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)

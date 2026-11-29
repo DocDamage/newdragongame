@@ -106,6 +106,46 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Flight")
 	float GetRollAngle() const { return RollAngle; }
 
+	// --- shared with UScalebornDragonActionComponent (it plays one-shot clips in the same slot)
+	/** An action clip is taking the slot: forget the flapping clip (it is being replaced) and stop any fire breath. */
+	void YieldSlotToAction();
+	/** Light or put out the mouth flame from outside the flight fire (fire on the ground, fireballs). */
+	void SetBreathFlame(bool bOn);
+	/** Held boost (faster, harder wing beats) and air-brake (rear up and shed speed) keys. */
+	void SetFlightInputModifiers(bool bBoost, bool bBrake);
+
+	/** Built by Scripts/make_dragon_action_clips.py. Hard turns replace the bank clips at speed. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> HardTurnLeftAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> HardTurnRightAnim;
+	/** Hovering while drifting forward / back / left / right (leaning the way it drifts). */
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> HoverStrafeForwardAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> HoverStrafeBackAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> HoverStrafeLeftAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> HoverStrafeRightAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> BoostAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> AirBrakeAnim;
+	/** Fire breath loop when flying fast (the hover fire clips when slow). */
+	UPROPERTY(EditAnywhere, Category = "Flight|Fire") TSoftObjectPtr<UAnimSequence> FlyFireLoopAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> SwimStrokeAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> SwimGlideAnim;
+	/** Paddling at the surface, wings folded, head up. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> SwimSurfaceAnim;
+	/** Landings that come in fast (a short flare) or straight out of a stoop. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Ground Landing") TSoftObjectPtr<UAnimSequence> LandHardAnim;
+	UPROPERTY(EditAnywhere, Category = "Flight|Ground Landing") TSoftObjectPtr<UAnimSequence> LandDiveAnim;
+	/** A flare shorter than this (s) means it came in hard; a stoop ending this recently (s) makes a dive landing. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Ground Landing") float HardLandFlareTime = 0.45f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Ground Landing") float DiveLandWindow = 2.5f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Turning") float HardTurnBank = 32.f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Turning") float HardTurnMinSpeed = 1400.f;
+	/** Drift speed (cm/s, relative to the facing) above which the hover leans into it. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Turning") float HoverStrafeSpeed = 140.f;
+	UPROPERTY(EditAnywhere, Category = "Flight") float BoostSpeedScale = 1.5f;
+	UPROPERTY(EditAnywhere, Category = "Flight") float BrakeSpeedScale = 0.3f;
+	/** Taking off from a run at least this fast skips the crouch and keeps the run's speed. */
+	UPROPERTY(EditAnywhere, Category = "Flight|Land") float RunTakeOffSpeed = 300.f;
+	UPROPERTY(EditAnywhere, Category = "Flight|Land") float RunTakeOffStart = 0.45f;
+
 	// --- clips
 	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> HoverAnim;
 	UPROPERTY(EditAnywhere, Category = "Flight|Clips") TSoftObjectPtr<UAnimSequence> FlyAnim;
@@ -506,6 +546,16 @@ private:
 	void EmitShakeOff(float DeltaTime, float RollRate, float Strength);
 	void AddDrop(const FVector& Pos, const FVector& Vel, bool bMist);
 	void TickSpray(float DeltaTime);
+
+	bool ActionOwnsSlot() const;
+	void TickSpeedModifiers(float DeltaTime);
+	bool bBoostHeld = false;
+	bool bBrakeHeld = false;
+	bool bSpeedModded = false;
+	float FlareTime = 0.f;
+	float SinceDive = 100.f;
+	bool bRunTakeOff = false;
+	float RunTakeOffCarry = 0.f;
 
 	EPhase Phase = EPhase::None;
 	float PhaseTime = 0.f;

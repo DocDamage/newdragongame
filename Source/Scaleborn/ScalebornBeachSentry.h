@@ -1,0 +1,91 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "ScalebornBeachSentry.generated.h"
+
+class UStaticMeshComponent;
+class UScalebornRiderAnimationLibrary;
+
+UENUM(BlueprintType)
+enum class EScalebornBeachRole : uint8 { Sentry, Shield, Archer, Charger, Lookout, Drummer };
+
+UCLASS()
+class AScalebornBeachSentry : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	AScalebornBeachSentry();
+	void SetShield(bool bEnabled);
+	void SetRole(EScalebornBeachRole NewRole);
+	void HearDistraction(const FVector& Point);
+	void Greet(const ACharacter& Rider);
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Encounter")
+	EScalebornBeachRole GetBeachRole() const { return Role; }
+
+	bool IsCrew() const { return Role == EScalebornBeachRole::Lookout || Role == EScalebornBeachRole::Drummer; }
+	virtual float TakeDamage(float Damage, const FDamageEvent& Event, AController* DamageInstigator, AActor* Causer) override;
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Encounter")
+	FName GetActiveAnimation() const { return ActiveClip; }
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Encounter")
+	float GetHealth() const { return Health; }
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+private:
+	enum class EState : uint8 { Patrol, Alert, Signal, Chase, Attack, React, Guard, Dead, Investigate,
+		Entrance, BowDraw, BowAim, BowFire, ChargeReady, ChargeRun, ChargeRecover, Overhead };
+
+	void Play(const TCHAR* Clip, bool bLoop, float Rate = 1.f);
+	void ChangeState(EState NewState);
+	void Patrol();
+	void BeginAttack();
+	void SignalAllies(const ACharacter& Target);
+	void Fight(ACharacter& Target);
+	void Guard(const ACharacter& Target, const FVector& Direction, double Distance);
+	void Move(const FVector& Direction, float Speed);
+	void FireDeckArrow(ACharacter& Target);
+	void FightAsSpecialist(ACharacter& Target, const FVector& Direction);
+	bool CanSee(const ACharacter& Target) const;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Shield;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> DeckBow;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> DeckArrowMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UScalebornRiderAnimationLibrary> Library;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UScalebornRiderAnimationLibrary> ParagonLibrary;
+
+	EState State = EState::Patrol;
+	EScalebornBeachRole Role = EScalebornBeachRole::Sentry;
+	FName ActiveClip;
+	FVector Home = FVector::ZeroVector;
+	FVector PatrolOffset = FVector::ZeroVector;
+	FVector InvestigationPoint = FVector::ZeroVector;
+	float Elapsed = 0.f;
+	float ClipTime = 0.f;
+	float Health = 115.f;
+	float GuardCooldown = 0.f;
+	float GuardTimeInReach = 0.f;
+	float ChargeCooldown = 0.f;
+	double CalledAlertUntil = -1.0;
+	int32 AttackVariant = 0;
+	bool bCanSignal = false;
+	bool bEntrancePlayed = false;
+	bool bShield = false;
+	bool bHit = false;
+	bool bPatrolReturn = false;
+};
