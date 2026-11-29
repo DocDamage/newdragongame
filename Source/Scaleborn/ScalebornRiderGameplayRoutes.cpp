@@ -209,6 +209,15 @@ FName UScalebornRiderActionComponent::GetContextualGameplayRole(FName Clip)
 	const FString Name = FPaths::GetCleanFilename(Id);
 	if (Id.StartsWith(TEXT("Weapons/Pistol/")) || Id.StartsWith(TEXT("Weapons/Rifle/")))
 	{
+		if (Name.Contains(TEXT("Pivot")) || Name.Contains(TEXT("Turn")) || Name.Contains(TEXT("IdleBreak"))
+			|| Name.StartsWith(TEXT("JumpStart")) || Name.StartsWith(TEXT("Land")) || Name == TEXT("FallLoop"))
+		{
+			return Role(Equipment, *Name.Replace(TEXT("Alt"), TEXT("")));
+		}
+		if (Name.Contains(TEXT("Start")) || Name.Contains(TEXT("Stop")) || Name.StartsWith(TEXT("Sprint")))
+		{
+			return Role(Equipment, *Name.Replace(TEXT("Alt"), TEXT("")));
+		}
 		if (Name.StartsWith(TEXT("Walk"))) return Role(Equipment, TEXT("walk"), Direction(Name));
 		if (Name.StartsWith(TEXT("Run"))) return Role(Equipment, TEXT("run"), Direction(Name));
 		if (Name == TEXT("CrouchIdle")) return Role(Equipment, TEXT("crouch"));
@@ -315,6 +324,7 @@ const TCHAR* UScalebornRiderActionComponent::GetGameplayEquipment() const
 	case EScalebornRiderWeapon::Torch: return TEXT("Torch");
 	case EScalebornRiderWeapon::Pistol: return TEXT("Pistol");
 	case EScalebornRiderWeapon::Rifle: return TEXT("Rifle");
+	case EScalebornRiderWeapon::ShatteredOath: return HasRestoredOath() ? TEXT("Single blade") : TEXT("Knife");
 	case EScalebornRiderWeapon::GreatSword: return TEXT("Greatsword");
 	case EScalebornRiderWeapon::SwordShield: return TEXT("Sword and shield");
 	default: return TEXT("");
@@ -455,7 +465,10 @@ FName UScalebornRiderActionComponent::GetRiderJumpAnimation() const
 	using namespace ScalebornRiderRoutes;
 	const TCHAR* GearName = GetGameplayEquipment();
 	const bool bUnarmed = FCString::Stricmp(GearName, TEXT("Unarmed")) == 0;
-	if (HasFirearm()) return GetAssignedGameplayAnimation(Role(GearName, TEXT("jump")), GetFirearmClip(TEXT("Jump_Start")));
+	if (HasFirearm())
+	{
+		return GetAssignedGameplayAnimation(Role(GearName, TEXT("jump")), SelectFirearmJump(Rider->GetVelocity()));
+	}
 	const bool bDual = BladeStyle == EScalebornBladeStyle::Dual;
 	const bool bRunning = Rider->GetVelocity().SizeSquared2D() > FMath::Square(430.0);
 	if (EquippedWeapon == EScalebornRiderWeapon::Torch)
@@ -477,17 +490,22 @@ FName UScalebornRiderActionComponent::GetRiderJumpAnimation() const
 FName UScalebornRiderActionComponent::GetRiderFallAnimation() const
 {
 	using namespace ScalebornRiderRoutes;
-	const FName Default = HasFirearm() ? GetFirearmClip(TEXT("Jump_Fall_Loop")) : EquippedWeapon == EScalebornRiderWeapon::Bow ? FName(TEXT("Mixamo/Pro_Longbow/Fall_A_Loop"))
+	const FName FirearmFall = HasFirearm() ? GetFirearmMotion(TEXT("FallLoop")) : NAME_None;
+	const FName Default = HasFirearm() ? (Animation->GetClipLength(FirearmFall) > 0.f ? FirearmFall : GetFirearmClip(TEXT("Jump_Fall_Loop"))) : EquippedWeapon == EScalebornRiderWeapon::Bow ? FName(TEXT("Mixamo/Pro_Longbow/Fall_A_Loop"))
 		: BladeStyle == EScalebornBladeStyle::Dual ? FName(TEXT("Combat/DualSword/Anim_Jump_Loop"))
 		: ResolveGameplayAnimation(TEXT("Fab/Recovery/FallLoop"));
 	return GetAssignedGameplayAnimation(Role(GetGameplayEquipment(), TEXT("fall")), Default);
 }
 
-FName UScalebornRiderActionComponent::GetRiderLandingAnimation(FName DefaultClip) const
+FName UScalebornRiderActionComponent::GetRiderLandingAnimation(FName DefaultClip, const FVector* ImpactVelocity, bool bHardLanding) const
 {
 	using namespace ScalebornRiderRoutes;
 	const TCHAR* GearName = GetGameplayEquipment();
-	if (EquippedWeapon == EScalebornRiderWeapon::Rifle) return GetAssignedGameplayAnimation(Role(GearName, TEXT("land")), GetFirearmClip(TEXT("Jump_Fall_Land")));
+	if (HasFirearm())
+	{
+		const FName Land = SelectFirearmJump(ImpactVelocity ? *ImpactVelocity : Rider->GetVelocity(), true, bHardLanding);
+		return GetAssignedGameplayAnimation(Role(GearName, TEXT("land")), Land.IsNone() ? DefaultClip : Land);
+	}
 	const bool bBow = EquippedWeapon == EScalebornRiderWeapon::Bow;
 	const bool bUnarmed = FCString::Stricmp(GearName, TEXT("Unarmed")) == 0;
 	const bool bRunning = Rider->GetVelocity().SizeSquared2D() > FMath::Square(430.0);

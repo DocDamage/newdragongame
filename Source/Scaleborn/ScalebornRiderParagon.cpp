@@ -716,6 +716,7 @@ void UScalebornRiderActionComponent::StopParagonLocomotion(bool bRestoreMovement
 	}
 	LocomotionClip = NAME_None;
 	LocomotionTime = 0.f;
+	FirearmLocomotion = {};
 	BackJogPhase = EBackJogPhase::None;
 	BackJogTransition = NAME_None;
 }
@@ -810,6 +811,7 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 		|| LocomotionClip == RunLikeHell;
 	const float LookYaw = Rider->GetController()->GetControlRotation().Yaw;
 	const FRotator Look(0.f, LookYaw, 0.f);
+	if (HasFirearm() && TickFirearmLocomotion(Input, LookYaw, DeltaTime)) return true;
 	if (!IsPushingWheelbarrow() && bRunLikeHellHeld && !bSneakHeld && bMoving && FVector::DotProduct(Input, Look.Vector()) > 0.35
 		&& (Animation->GetActiveRiderAnimation() == RunLikeHell || Animation->PlayRiderAnimation(RunLikeHell, true)))
 	{

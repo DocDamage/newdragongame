@@ -185,29 +185,34 @@ def export(name, mesh):
     print(f"RIDER LOADOUT {name}: {len(mesh.data.vertices)} vertices", flush=True)
 
 
-for name, (product, filename, kind, size) in MODELS.items():
-    output = OUTPUT / f"SM_{name}.glb"
-    if output.is_file():
-        continue
-    folder = next(path for path in VAULT.iterdir() if path.name.startswith(product))
-    path = next(folder.rglob(filename))
+def main():
+    for name, (product, filename, kind, size) in MODELS.items():
+        output = OUTPUT / f"SM_{name}.glb"
+        if output.is_file():
+            continue
+        folder = next(path for path in VAULT.iterdir() if path.name.startswith(product))
+        path = next(folder.rglob(filename))
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        if path.suffix == ".glb":
+            bpy.ops.import_scene.gltf(filepath=str(path))
+        elif path.suffix == ".fbx":
+            bpy.ops.import_scene.fbx(filepath=str(path), use_anim=False)
+        else:
+            bpy.ops.wm.open_mainfile(filepath=str(path))
+        meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH" and len(obj.data.vertices) > 10
+                  and obj.visible_get() and not obj.name.lower().startswith(("plane", "ground"))]
+        if not meshes:
+            raise RuntimeError(f"No visible mesh in {path}")
+        if path.suffix == ".fbx":
+            set_textures(meshes, folder, name)
+        if kind == "blade":
+            model = fit_blade(meshes, size)
+        else:
+            model = fit_gun_or_shield(meshes, kind, size)
+        export(name, model)
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    if path.suffix == ".glb":
-        bpy.ops.import_scene.gltf(filepath=str(path))
-    elif path.suffix == ".fbx":
-        bpy.ops.import_scene.fbx(filepath=str(path), use_anim=False)
-    else:
-        bpy.ops.wm.open_mainfile(filepath=str(path))
-    meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH" and len(obj.data.vertices) > 10
-              and obj.visible_get() and not obj.name.lower().startswith(("plane", "ground"))]
-    if not meshes:
-        raise RuntimeError(f"No visible mesh in {path}")
-    if path.suffix == ".fbx":
-        set_textures(meshes, folder, name)
-    if kind == "blade":
-        model = fit_blade(meshes, size)
-    else:
-        model = fit_gun_or_shield(meshes, kind, size)
-    export(name, model)
-bpy.ops.wm.read_factory_settings(use_empty=True)
-export("DairyCow", dairy_cow())
+    export("DairyCow", dairy_cow())
+
+
+if __name__ == "__main__":
+    main()

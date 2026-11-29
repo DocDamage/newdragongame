@@ -41,9 +41,25 @@ void UScalebornRiderActionComponent::LoadAdditionalLoadoutMeshes()
 		}
 	};
 	AddModels(LongswordMeshes, {TEXT("Excalibur"), TEXT("CosmicSword"), TEXT("Rosethorn"), TEXT("SapphireKatana"),
-		TEXT("ObsidianFang"), TEXT("ShatteredOath"), TEXT("KageRyu")});
+		TEXT("ObsidianFang"), TEXT("KageRyu")});
 	AddModels(GreatswordMeshes, {TEXT("AshenOath"), TEXT("Blackthorn"), TEXT("CursedGreatsword"), TEXT("VioletShadow")});
 	AddModels(ShieldMeshes, {TEXT("KrakenShield"), TEXT("KnightShield"), TEXT("RoyalShield"), TEXT("EclipseShield")});
+	AddModels(KnifeModels, {TEXT("CurvedDagger")});
+	if (KnifeMesh) KnifeModels.Add(KnifeMesh);
+	AddModels(HammerModels, {TEXT("RuinbreakerHammer"), TEXT("ForgedDiscMaul")});
+	if (HammerMesh) HammerModels.Add(HammerMesh);
+	if (PolearmMeshes.Num() > 2) LastStaffIndex = PolearmMeshes.Num();
+	AddModels(PolearmMeshes, {TEXT("Arcanexus"), TEXT("Staff_Basic_Wooden_Staff"), TEXT("Staff_Battlemage_Alloy_Staff"),
+		TEXT("Staff_Bone_Relic_Staff"), TEXT("Staff_Crystalline_Conduit_Staff"), TEXT("Staff_Forgotten_Relic_Staff"),
+		TEXT("Staff_Goblin_Tinker_Staff"), TEXT("Staff_Gravehold"), TEXT("Staff_Hushfall"), TEXT("Staff_Iron_Reinforced_Staff"),
+		TEXT("Staff_Lunar_Wizard_Staff"), TEXT("Staff_Nature_Channeling_Staff"), TEXT("Staff_Reinforced_Arcane_Spine_Staff"),
+		TEXT("Staff_Reinforced_Battle_Staff"), TEXT("Staff_Small_Crystal_Tip_Staff"), TEXT("Staff_Stillwinter"),
+		TEXT("Staff_Thornbound_Root_Staff"), TEXT("Staff_Twisted_Ironwood_Staff"), TEXT("Staff_Twisted_Root_Staff"),
+		TEXT("Staff_Undead_Husk_Staff"), TEXT("Staff_Winged_Golden_Staff"), TEXT("Staff_Wing_Spiral_Staff")});
+	if (!PolearmMeshes.IsValidIndex(LastStaffIndex)) LastStaffIndex = 2;
+	OathHiltMesh = FindLoadout(TEXT("ShatteredHilt"));
+	RestoredOathMesh = FindLoadout(TEXT("RestoredShatteredOath"));
+	if (!RestoredOathMesh) RestoredOathMesh = FindLoadout(TEXT("ShatteredOath"));
 }
 
 bool UScalebornRiderActionComponent::HasFirearm() const

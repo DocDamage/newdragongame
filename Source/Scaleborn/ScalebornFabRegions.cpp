@@ -1,4 +1,5 @@
 #include "ScalebornFabRegions.h"
+#include "ScalebornSiegeSites.h"
 
 #include "Algo/AllOf.h"
 #include "Components/BoxComponent.h"
@@ -171,6 +172,7 @@ void AScalebornFabRegions::UpdateStreaming()
 		}
 		else if (!bNearby && bWasRequested)
 		{
+			Region.bSitesPlaced = false;
 			if (AActor* Environment = Region.Environment.Get())
 			{
 				Environment->Destroy();
@@ -186,9 +188,18 @@ void AScalebornFabRegions::UpdateStreaming()
 				}
 			}
 		}
-		else if (bNearby && !bDragonCave && !Region.Environment.IsValid() && IsRegionVisible(Region.Name))
+		else if (bNearby && IsRegionVisible(Region.Name))
 		{
-			Region.Environment = AddLandscapeEnvironment(Region.Name);
+			if (!bDragonCave && !Region.Environment.IsValid()) Region.Environment = AddLandscapeEnvironment(Region.Name);
+			if (!Region.bSitesPlaced)
+			{
+				ULevel* Level = Region.Streams.IsEmpty() ? nullptr : Region.Streams[0]->GetLoadedLevel();
+				if (Level)
+				{
+					ScalebornSiegeSites::PlaceRegion(*GetWorld(), *Level, Region.Name, Region.Placement);
+					Region.bSitesPlaced = true;
+				}
+			}
 		}
 	}
 }

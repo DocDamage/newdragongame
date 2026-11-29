@@ -331,11 +331,11 @@ bool UScalebornRiderAnimationComponent::IsAirDismount() const
 	return RideClip == RiderClips::AirDismount;
 }
 
-void UScalebornRiderAnimationComponent::PlaySoftLanding()
+void UScalebornRiderAnimationComponent::PlaySoftLanding(FName Override)
 {
 	if (bManualClip || IsRideTransitionActive()) return;
 	const UScalebornRiderActionComponent* Actions = GetOwner()->FindComponentByClass<UScalebornRiderActionComponent>();
-	const FName Chosen = Actions ? Actions->GetRiderLandingAnimation(RiderClips::SoftLanding) : RiderClips::SoftLanding;
+	const FName Chosen = !Override.IsNone() ? Override : Actions ? Actions->GetRiderLandingAnimation(RiderClips::SoftLanding) : RiderClips::SoftLanding;
 	if (PlayClip(Chosen, false, 1.4f, false, false, -1.f, false, Chosen != RiderClips::SoftLanding))
 	{
 		GroundLandingClip = Chosen;
@@ -1046,13 +1046,19 @@ FName UScalebornRiderAnimationComponent::GetAutomaticClip(float DeltaTime)
 	if (PendingGroundJumpTime > 0.f && Actions && !bManualClip)
 	{
 		const FName Jump = Actions->GetRiderJumpAnimation();
-		if (!Jump.IsNone() && PlayRiderAnimation(Jump, false, 1.15f, false, true))
+		if (!Jump.IsNone() && (Actions->HasFirearm()
+			? PlayClip(Jump, false, 1.15f, false, false, -1.f, false, true)
+			: PlayRiderAnimation(Jump, false, 1.15f, false, true)))
 		{
+			GroundJumpClip = Jump;
 			PendingGroundJumpTime = 0.f;
 			return Jump;
 		}
 	}
-	if (Movement->IsFalling() && (IsPlayingFallLoop() || -Movement->GetGravitySpaceZ(Movement->Velocity) >= RiderClips::FallLoopSpeed))
+	if (bJumping && !GroundJumpClip.IsNone() && ActiveClip == GroundJumpClip) return GroundJumpClip;
+	if (!Movement->IsFalling()) GroundJumpClip = NAME_None;
+	if (Movement->IsFalling() && (IsPlayingFallLoop() || -Movement->GetGravitySpaceZ(Movement->Velocity) >= RiderClips::FallLoopSpeed
+		|| (!bJumping && Actions && Actions->HasFirearm())))
 	{
 		return Actions ? Actions->GetRiderFallAnimation() : RiderClips::FallLoop;
 	}

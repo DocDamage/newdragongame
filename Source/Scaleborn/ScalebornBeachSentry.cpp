@@ -1,4 +1,5 @@
 #include "ScalebornBeachSentry.h"
+#include "ScalebornBallista.h"
 
 #include "Animation/AnimSequence.h"
 #include "Components/CapsuleComponent.h"
@@ -507,6 +508,7 @@ void AScalebornBeachSentry::Tick(float DeltaSeconds)
 	}
 	APlayerController* PlayerController = GetWorld()->GetFirstPlayerController();
 	ACharacter* Target = PlayerController ? Cast<ACharacter>(PlayerController->GetPawn()) : nullptr;
+	if (TickBallista(Target, DeltaSeconds)) return;
 	const auto* Rider = Target ? Target->FindComponentByClass<UScalebornRiderActionComponent>() : nullptr;
 	const double Distance = Target ? FVector::DistSquared(Target->GetActorLocation(), GetActorLocation()) : TNumericLimits<double>::Max();
 	const bool bClose = Distance <= FMath::Square(Rider && Rider->IsSneaking() ? 315.f : 645.f);
@@ -632,6 +634,7 @@ float AScalebornBeachSentry::TakeDamage(float Damage, const FDamageEvent& Event,
 	{
 		if (AScalebornPlayerController* Player = Cast<AScalebornPlayerController>(DamageInstigator))
 			Player->GetFabGameplay()->AwardDefeat();
+		if (AScalebornBallista* Weapon = Ballista.Get()) Weapon->SetGunner(nullptr);
 		ChangeState(EState::Dead);
 		SetCanBeDamaged(false);
 		Play(bFromSide ? (Side < 0.0 ? TEXT("SentryDeathLeft") : TEXT("SentryDeathRight"))
@@ -654,4 +657,44 @@ float AScalebornBeachSentry::TakeDamage(float Damage, const FDamageEvent& Event,
 		if (ActiveClip.IsNone()) Play(bFromFront ? TEXT("SentryHitFront") : TEXT("SentryHitBack"), false, 1.25f);
 	}
 	return Taken;
+}
+
+void AScalebornBeachSentry::AssignBallista(AScalebornBallista& Weapon)
+{
+	Ballista = &Weapon;
+	Weapon.SetGunner(this);
+	ChangeState(EState::Patrol);
+	Play(TEXT("SentryIdle"), true);
+}
+
+bool AScalebornBeachSentry::TickBallista(ACharacter* Target, float DeltaSeconds)
+{
+	AScalebornBallista* Weapon = Ballista.Get();
+	if (!Weapon || !Weapon->IsOperational() || Weapon->GetGunner() != this)
+	{
+		Ballista.Reset();
+		return false;
+	}
+	GetCharacterMovement()->StopMovementImmediately();
+	if (State == EState::React)
+	{
+		Weapon->UpdateAim(nullptr, DeltaSeconds);
+		if (Elapsed >= ClipTime) ChangeState(EState::Patrol);
+		return true;
+	}
+	const bool bWinding = Weapon->UpdateAim(Target, DeltaSeconds);
+	SetActorRotation(FRotator(0, Weapon->GetLauncherFacing().Yaw, 0));
+	if (LastBallistaShot != Weapon->GetShotsFired())
+	{
+		LastBallistaShot = Weapon->GetShotsFired();
+		ChangeState(EState::BowFire);
+		Play(TEXT("PowerFire"), false, 1.45f);
+	}
+	else if (State != EState::BowFire || Elapsed >= ClipTime)
+	{
+		const EState Next = bWinding ? EState::BowAim : EState::Patrol;
+		if (State != Next) ChangeState(Next);
+		Play(bWinding ? TEXT("PowerHold") : TEXT("SentryIdle"), true);
+	}
+	return true;
 }

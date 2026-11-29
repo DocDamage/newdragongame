@@ -4,6 +4,7 @@
 #include "GameFramework/Character.h"
 #include "ScalebornBeachSentry.generated.h"
 
+class AScalebornBallista;
 class UStaticMeshComponent;
 class UScalebornRiderAnimationLibrary;
 
@@ -19,6 +20,7 @@ public:
 	AScalebornBeachSentry();
 	void SetShield(bool bEnabled);
 	void SetRole(EScalebornBeachRole NewRole);
+	void AssignBallista(AScalebornBallista& Weapon);
 	void HearDistraction(const FVector& Point);
 	void Greet(const ACharacter& Rider);
 
@@ -51,6 +53,7 @@ private:
 	void Guard(const ACharacter& Target, const FVector& Direction, double Distance);
 	void Move(const FVector& Direction, float Speed);
 	void FireDeckArrow(ACharacter& Target);
+	bool TickBallista(ACharacter* Target, float DeltaSeconds);
 	void FightAsSpecialist(ACharacter& Target, const FVector& Direction);
 	bool CanSee(const ACharacter& Target) const;
 
@@ -69,6 +72,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UScalebornRiderAnimationLibrary> ParagonLibrary;
 
+	TWeakObjectPtr<AScalebornBallista> Ballista;
+	int32 LastBallistaShot = 0;
 	EState State = EState::Patrol;
 	EScalebornBeachRole Role = EScalebornBeachRole::Sentry;
 	FName ActiveClip;

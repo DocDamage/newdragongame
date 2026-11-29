@@ -12,6 +12,7 @@
 #include "ScalebornPlayerController.h"
 #include "ScalebornPracticeTarget.h"
 #include "ScalebornSwingRope.h"
+#include "ScalebornSiegeSites.h"
 #include "ScalebornRiderInteractable.h"
 
 namespace
@@ -125,6 +126,7 @@ void AScalebornGameMode::StartPlay()
 	if (GetWorld()->GetMapName().EndsWith(TEXT("LV_PirateBeach")))
 	{
 		GetWorld()->SpawnActor<AScalebornFabRegions>();
+		ScalebornSiegeSites::PlaceBeach(*GetWorld());
 	}
 }
 
@@ -149,7 +151,12 @@ void AScalebornGameMode::RestartPlayer(AController* NewPlayer)
 		World->SpawnActor<AScalebornPracticeTarget>(Ground + FVector(0, 0, 2), FRotator::ZeroRotator);
 	}
 
-	if (!TActorIterator<AScalebornBeachSentry>(World))
+	bool bHasBeachPatrol = false;
+	for (TActorIterator<AScalebornBeachSentry> It(World); It; ++It)
+	{
+		bHasBeachPatrol |= !It->ActorHasTag(TEXT("ScalebornSiegeGunner"));
+	}
+	if (!bHasBeachPatrol)
 	{
 		FActorSpawnParameters Spawn;
 		Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;

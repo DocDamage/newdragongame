@@ -118,7 +118,8 @@ public:
 	/** The dismount under way is the jump off in mid-air. */
 	bool IsAirDismount() const;
 	bool IsPlayingFallLoop() const;
-	void PlaySoftLanding();
+	bool IsPlayingGroundLanding() const { return !GroundLandingClip.IsNone() && ActiveClip == GroundLandingClip; }
+	void PlaySoftLanding(FName Override = NAME_None);
 	float GetClipLength(FName ClipId) const;
 	float GetActiveMontageLength() const;
 
@@ -207,6 +208,7 @@ private:
 	FName MountedPoseLoop;
 	FName AutomaticEntryClip;
 	FName GroundLandingClip;
+	FName GroundJumpClip;
 	bool bWasOnGround = false;
 	float PendingGroundJumpTime = 0.f;
 	bool bSeated = false;

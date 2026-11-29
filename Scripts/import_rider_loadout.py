@@ -40,11 +40,12 @@ def import_mesh(source):
 
 
 report = {"meshes": {}, "errors": {}}
-for file in sorted((saved / "RiderLoadoutImport").glob("SM_*.glb")):
+prepared = sorted((saved / "RiderLoadoutImport").glob("SM_*.glb"))
+for file in prepared:
     try:
         report["meshes"][file.stem] = import_mesh(file)
     except Exception:
         report["errors"][file.stem] = traceback.format_exc()
         unreal.log_error(report["errors"][file.stem])
-report["passed"] = len(report["meshes"]) == 18 and not report["errors"]
+report["passed"] = bool(prepared) and len(report["meshes"]) == len(prepared) and not report["errors"]
 (saved / "rider_loadout_import.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

@@ -33,6 +33,7 @@ private:
 		TArray<TSoftObjectPtr<UWorld>> Maps;
 		TArray<TWeakObjectPtr<ULevelStreamingDynamic>> Streams;
 		bool bRequested = false;
+		bool bSitesPlaced = false;
 		TWeakObjectPtr<AActor> Environment;
 	};
 

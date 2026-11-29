@@ -49,8 +49,9 @@ void AScalebornPlayerController::BeginPlay()
 			     "Z / L3 Grab ledge or rope   A/D Shimmy   W / Space Climb   S / Q Drop from ledge\n"
 			     "W/S Pump rope swing   Space Jump off   Q Let go   Ctrl+E Grounded neck slide\n"
 			     "1 Spear / staff   0 Hammer   - Knife   = Greatsword   ] Sword and shield   L Torch\n"
-			     "Caps Lock Change spear grip   Hammer 4 / Shift+4 select animation\n"
+			     "Caps Lock Change spear grip   Hammer 4 selects move   Shift+4 changes hammer\n"
 			     ", Pistol   . Rifle   R Reload   4 Change sword   Shift+4 Change shield\n"
+			     "/ Staff   - Dagger/knife   O Shattered Oath\n"
 			     "Spear / blades: F8 animation group   F9 animation   Shift reverses   LMB play\n"
 			     "Ctrl+F8 Mixamo group   Ctrl+F9 Mixamo animation   Shift reverses   F10 play / stop\n"
 			     "F2 Rider animations   F3 Replay selected animation\n"
@@ -126,6 +127,8 @@ void AScalebornPlayerController::SetupInputComponent()
 	BindHeld(EKeys::Equals, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::GreatSword); }, false);
 	BindHeld(EKeys::RightBracket, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::SwordShield); }, false);
 	BindHeld(EKeys::L, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Torch); }, false);
+	BindHeld(EKeys::Slash, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleStaff(); }, false);
+	BindHeld(EKeys::O, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::ShatteredOath); }, false);
 	BindHeld(EKeys::Comma, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Pistol); }, false);
 	BindHeld(EKeys::Period, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Rifle); }, false);
 	BindHeld(EKeys::CapsLock, [this](UScalebornRiderActionComponent& Actions, bool)
@@ -260,6 +263,7 @@ void AScalebornPlayerController::OnPossess(APawn* InPawn)
 	{
 		if (Rider != InPawn) RiderSpawnTransform = InPawn->GetActorTransform();
 		Rider = InPawn;
+		if (!OathProgress) LoadOathProgress();
 		FabGameplay->SetRider(InPawn);
 	}
 	ApplyContexts(bDragon ? DragonContexts : RiderContexts);

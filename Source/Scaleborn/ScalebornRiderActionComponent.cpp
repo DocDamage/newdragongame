@@ -492,6 +492,7 @@ bool UScalebornRiderActionComponent::BeginAttack(const FAttackRequest& Request, 
 	}
 	const int32 Index = bContinue ? ComboIndex + 1 : 0;
 	if (UsesSwordLoadout()) return BeginLoadoutStrike(Request, Index);
+	if (EquippedWeapon == EScalebornRiderWeapon::ShatteredOath) return BeginOathStrike(Request, Index);
 	const FScalebornCombatMove* Move = nullptr;
 	const FScalebornCombatMove* Fallback = nullptr;
 	if (!Request.bKick && EquippedWeapon == EScalebornRiderWeapon::None && HasDrawnBlades() && IsOnFoot()
@@ -696,6 +697,7 @@ bool UScalebornRiderActionComponent::BeginWeaponCombo(EComboWeapon Weapon)
 	case EComboWeapon::Knife: NextWeapon = EScalebornRiderWeapon::Knife; break;
 	case EComboWeapon::GreatSword: NextWeapon = EScalebornRiderWeapon::GreatSword; break;
 	case EComboWeapon::SwordShield: NextWeapon = EScalebornRiderWeapon::SwordShield; break;
+	case EComboWeapon::ShatteredOath: NextWeapon = EScalebornRiderWeapon::ShatteredOath; break;
 	default: break;
 	}
 	SetEquippedWeapon(NextWeapon);
@@ -1215,6 +1217,15 @@ void UScalebornRiderActionComponent::StartLandingRecovery(const FVector& ImpactV
 		FinishTechnique();
 		Animation->PlayAerialLanding(bHard);
 		return;
+	}
+	if (HasFirearm() && !bFromDragon)
+	{
+		const FName Landing = GetRiderLandingAnimation(NAME_None, &ImpactVelocity, bHard);
+		if (!Landing.IsNone())
+		{
+			Animation->PlaySoftLanding(Landing);
+			return;
+		}
 	}
 	if (!bHard && !bTimedRoll)
 	{
@@ -1771,6 +1782,7 @@ void UScalebornRiderActionComponent::TickComponent(float DeltaTime, ELevelTick T
 		}
 		UpdateTwoHandedWeaponGrip();
 		UpdateFirearmGrip();
+		UpdateOathHiltProp();
 	};
 	if (IsCrawling() && TickCrawl())
 	{

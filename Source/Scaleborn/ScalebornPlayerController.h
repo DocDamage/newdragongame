@@ -12,6 +12,7 @@ struct FScalebornDismountMomentum;
 class ACharacter;
 class UScalebornDragonActionComponent;
 class UScalebornFabGameplay;
+class UScalebornOathProgress;
 class SWidget;
 
 /**
@@ -88,6 +89,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Stats")
 	UScalebornFabGameplay* GetFabGameplay() const { return FabGameplay; }
 	void RespawnScarlett(ACharacter& Scarlett);
+
+	/** Call from a boss's actual defeat event with that encounter's stable gate ID. */
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Shattered Oath")
+	bool MarkOathBossDefeated(FName GateId);
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Shattered Oath")
+	bool IsOathBossDefeated(FName GateId) const;
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Shattered Oath")
+	int32 GetOathShardCount() const;
+
+	bool HasOathShard(int32 Index) const;
+	bool ClaimOathShard(int32 Index, FName GateId);
 
 	/** Controlled dragon takes off from the ground or the water (see UScalebornFlightAnimComponent). Bound to Space. */
 	UFUNCTION(BlueprintCallable, Category = "Scaleborn")
@@ -191,6 +205,12 @@ private:
 	/** The non-dragon pawn this controller returns to (Scarlett). */
 	UPROPERTY(Transient)
 	TObjectPtr<APawn> Rider;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UScalebornOathProgress> OathProgress;
+
+	void LoadOathProgress();
+	void SaveOathProgress();
 	FTransform RiderSpawnTransform;
 	bool bSwitchingRide = false;
 };

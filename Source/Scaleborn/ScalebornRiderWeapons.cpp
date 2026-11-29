@@ -222,6 +222,7 @@ void UScalebornRiderActionComponent::ToggleWeapon(EScalebornRiderWeapon Weapon)
 		case EScalebornRiderWeapon::Knife: Next = EComboWeapon::Knife; break;
 		case EScalebornRiderWeapon::GreatSword: Next = EComboWeapon::GreatSword; break;
 		case EScalebornRiderWeapon::SwordShield: Next = EComboWeapon::SwordShield; break;
+		case EScalebornRiderWeapon::ShatteredOath: Next = EComboWeapon::ShatteredOath; break;
 		default: break;
 		}
 	}
@@ -296,19 +297,35 @@ void UScalebornRiderActionComponent::CycleWeaponModel(bool bReverse)
 		BowModel = (BowModel + 1) % BowMeshes.Num();
 		SetEquippedWeapon(EquippedWeapon);
 	}
+	else if (EquippedWeapon == EScalebornRiderWeapon::Knife && !KnifeModels.IsEmpty())
+	{
+		KnifeModelIndex = (KnifeModelIndex + (bReverse ? KnifeModels.Num() - 1 : 1)) % KnifeModels.Num();
+		SetEquippedWeapon(EquippedWeapon);
+	}
 	else if (EquippedWeapon == EScalebornRiderWeapon::Hammer)
 	{
-		CycleHammerAnimation(bReverse);
+		if (bReverse && !HammerModels.IsEmpty())
+		{
+			HammerModelIndex = (HammerModelIndex + 1) % HammerModels.Num();
+			SetEquippedWeapon(EquippedWeapon);
+			ShowMessage(HammerModels[HammerModelIndex]->GetName().RightChop(3));
+		}
+		else
+		{
+			CycleHammerAnimation(false);
+		}
 	}
 	else if (EquippedWeapon == EScalebornRiderWeapon::Polearm)
 	{
 		for (int32 Offset = 1; Offset < PolearmMeshes.Num(); ++Offset)
 		{
-			const int32 Candidate = (PolearmModel + Offset) % PolearmMeshes.Num();
+			const int32 Candidate = (PolearmModel + (bReverse ? PolearmMeshes.Num() - Offset : Offset)) % PolearmMeshes.Num();
 			if (PolearmMeshes[Candidate])
 			{
 				PolearmModel = Candidate;
+				if (IsStaffEquipped()) LastStaffIndex = Candidate;
 				SetEquippedWeapon(EquippedWeapon);
+				ShowMessage(PolearmMeshes[Candidate]->GetName().RightChop(3));
 				break;
 			}
 		}
@@ -324,8 +341,9 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 	case EScalebornRiderWeapon::Axe: Model = AxeMeshes[AxeModel]; break;
 	case EScalebornRiderWeapon::Bow: Model = BowMeshes[BowModel]; break;
 	case EScalebornRiderWeapon::Polearm: Model = PolearmMeshes[PolearmModel]; break;
-	case EScalebornRiderWeapon::Hammer: Model = HammerMesh; break;
-	case EScalebornRiderWeapon::Knife: Model = KnifeMesh; break;
+	case EScalebornRiderWeapon::Hammer: Model = HammerModels.IsValidIndex(HammerModelIndex) ? HammerModels[HammerModelIndex].Get() : HammerMesh.Get(); break;
+	case EScalebornRiderWeapon::Knife: Model = KnifeModels.IsValidIndex(KnifeModelIndex) ? KnifeModels[KnifeModelIndex].Get() : KnifeMesh.Get(); break;
+	case EScalebornRiderWeapon::ShatteredOath: Model = HasRestoredOath() && RestoredOathMesh ? RestoredOathMesh.Get() : OathHiltMesh.Get(); break;
 	case EScalebornRiderWeapon::Torch: Model = TorchMesh; break;
 	case EScalebornRiderWeapon::GreatSword: Model = GreatswordMeshes.IsValidIndex(GreatswordModel) ? GreatswordMeshes[GreatswordModel].Get() : SwordLoadoutMesh.Get(); break;
 	case EScalebornRiderWeapon::SwordShield: Model = LongswordMeshes.IsValidIndex(LongswordModel) ? LongswordMeshes[LongswordModel].Get() : SwordLoadoutMesh.Get(); break;
@@ -392,6 +410,11 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 			HeldWeapon->SetCustomPrimitiveDataVector4(BowLimbFlexDataIndex, FVector4(0, 0, 0, 0));
 			UpdateFirearmGrip();
 		}
+		else if (Weapon == EScalebornRiderWeapon::ShatteredOath)
+		{
+			HeldWeapon->SetCustomPrimitiveDataVector4(BowLimbFlexDataIndex, FVector4(0, 0, 0, 0));
+			SetOathWeaponProp();
+		}
 		else if (UsesSwordLoadout())
 		{
 			HeldWeapon->SetCustomPrimitiveDataVector4(BowLimbFlexDataIndex, FVector4(0, 0, 0, 0));
@@ -426,6 +449,7 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 		Quiver->SetVisibility(bBow);
 	}
 	TickBowstring(0.f);
+	UpdateOathHiltProp();
 }
 
 void UScalebornRiderActionComponent::UpdateTwoHandedWeaponGrip()
@@ -1004,5 +1028,24 @@ void UScalebornRiderActionComponent::FireBow()
 	if (AScalebornArrow* Arrow = GetWorld()->SpawnActor<AScalebornArrow>(Origin, Direction.Rotation(), Spawn))
 	{
 		Arrow->Launch(ArrowMesh, Direction, Mount, bChargedBow ? 55.f : 32.f);
+	}
+}
+
+void UScalebornRiderActionComponent::ToggleStaff()
+{
+	if (!CanUseActions() || !IsOnFoot() || FishingPhase != EScalebornFishingPhase::Idle
+		|| CombatAction != ECombatAction::None || CarriedCrate.IsValid() || IsPushingWheelbarrow()
+		|| !PolearmMeshes.IsValidIndex(LastStaffIndex) || !PolearmMeshes[LastStaffIndex])
+	{
+		return;
+	}
+	if (EquippedWeapon == EScalebornRiderWeapon::Polearm && IsStaffEquipped())
+	{
+		ToggleWeapon(EScalebornRiderWeapon::Polearm);
+	}
+	else
+	{
+		PolearmModel = LastStaffIndex;
+		SetEquippedWeapon(EScalebornRiderWeapon::Polearm);
 	}
 }

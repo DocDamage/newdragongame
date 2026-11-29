@@ -31,6 +31,7 @@ struct FScalebornCombatMove
 };
 
 class AScalebornRiderInteractable;
+class AScalebornOathShard;
 class UAnimSequence;
 class UPointLightComponent;
 class USoundBase;
@@ -44,7 +45,7 @@ enum class EScalebornBladeStyle : uint8
 UENUM(BlueprintType)
 enum class EScalebornRiderWeapon : uint8
 {
-	None, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, Torch, Pistol, Rifle
+	None, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, Torch, Pistol, Rifle, ShatteredOath
 };
 
 UENUM(BlueprintType)
@@ -90,6 +91,8 @@ public:
 	int32 GetLoadedRounds() const;
 	void CycleWeaponModel(bool bReverse = false);
 	void ChangeSpearGrip(bool bReverse);
+	void ToggleStaff();
+	void RefreshShatteredOath();
 	void CycleWeaponPackAnimation(bool bGroup, bool bReverse);
 	FString GetWeaponPackPrompt() const;
 	void CycleMixamoAnimation(bool bGroup, bool bReverse);
@@ -112,9 +115,10 @@ public:
 	bool ClearGameplayAnimationBinding(FName Clip);
 	FName ResolveGameplayAnimation(FName DefaultClip) const;
 	FName GetAssignedGameplayAnimation(FName GameplayRole, FName DefaultClip = NAME_None) const;
+	bool HasFirearm() const;
 	FName GetRiderJumpAnimation() const;
 	FName GetRiderFallAnimation() const;
-	FName GetRiderLandingAnimation(FName DefaultClip = NAME_None) const;
+	FName GetRiderLandingAnimation(FName DefaultClip = NAME_None, const FVector* ImpactVelocity = nullptr, bool bHardLanding = false) const;
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Animations")
 	FName GetSelectedMixamoAnimation() const { return MixamoSelection; }
@@ -201,7 +205,7 @@ private:
 		Portal, Ward, Distraction, PlantSword, Shadowstrike, AirBrake, Knockdown, RopeSwing, WorldUse
 	};
 	enum class EAttackDirection : uint8 { Neutral, Forward, Side, Back };
-	enum class EComboWeapon : uint8 { Unarmed, Blades, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield };
+	enum class EComboWeapon : uint8 { Unarmed, Blades, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, ShatteredOath };
 	enum class EBackJogPhase : uint8 { None, Start, Loop, Stop, Pivot, ToForward, FromForward };
 	enum class ECrawlPhase : uint8 { None, Entering, Idle, Start, Loop, Stop, Exiting };
 
@@ -291,9 +295,11 @@ private:
 	void LoadWeaponMeshes();
 	void LoadAdditionalLoadoutMeshes();
 	void UpdateFirearmGrip();
-	bool HasFirearm() const;
 	FName GetFirearmClip(const TCHAR* Action) const;
 	FName GetFirearmGait(int32 Octant, bool bMoving, bool bRunning, bool bCrouched) const;
+	FName GetFirearmMotion(const FString& Motion) const;
+	FName SelectFirearmJump(const FVector& Velocity, bool bLanding = false, bool bHardLanding = false) const;
+	bool TickFirearmLocomotion(const FVector& Input, float LookYaw, float DeltaTime);
 	void RequestFirearmShot();
 	void TickFirearmAction(float Progress);
 	void FireRound();
@@ -313,6 +319,11 @@ private:
 	void ShowMixamoProps();
 	void SetSwordLoadoutProps(UStaticMesh* Sword);
 	void SetTorchProp(UStaticMesh* Torch);
+	void SetOathWeaponProp();
+	bool HasRestoredOath() const;
+	bool BeginOathStrike(const FAttackRequest& Request, int32 Index);
+	void UpdateOathHiltProp();
+	AScalebornOathShard* FindOathShard() const;
 	void InspectWithTorch();
 	void SetTorchLit(bool bLit);
 	bool UsesSwordLoadout() const;
@@ -437,6 +448,20 @@ private:
 	TObjectPtr<UStaticMesh> RifleMesh;
 
 	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> HammerModels;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> KnifeModels;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> OathHiltMesh;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> RestoredOathMesh;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> StowedOath;
+	int32 HammerModelIndex = 0;
+	int32 KnifeModelIndex = 0;
+	int32 LastStaffIndex = 2;
+
+	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> FirearmShotSound;
 
 	int32 LongswordModel = 0;
@@ -447,6 +472,24 @@ private:
 	int32 PistolReserve = 30;
 	int32 RifleReserve = 25;
 	bool bFirearmAimHeld = false;
+
+	struct FFirearmLocomotion
+	{
+		FName Transition;
+		float TransitionAge = 0.f;
+		float TransitionDuration = 0.f;
+		float IdleAge = 0.f;
+		float SprintAge = 0.f;
+		float IdleLookYaw = 0.f;
+		int32 Direction = 0;
+		int32 IdleVariant = 0;
+		uint8 Gait = 0;
+		bool bWasMoving = false;
+		bool bWasAiming = false;
+		bool bHasFacing = false;
+		bool bOtherFoot = false;
+	};
+	FFirearmLocomotion FirearmLocomotion;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> TorchMesh;

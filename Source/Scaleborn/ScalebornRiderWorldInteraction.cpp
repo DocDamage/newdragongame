@@ -5,6 +5,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "ScalebornRiderAnimationComponent.h"
 #include "ScalebornRiderInteractable.h"
+#include "ScalebornOathShard.h"
+#include "ScalebornPlayerController.h"
 
 AScalebornRiderInteractable* UScalebornRiderActionComponent::FindWorldInteraction() const
 {
@@ -46,6 +48,10 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 		if (Target && Target->IsWheelbarrow() && !Target->IsWheelbarrowLoaded()) return TEXT("E / Y Load wheelbarrow");
 		return TEXT("E / Y Set crate down   LMB Throw");
 	}
+	if (const AScalebornOathShard* Shard = FindOathShard())
+	{
+		if (const auto* Controller = Cast<AScalebornPlayerController>(Rider->GetController())) return Shard->GetUsePrompt(*Controller);
+	}
 	const AScalebornRiderInteractable* Target = FindWorldInteraction();
 	return Target ? Target->GetUsePrompt() : FString();
 }
@@ -74,6 +80,23 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 			ReleaseCarriedCrate();
 		}
 		return true;
+	}
+	if (AScalebornOathShard* Shard = FindOathShard())
+	{
+		if (auto* Controller = Cast<AScalebornPlayerController>(Rider->GetController()))
+		{
+			if (Shard->TryClaim(*Controller))
+			{
+				RefreshShatteredOath();
+				ShowMessage(Controller->GetOathShardCount() == ScalebornOath::ShardCount ? TEXT("Shattered Oath restored")
+					: FString::Printf(TEXT("Shattered Oath shard %d / %d"), Controller->GetOathShardCount(), ScalebornOath::ShardCount));
+			}
+			else
+			{
+				ShowMessage(Shard->GetUsePrompt(*Controller));
+			}
+			return true;
+		}
 	}
 	AScalebornRiderInteractable* Target = FindWorldInteraction();
 	if (!Target) return TechniqueAction == ETechniqueAction::WorldUse;

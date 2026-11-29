@@ -30,7 +30,7 @@ AScalebornArrow::AScalebornArrow()
 	Movement->OnProjectileStop.AddDynamic(this, &AScalebornArrow::OnArrowStopped);
 }
 
-void AScalebornArrow::Launch(UStaticMesh* Model, const FVector& Direction, AActor* Mount, float InDamage)
+void AScalebornArrow::Launch(UStaticMesh* Model, const FVector& Direction, AActor* Mount, float InDamage, float SpeedScale, float SizeScale)
 {
 	Damage = InDamage;
 	Collision->IgnoreActorWhenMoving(GetOwner(), true);
@@ -39,7 +39,10 @@ void AScalebornArrow::Launch(UStaticMesh* Model, const FVector& Direction, AActo
 		Collision->IgnoreActorWhenMoving(Mount, true);
 	}
 	ArrowMesh->SetStaticMesh(Model);
-	Movement->Velocity = Direction * Speed;
+	Collision->SetSphereRadius(2.f * SizeScale);
+	ArrowMesh->SetRelativeScale3D(FVector(SizeScale));
+	ArrowMesh->SetRelativeLocation(FVector(-HalfLength * SizeScale, 0.f, -MeshHeight * SizeScale));
+	Movement->Velocity = Direction * (Speed * SpeedScale);
 }
 
 void AScalebornArrow::OnArrowStopped(const FHitResult& Hit)

@@ -1,0 +1,170 @@
+#include "ScalebornSiegeSites.h"
+
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerStart.h"
+#include "ScalebornBallista.h"
+#include "ScalebornBeachSentry.h"
+#include "ScalebornOathShard.h"
+
+namespace
+{
+	bool FindSiegeFloor(UWorld& World, const FVector& At, double Height, FVector& Ground)
+	{
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(SiegeSiteFloor), false);
+		const auto Trace = [&](const FVector& Spot, FHitResult& Hit)
+		{
+			return World.LineTraceSingleByObjectType(Hit, Spot + FVector::UpVector * Height, Spot - FVector::UpVector * Height,
+				FCollisionObjectQueryParams(ECC_WorldStatic), Query);
+		};
+		FHitResult Hit;
+		if (!Trace(At, Hit) || Hit.ImpactNormal.Z < .72f || !Hit.GetActor()
+			|| Hit.GetActor()->GetClass()->GetName().Contains(TEXT("WaterBody"))) return false;
+		Ground = Hit.ImpactPoint;
+		return true;
+	}
+
+	bool ReserveOathPad(UWorld& World, const FVector& Site, double Height, FVector& Ground)
+	{
+		const FVector Stops[] = {FVector::ZeroVector, FVector(200, 0, 0), FVector(-200, 0, 0),
+			FVector(0, 200, 0), FVector(0, -200, 0), FVector(350, 350, 0), FVector(-350, -350, 0),
+			FVector(-650, 420, 0), FVector(560, -480, 0)};
+		for (const FVector& Offset : Stops)
+		{
+			FVector Floor;
+			if (!FindSiegeFloor(World, Site + Offset, Height, Floor)) continue;
+			const FVector FitAt = Floor + FVector::UpVector * 103.0;
+			if (!World.OverlapBlockingTestByChannel(FitAt, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(45.0, 89.0)))
+			{
+				Ground = Floor + FVector::UpVector * 23.0;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool PlaceOathShard(UWorld& World, ULevel* Level, int32 Index, const TArray<FVector>& Sites, double Height)
+	{
+		for (TActorIterator<AScalebornOathShard> It(&World); It; ++It)
+		{
+			if (It->GetShardIndex() == Index) return true;
+		}
+		for (const FVector& Site : Sites)
+		{
+			FVector Floor;
+			if (!ReserveOathPad(World, Site, Height, Floor)) continue;
+			FActorSpawnParameters Spawn;
+			Spawn.OverrideLevel = Level;
+			Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			if (auto* Shard = World.SpawnActor<AScalebornOathShard>(Floor, FRotator::ZeroRotator, Spawn))
+			{
+				Shard->Configure(Index);
+				return true;
+			}
+		}
+		UE_LOG(LogTemp, Warning, TEXT("No walkable location for Shattered Oath gate %s"), *ScalebornOath::GateForShard(Index).ToString());
+		return false;
+	}
+
+	bool PlaceSiegeBallista(UWorld& World, ULevel* Level, const TArray<FVector>& Sites, const FVector& Watch, double Height, FName Label)
+	{
+		const AScalebornBallista* Defaults = GetDefault<AScalebornBallista>();
+		if (!Defaults->HasValidMeshes()) return false;
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(BallistaFieldOfFire), false);
+		const FCollisionObjectQueryParams Static(ECC_WorldStatic);
+		const FVector Search[] = {FVector::ZeroVector, FVector(170, 0, 0), FVector(-170, 0, 0),
+			FVector(0, 220, 0), FVector(0, -220, 0), FVector(320, 280, 0), FVector(-320, -280, 0)};
+		for (const FVector& Site : Sites)
+		{
+			for (const FVector& Offset : Search)
+			{
+				FVector Floor, Rear;
+				if (!FindSiegeFloor(World, Site + Offset, Height, Floor)) continue;
+				const FVector Axis = (Watch - Floor).GetSafeNormal2D();
+				if (Axis.IsNearlyZero() || !FindSiegeFloor(World, Floor - Axis * 133.0, 145.0, Rear)
+					|| FMath::Abs(Floor.Z - Rear.Z) > 57.f)
+				{
+					continue;
+				}
+				const FVector Pivot = Floor + FVector::UpVector * 39.0;
+				const FVector GunnerSpot = Rear + FVector::UpVector * 97.0;
+				const FVector Muzzle = Floor + Axis * 219.0 + FVector::UpVector * 96.0;
+				FHitResult Cover;
+				if (World.OverlapBlockingTestByChannel(Pivot + FVector::UpVector * 14.0, Axis.Rotation().Quaternion(), ECC_Pawn,
+						FCollisionShape::MakeBox(FVector(56, 53, 33)))
+					|| World.OverlapBlockingTestByChannel(GunnerSpot, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(44, 88))
+					|| World.LineTraceSingleByObjectType(Cover, Muzzle, Muzzle + Axis * 870.0 + FVector::UpVector * 70.0, Static, Query))
+				{
+					continue;
+				}
+				FActorSpawnParameters Params;
+				Params.OverrideLevel = Level;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				auto* Ballista = World.SpawnActor<AScalebornBallista>(Pivot, Axis.Rotation(), Params);
+				if (!Ballista) continue;
+				if (auto* Gunner = World.SpawnActor<AScalebornBeachSentry>(GunnerSpot, Axis.Rotation(), Params))
+				{
+					Ballista->Tags.AddUnique(Label);
+					Gunner->Tags.AddUnique(TEXT("ScalebornSiegeGunner"));
+					Gunner->AssignBallista(*Ballista);
+					return true;
+				}
+				Ballista->Destroy();
+			}
+		}
+		UE_LOG(LogTemp, Warning, TEXT("No clear emplacement for %s"), *Label.ToString());
+		return false;
+	}
+
+	TArray<FVector> RegionCandidates(ULevel& Level, const FTransform& Transform, const FVector& Site)
+	{
+		TArray<FVector> Candidates = {Transform.TransformPosition(Site), Transform.TransformPosition(Site + FVector(1250, 0, 0)),
+			Transform.TransformPosition(Site + FVector(-1100, 1150, 0)), Transform.TransformPosition(Site + FVector(1900, -1300, 0))};
+		for (const AActor* Actor : Level.Actors)
+		{
+			if (Actor && Actor->IsA<APlayerStart>())
+			{
+				const FVector At = Actor->GetActorLocation();
+				Candidates.Add(At + FVector(1200, 0, 0));
+				Candidates.Add(At + FVector(-700, 1100, 0));
+			}
+		}
+		return Candidates;
+	}
+}
+
+void ScalebornSiegeSites::PlaceBeach(UWorld& World)
+{
+	PlaceOathShard(World, nullptr, 0, {FVector(-20250, -18600, 325), FVector(-20700, -18380, 330), FVector(-19860, -18370, 310)}, 550.0);
+	PlaceSiegeBallista(World, nullptr,
+		{FVector(-19710, -18080, 300), FVector(-20600, -17600, 330), FVector(-19000, -17500, 400)},
+		FVector(-16650, -15800, 400), 700.0, TEXT("Ballista.WreckApproach"));
+	PlaceSiegeBallista(World, nullptr,
+		{FVector(-5400, -10160, 565), FVector(-6520, -9600, 435), FVector(-7640, -11280, 745)},
+		FVector(-9600, -8500, 345), 525.0, TEXT("Ballista.CoveBluff"));
+}
+
+void ScalebornSiegeSites::PlaceRegion(UWorld& World, ULevel& Level, FName Region, const FTransform& Placement)
+{
+	if (Region == TEXT("DragonCave"))
+	{
+		PlaceOathShard(World, &Level, 1, RegionCandidates(Level, Placement, FVector(1950, 1400, 75)), 1900.0);
+	}
+	else if (Region == TEXT("MedievalKingdom"))
+	{
+		PlaceOathShard(World, &Level, 2, RegionCandidates(Level, Placement, FVector(-4100, 1500, 500)), 1800.0);
+		PlaceSiegeBallista(World, &Level, RegionCandidates(Level, Placement, FVector(-1200, 950, 220)),
+			Placement.TransformPosition(FVector(4000, 1200, 210)), 1800.0, TEXT("Ballista.KeepRoad"));
+	}
+	else if (Region == TEXT("PostApocalypticDesert"))
+	{
+		PlaceOathShard(World, &Level, 3, RegionCandidates(Level, Placement, FVector(2900, 2000, 150)), 3200.0);
+		PlaceSiegeBallista(World, &Level, RegionCandidates(Level, Placement, FVector(1050, 2700, 150)),
+			Placement.TransformPosition(FVector(1150, -3500, 180)), 3200.0, TEXT("Ballista.DesertPass"));
+	}
+	else if (Region == TEXT("VolcanoLand"))
+	{
+		PlaceOathShard(World, &Level, 4, RegionCandidates(Level, Placement, FVector(4900, -2800, 27000)), 2800.0);
+	}
+}
