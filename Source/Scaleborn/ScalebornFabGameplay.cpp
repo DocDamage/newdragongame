@@ -1,5 +1,7 @@
 #include "ScalebornFabGameplay.h"
 
+#include "ScalebornFlightAnimComponent.h"
+
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Blueprint/UserWidget.h"
@@ -558,7 +560,16 @@ void UScalebornFabGameplay::AwardDefeat()
 	});
 }
 
-void UScalebornFabGameplay::ToggleStats() { if (Rider.IsValid()) bShowStats = !bShowStats; }
+void UScalebornFabGameplay::ToggleStats()
+{
+	const APlayerController* Controller = Cast<APlayerController>(GetOwner());
+	const APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
+	const UScalebornFlightAnimComponent* Flight = Pawn ? Pawn->FindComponentByClass<UScalebornFlightAnimComponent>() : nullptr;
+	if (Rider.IsValid() && !(Flight && Flight->IsUnderwater()))
+	{
+		bShowStats = !bShowStats;
+	}
+}
 void UScalebornFabGameplay::NextAttribute() { if (bShowStats && Attributes.Num()) SelectedAttribute = (SelectedAttribute + 1) % Attributes.Num(); }
 void UScalebornFabGameplay::PreviousAttribute() { if (bShowStats && Attributes.Num()) SelectedAttribute = (SelectedAttribute + Attributes.Num() - 1) % Attributes.Num(); }
 

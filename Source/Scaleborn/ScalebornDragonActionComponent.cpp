@@ -58,7 +58,9 @@ namespace
 			TEXT("DismountCrouch_L"), TEXT("DismountCrouch_R"), TEXT("MountCrouch_L"), TEXT("MountCrouch_R"), TEXT("RiderJumpOff_React"), TEXT("Rest_WithRider"), TEXT("Nuzzle"),
 			TEXT("Bow"), TEXT("Strafe_L"), TEXT("Strafe_R"), TEXT("Leap"), TEXT("Perch"), TEXT("Climb_Up"), TEXT("Shake_Off"),
 			TEXT("Scratch"), TEXT("Yawn"), TEXT("Eat"), TEXT("Drink"), TEXT("Happy"), TEXT("Swim_Stroke"), TEXT("Swim_Glide"),
-			TEXT("Swim_Surface") })
+			TEXT("Swim_Surface"), TEXT("Swim_Resurface"), TEXT("Swim_ToWade"), TEXT("Wade_ToSwim"), TEXT("Swim_Brake"),
+			TEXT("Swim_Pivot_L"), TEXT("Swim_Pivot_R"), TEXT("Swim_CatchFish_L"), TEXT("Swim_CatchFish_R"), TEXT("Cliff_Launch"),
+			TEXT("Check_Rider") })
 		{
 			const FString Asset = FString(TEXT("AS_SB_Dragon_")) + Name;
 			Add(Built, *Asset, Name);
@@ -856,6 +858,10 @@ void UScalebornDragonActionComponent::TickAutomatic(float DeltaTime)
 	UScalebornFlightAnimComponent* F = Flight();
 	const bool bInput = HasMoveInput();
 	const bool bPossessed = ControllingPlayer() != nullptr;
+	if (F && F->IsTraversalAnimationPlaying())
+	{
+		return;
+	}
 
 	// Low-priority clips give way: an idle fidget to any movement, a start to letting go, a stop to pressing again.
 	if (Current.Priority == 0 && !Current.Clip.IsNone())
@@ -1048,6 +1054,16 @@ bool UScalebornDragonActionComponent::TryClimb()
 	Current.To = Dest;
 	Move()->SetMovementMode(MOVE_Flying);
 	Move()->Velocity = FVector::ZeroVector;
+	return true;
+}
+
+bool UScalebornDragonActionComponent::YieldPassiveAction()
+{
+	if (bDowned || (OwnsSlot() && (Current.Priority > 0 || Current.Kind == EKind::Sleep)))
+	{
+		return false;
+	}
+	StopAction(0.12f);
 	return true;
 }
 

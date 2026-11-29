@@ -26,7 +26,7 @@ TUCK = "/Game/Scaleborn/Dragon/"
 REVIEW = "/Game/Maps/Review/ScarlettMount/"
 DST = "/Game/Scaleborn/Dragon/Actions/"
 FPS = 30.0
-LOG = r"F:/dev/Scaleborn - Dragon Rider Game/ScalebornUnreal/Saved/Review/actions/action_build.json"
+LOG = globals().get("LOG") or r"F:/dev/Scaleborn - Dragon Rider Game/ScalebornUnreal/Saved/Review/actions/action_build.json"
 # Set ONLY (e.g. from a wrapper script) to a list of clip names (without the AS_SB_Dragon_ prefix) to build just those.
 ONLY = globals().get("ONLY")
 QUIT = globals().get("QUIT", True)
@@ -895,6 +895,110 @@ def swim_clips():
         tail_wave(p, t, 0.75, 12)
     safe("Swim_Surface", lambda: build("Swim_Surface", P_("AS_Dragon_Walk"), surface, loop=True))
 
+def swim_and_perch_transitions():
+    glide = T_("AS_Dragon_Glide_WingsFolded")
+    swim = DST + "AS_SB_Dragon_Swim_Surface"
+    walk = P_("AS_Dragon_Walk")
+    idle = P_("AS_Dragon_Idle_Breathe")
+    folded = pose(load(glide), 0.0)
+    walking = load(walk)
+    flight = load(T_("AS_Dragon_Fly_Tucked"))
+
+    def resurface(p, t, u, c):
+        lift = pulse(u, 0.0, 0.30, 0.92)
+        pull = pulse(u, 0.16, 0.48, 0.89)
+        p.take(pose(load(swim), t), ORDER, ramp(u, 0.05, 0.85))
+        p.pitch("def-pelvis", 16 * lift)
+        p.chain(NECK_HEAD, "pitch", 20 * lift)
+        for side in SIDES:
+            wing_fwd(p, side, -12 * pull)
+            p.aim("def-upper_arm_" + side, "def-forearm_" + side, (0.48, -0.88, 0.1), pull)
+            p.aim("def-forearm_" + side, "def-hand_" + side, (-0.78, -0.62, 0.1), pull)
+        p.chain(TAIL, "pitch", -14 * pull)
+    safe("Swim_Resurface", lambda: build("Swim_Resurface", glide, resurface, length_s=1.15))
+
+    def wade(p, t, u, c):
+        step = ramp(u, 0.19, 0.93)
+        p.take(pose(walking, t), ORDER, step)
+        p.chain(NECK_HEAD, "pitch", -13 * pulse(u, 0.0, 0.19, 0.60))
+        for side, delay in (("l", 0.0), ("r", 0.12)):
+            reach = pulse(u, delay, 0.29 + delay, 0.68 + delay)
+            p.aim("def-upper_arm_" + side, "def-forearm_" + side, (0.57, -0.82, 0.1), reach)
+            p.aim("def-forearm_" + side, "def-hand_" + side, (0.16, -0.98, 0.03), reach)
+        p.pitch("def-pelvis", 12 * pulse(u, 0.15, 0.51, 0.93))
+        p.plant(("fl", "fr"), 0.7 * env(u, 0.31, 0.47, 0.64, 0.88))
+    safe("Swim_ToWade", lambda: build("Swim_ToWade", swim, wade, length_s=1.05))
+
+    def push_off(p, t, u, c):
+        spring = pulse(u, 0.09, 0.32, 0.73)
+        p.take(pose(load(swim), t), ORDER, ramp(u, 0.21, 0.89))
+        p.pitch("def-pelvis", -12 * spring)
+        p.chain(NECK_HEAD, "pitch", 9 * spring)
+        for side in SIDES:
+            p.aim("def-thigh_" + side, "def-shin_" + side, (-0.64, -0.76, 0.12), spring)
+            p.aim("def-shin_" + side, "def-foot_" + side, (-0.91, -0.42, 0.03), spring)
+        p.chain(TAIL, "pitch", 17 * spring)
+    safe("Wade_ToSwim", lambda: build("Wade_ToSwim", walk, push_off, length_s=0.95))
+
+    def brake(p, t, u, c):
+        flare = env(u, 0.0, 0.23, 0.66, 1.0)
+        p.pitch("def-pelvis", 12 * flare)
+        p.chain(NECK_HEAD, "pitch", -9 * flare)
+        for side in SIDES:
+            wing_fwd(p, side, 30 * flare)
+            wing_up(p, side, -18 * flare)
+            wing_fwd(p, side, 22 * flare, "def-wing_hand_" + side)
+        p.chain(TAIL, "pitch", -21 * flare)
+    safe("Swim_Brake", lambda: build("Swim_Brake", glide, brake, length_s=0.70))
+
+    for side in SIDES:
+        sign = sidesign(side)
+        suffix = side.upper()
+
+        def pivot(p, t, u, c, side=side, sign=sign):
+            stroke = pulse(u, 0.0, 0.43, 1.0)
+            lead = pulse(u, 0.0, 0.26, 0.83)
+            p.chain(NECK_HEAD, "yaw", 34 * sign * lead)
+            p.chain(SPINE, "yaw", 17 * sign * stroke)
+            p.chain(TAIL, "yaw", -53 * sign * stroke)
+            wing_fwd(p, other(side), 29 * stroke)
+            wing_up(p, other(side), -21 * stroke)
+            wing_fwd(p, side, -11 * stroke)
+        safe("Swim_Pivot_" + suffix, lambda: build("Swim_Pivot_" + suffix, glide, pivot, length_s=0.92))
+
+        def catch_fish(p, t, u, c, sign=sign):
+            stalk = pulse(u, 0.0, 0.22, 0.43)
+            snap = pulse(u, 0.23, 0.43, 0.59)
+            swallow = pulse(u, 0.54, 0.73, 0.99)
+            p.chain(NECK_HEAD, "yaw", sign * (-13 * stalk + 30 * snap))
+            p.chain(NECK_HEAD, "pitch", -10 * stalk - 8 * snap + 23 * swallow)
+            p.move("def-neck_01", -8 * stalk + 20 * snap, 0, 0)
+            p.jaw(39 * pulse(u, 0.22, 0.36, 0.45) + 7 * swallow)
+            p.chain(TAIL, "yaw", -18 * sign * snap)
+            p.chain(SPINE, "pitch", 6 * swallow)
+        safe("Swim_CatchFish_" + suffix,
+             lambda: build("Swim_CatchFish_" + suffix, glide, catch_fish, length_s=1.42))
+
+    def cliff_launch(p, t, u, c):
+        release = ramp(u, 0.20, 0.55)
+        spread = ramp(u, 0.60, 0.94)
+        p.take(folded, WINGS + LEGS, release * (1.0 - spread))
+        p.take(pose(flight, t - 0.68, loop=False), ORDER, spread)
+        p.pitch("def-pelvis", -26 * pulse(u, 0.16, 0.56, 0.96))
+        p.chain(NECK_HEAD, "pitch", -16 * pulse(u, 0.0, 0.43, 0.83))
+        p.chain(TAIL, "pitch", 15 * pulse(u, 0.04, 0.50, 0.93))
+        creep = pulse(u, 0.0, 0.24, 0.46)
+        p.plant(("fl", "fr"), creep, {"fl": (36, 0, 0), "fr": (27, 0, 0)})
+    safe("Cliff_Launch", lambda: build("Cliff_Launch", idle, cliff_launch, length_s=1.25))
+
+    def check_rider(p, t, u, c):
+        look = env(u, 0.0, 0.32, 0.57, 0.96)
+        p.chain(NECK_HEAD, "yaw", -108 * look, [0.8, 1.0, 1.25, 1.3, 0.9])
+        p.chain(NECK_HEAD, "pitch", 17 * look - 10 * pulse(u, 0.48, 0.67, 0.87))
+        p.roll("def-head", -13 * look)
+    safe("Check_Rider", lambda: build("Check_Rider", idle, check_rider, length_s=0.95))
+
+
 def layer_clips():
     base = P_("AS_Dragon_Idle_Breathe")
     # Additive layers (local space, relative to frame 0): applied on top of whatever plays, by the anim instance.
@@ -922,7 +1026,7 @@ if not eal.does_directory_exist(DST):
     eal.make_directory(DST)
 try:
     calibrate()
-    for group in (flight_clips, landing_clips, combat_clips, rider_clips, ground_clips, swim_clips, layer_clips):
+    for group in (flight_clips, landing_clips, combat_clips, rider_clips, ground_clips, swim_clips, swim_and_perch_transitions, layer_clips):
         try:
             group()
         except Exception as e:

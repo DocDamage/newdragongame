@@ -65,6 +65,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Fish School")
 	FVector GetAverageHeading() const;
 
+	int32 FindCatchableFish(const FVector& Location, float& InOutDistanceSquared) const;
+	bool CatchFishForDragon(int32 Index);
+
 	UFUNCTION(BlueprintCallable, Category = "Fish School")
 	int32 GetFishCount() const { return Fish.Num(); }
 
@@ -218,6 +221,7 @@ public:
 private:
 	struct FFish
 	{
+		double EatenUntil = 0.0;
 		FVector Pos = FVector::ZeroVector;
 		FVector Vel = FVector::ZeroVector;
 		FVector Flee = FVector::ZeroVector;  // current flee direction (unit) while panicking

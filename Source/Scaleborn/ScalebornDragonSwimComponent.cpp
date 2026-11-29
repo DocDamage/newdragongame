@@ -16,7 +16,9 @@ namespace
 UScalebornDragonSwimComponent::UScalebornDragonSwimComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
-	PrimaryComponentTick.TickGroup = TG_PostPhysics;     // after this frame's movement
+	// Pre-physics, after the flight component (which adds the dive / rise input) and before the character movement
+	// (which uses it): see HookTickOrder.
+	PrimaryComponentTick.TickGroup = TG_PrePhysics;
 }
 
 bool UScalebornDragonSwimComponent::HasSwimLayer() const
@@ -53,8 +55,13 @@ void UScalebornDragonSwimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	{
 		Flight->UnderwaterSwimSpeed = SurfaceSpeed * UnderwaterSpeedShare;
 	}
+	HookTickOrder(*Dragon, Flight);
 	const bool bSwimming = Move->IsSwimming();
 	const bool bUnder = bSwimming && Flight && Flight->IsUnderwater();
+	if (bUnder)
+	{
+		ShapeDiveInput(*Dragon, *Flight);
+	}
 
 	Alpha = FMath::FInterpConstantTo(Alpha, bSwimming ? 1.f : 0.f, DeltaTime, BlendRate);
 	Underwater = FMath::FInterpConstantTo(Underwater, bUnder ? 1.f : 0.f, DeltaTime, 1.5f);
@@ -71,13 +78,65 @@ void UScalebornDragonSwimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	LastYaw = Yaw;
 	bHaveYaw = true;
 
+	// Nose along the path underwater. The flight component pitches the mesh itself only above 200 cm/s across the
+	// ground, so add what it leaves out (measured from the mesh's actual forward axis, so nothing is doubled).
+	float WantPitch = 0.f;
+	if (bUnder && Move->Velocity.Size() > 40.f)
+	{
+		const float Path = FMath::RadiansToDegrees(FMath::Atan2(Move->Velocity.Z, FMath::Max(Move->Velocity.Size2D(), 1.f)));
+		const FVector MeshFwd = Dragon->GetMesh()->GetComponentTransform().GetUnitAxis(EAxis::Y);   // the mesh faces +Y
+		const float Have = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(MeshFwd.Z, -1.f, 1.f)));
+		WantPitch = FMath::Clamp(Path * (Path > 0.f ? ClimbPitchShare : PathPitchShare) - Have, -50.f, 50.f);
+	}
+	Pitch = FMath::FInterpTo(Pitch, WantPitch, DeltaTime, 2.5f);
+
 	if (UScalebornDragonSwimAnimInstance* Anim = Dragon->GetMesh() ? Cast<UScalebornDragonSwimAnimInstance>(Dragon->GetMesh()->GetAnimInstance()) : nullptr)
 	{
 		Anim->SwimAlpha = Alpha;
 		Anim->SwimSpeed01 = Speed01;
 		Anim->SwimTurnRate = TurnRate;
 		Anim->SwimUnderwater = Underwater;
+		Anim->SwimPitch = Pitch;
 	}
+}
+
+void UScalebornDragonSwimComponent::HookTickOrder(ACharacter& Dragon, UScalebornFlightAnimComponent* Flight)
+{
+	if (Flight && HookedFlight.Get() != Flight)
+	{
+		PrimaryComponentTick.AddPrerequisite(Flight, Flight->PrimaryComponentTick);
+		HookedFlight = Flight;
+	}
+	if (!bHookedMove)
+	{
+		Dragon.GetCharacterMovement()->PrimaryComponentTick.AddPrerequisite(this, PrimaryComponentTick);
+		bHookedMove = true;
+	}
+}
+
+void UScalebornDragonSwimComponent::ShapeDiveInput(ACharacter& Dragon, const UScalebornFlightAnimComponent& Flight)
+{
+	// The flight component turns the dive / rise keys into straight down / up input on top of the steering. Re-aim that
+	// as a glide: keep the steering's heading (or the dragon's own when only the key is held) and tilt it to a fixed
+	// angle, so it swims down and up like a crocodile or seal rather than sinking or bobbing vertically.
+	const FVector In = Dragon.GetPendingMovementInputVector();
+	if (FMath::Abs(In.Z) < 0.2f)
+	{
+		return;
+	}
+	FVector Heading = FVector(In.X, In.Y, 0.f);
+	float Amount = Heading.Size();
+	if (Amount < 0.25f)
+	{
+		Heading = Dragon.GetActorForwardVector();
+		Heading.Z = 0.f;
+		Amount = GlideInput;
+	}
+	Heading.Normalize();
+	const float Angle = FMath::DegreesToRadians(In.Z < 0.f ? -DiveAngleDeg : RiseAngleDeg);
+	const FVector Glide = Heading * FMath::Cos(Angle) + FVector::UpVector * FMath::Sin(Angle);
+	Dragon.ConsumeMovementInputVector();
+	Dragon.AddMovementInput(Glide, FMath::Clamp(FMath::Max(Amount, FMath::Abs(In.Z)), 0.f, 1.f));
 }
 
 // ------------------------------------------------------------------------------------------------ subsystem

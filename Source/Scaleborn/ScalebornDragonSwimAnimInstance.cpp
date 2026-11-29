@@ -4,6 +4,8 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimationPoseData.h"
 #include "AnimationRuntime.h"
+#include "GameFramework/Actor.h"
+#include "ScalebornFlightAnimComponent.h"
 
 namespace ScalebornSwim
 {
@@ -119,10 +121,15 @@ void FScalebornDragonSwimAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, flo
 	FScalebornDragonAnimProxy::PreUpdate(InAnimInstance, DeltaSeconds);
 	const UScalebornDragonSwimAnimInstance* A = CastChecked<UScalebornDragonSwimAnimInstance>(InAnimInstance);
 	FoldPose = A->SwimFoldSeq;
-	Alpha = FMath::Clamp(A->SwimAlpha, 0.f, 1.f);
+	const AActor* Dragon = A->GetOwningActor();
+	const UScalebornFlightAnimComponent* Flight = Dragon ? Dragon->FindComponentByClass<UScalebornFlightAnimComponent>() : nullptr;
+	const bool bAuthoredTransition = Flight && Flight->IsTraversalAnimationPlaying();
+	TransitionAlpha = FMath::FInterpTo(TransitionAlpha, bAuthoredTransition ? 1.f : 0.f, DeltaSeconds, 16.f);
+	Alpha = FMath::Clamp(A->SwimAlpha, 0.f, 1.f) * (1.f - TransitionAlpha);
 	Speed01 = FMath::Clamp(A->SwimSpeed01, 0.f, 1.2f);
 	TurnRate = FMath::Clamp(A->SwimTurnRate, -240.f, 240.f);
 	Underwater = FMath::Clamp(A->SwimUnderwater, 0.f, 1.f);
+	Pitch = FMath::Clamp(A->SwimPitch, -60.f, 60.f);
 	WaveFreq = A->WaveFrequency;
 	PaddleFreq = A->PaddleFrequency;
 	Tuck = A->TuckSpeed;
@@ -210,6 +217,8 @@ void FScalebornDragonSwimAnimProxy::ApplySwim(FPoseContext& Output) const
 			}
 		}
 	}
+	// nose along the swim path: tip the whole body at the hips (positive turns the head up about the dragon's left)
+	Turn(Pose, Find(Pose, TEXT("DEF-pelvis")), Side, Pitch * Alpha);
 	float FrontTurn = 0.f;
 	for (const FLink& L : Body)
 	{

@@ -25,6 +25,8 @@ public:
 	UPROPERTY(Transient, BlueprintReadWrite, Category = "Scaleborn|Swim") float SwimSpeed01 = 0.f;
 	/** Turn rate, degrees per second (+ = turning right). */
 	UPROPERTY(Transient, BlueprintReadWrite, Category = "Scaleborn|Swim") float SwimTurnRate = 0.f;
+	/** Extra nose pitch (degrees, + up) so the body follows its swim path when gliding down or up. */
+	UPROPERTY(Transient, BlueprintReadWrite, Category = "Scaleborn|Swim") float SwimPitch = 0.f;
 	/** 1 while underwater (a fuller stroke: the whole body is in the water). */
 	UPROPERTY(Transient, BlueprintReadWrite, Category = "Scaleborn|Swim") float SwimUnderwater = 0.f;
 
@@ -79,9 +81,11 @@ private:
 
 	TObjectPtr<UAnimSequence> FoldPose = nullptr;
 	float Alpha = 0.f;
+	float TransitionAlpha = 0.f;
 	float Speed01 = 0.f;
 	float TurnRate = 0.f;
 	float Underwater = 0.f;
+	float Pitch = 0.f;
 	float WavePhase = 0.f;
 	float LegPhase = 0.f;
 	// tuning copies

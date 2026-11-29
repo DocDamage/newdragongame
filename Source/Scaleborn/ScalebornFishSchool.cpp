@@ -500,17 +500,52 @@ void AScalebornFishSchool::Simulate(float Dt)
 
 void AScalebornFishSchool::PushInstances()
 {
+	const double Now = GetWorld()->GetTimeSeconds();
 	const FQuat MeshFix(FVector::UpVector, FMath::DegreesToRadians(MeshYawOffset));
 	for (int32 i = 0; i < Fish.Num(); ++i)
 	{
 		const FFish& F = Fish[i];
-		InstanceXf[i] = FTransform(F.Rot * MeshFix, F.Pos, FVector(F.Scale));
+		InstanceXf[i] = FTransform(F.Rot * MeshFix, F.Pos, FVector(F.EatenUntil > Now ? 0.f : F.Scale));
 		InstanceData[i * 2 + 0] = F.Phase;
 		InstanceData[i * 2 + 1] = F.TailAmp;
 	}
 	FishInstances->BatchUpdateInstancesTransforms(0, InstanceXf, true, false, false);
 	// The ISM instance-data manager picks up per-instance changes; no render-state rebuild needed.
 	FishInstances->SetCustomData(0, Fish.Num() - 1, InstanceData, false);
+}
+
+int32 AScalebornFishSchool::FindCatchableFish(const FVector& Location, float& InOutDistanceSquared) const
+{
+	int32 Best = INDEX_NONE;
+	const double Now = GetWorld()->GetTimeSeconds();
+	for (int32 Index = 0; Index < Fish.Num(); ++Index)
+	{
+		const FFish& F = Fish[Index];
+		const float DistanceSquared = FVector::DistSquared(F.Pos, Location);
+		if (F.EatenUntil <= Now && DistanceSquared < InOutDistanceSquared)
+		{
+			InOutDistanceSquared = DistanceSquared;
+			Best = Index;
+		}
+	}
+	return Best;
+}
+
+bool AScalebornFishSchool::CatchFishForDragon(int32 Index)
+{
+	if (!Fish.IsValidIndex(Index))
+	{
+		return false;
+	}
+	FFish& F = Fish[Index];
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (F.EatenUntil > Now)
+	{
+		return false;
+	}
+	F.EatenUntil = Now + 20.0;
+	FishInstances->UpdateInstanceTransform(Index, FTransform(FQuat::Identity, F.Pos, FVector::ZeroVector), true, true);
+	return true;
 }
 
 void AScalebornFishSchool::Tick(float DeltaTime)

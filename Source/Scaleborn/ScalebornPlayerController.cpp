@@ -55,6 +55,7 @@ void AScalebornPlayerController::BeginPlay()
 			     "Left Shift+Q with A/D Cartwheel or W Parkour roll   Ctrl+Q with A/D Side skip   Right Shift+W Skipping\n"
 			     "J Channel   K Ward dragon   N Distraction   P Plant / recall sword   Y Mark / strike   I Crew gesture   U Camp\n"
 			     "MMB Lock on   [ / ] Switch target   Hold M Psychokinesis   Tab Stats\n"
+			     "Dragon underwater   Tab Brake   Tab+A/D Pivot   Z Catch fish\n"
 			     "Jump off in flight   E / Y    Air roll   Q / LB    Flip   Space / A    Dive   C / R3"));
 	}
 }

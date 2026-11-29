@@ -833,6 +833,11 @@ void AScalebornFishGroup::Tick(float DeltaTime)
 		}
 		Meshes[i]->SetWorldLocationAndRotation(F.Pos, F.Rot * MeshFix);
 		Meshes[i]->SetWorldScale3D(FVector(F.Scale));
+		if (F.EatenUntil > 0.0 && F.EatenUntil <= W->GetTimeSeconds())
+		{
+			F.EatenUntil = 0.0;
+			Meshes[i]->SetVisibility(true);
+		}
 	}
 	TickDrops(Dt);
 
@@ -843,12 +848,56 @@ void AScalebornFishGroup::Tick(float DeltaTime)
 	}
 }
 
+int32 AScalebornFishGroup::FindCatchableFish(const FVector& Location, float& InOutDistanceSquared) const
+{
+	int32 Best = INDEX_NONE;
+	const double Now = GetWorld()->GetTimeSeconds();
+	for (int32 Index = 0; Index < Fish.Num(); ++Index)
+	{
+		const FFish& F = Fish[Index];
+		if (F.EatenUntil > Now || F.State == EScalebornFishState::Hooked || F.State == EScalebornFishState::Landed)
+		{
+			continue;
+		}
+		const float DistanceSquared = FVector::DistSquared(F.Pos, Location);
+		if (DistanceSquared < InOutDistanceSquared)
+		{
+			InOutDistanceSquared = DistanceSquared;
+			Best = Index;
+		}
+	}
+	return Best;
+}
+
+bool AScalebornFishGroup::CatchFishForDragon(int32 Index)
+{
+	if (!Fish.IsValidIndex(Index) || !Meshes.IsValidIndex(Index))
+	{
+		return false;
+	}
+	FFish& F = Fish[Index];
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (F.EatenUntil > Now || F.State == EScalebornFishState::Hooked || F.State == EScalebornFishState::Landed)
+	{
+		return false;
+	}
+	F.EatenUntil = Now + 20.0;
+	Meshes[Index]->SetVisibility(false);
+	return true;
+}
+
 int32 AScalebornFishGroup::FindNearestFish(FVector Location) const
 {
 	int32 Best = -1; float BestD = TNumericLimits<float>::Max();
+	const double Now = GetWorld()->GetTimeSeconds();
 	for (int32 i = 0; i < Fish.Num(); ++i)
 	{
-		const float D = FVector::DistSquared(Fish[i].Pos, Location);
+		const FFish& F = Fish[i];
+		if (F.EatenUntil > Now)
+		{
+			continue;
+		}
+		const float D = FVector::DistSquared(F.Pos, Location);
 		if (D < BestD) { BestD = D; Best = i; }
 	}
 	return Best;
@@ -856,7 +905,7 @@ int32 AScalebornFishGroup::FindNearestFish(FVector Location) const
 
 void AScalebornFishGroup::HookFish(int32 Index, USceneComponent* LineEnd)
 {
-	if (!Fish.IsValidIndex(Index) || !LineEnd)
+	if (!Fish.IsValidIndex(Index) || !LineEnd || Fish[Index].EatenUntil > GetWorld()->GetTimeSeconds())
 	{
 		return;
 	}

@@ -99,6 +99,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Rider Animation")
 	bool IsRideTransitionActive() const { return RidePhase != ERidePhase::None || CatchBlendRemaining > 0.f; }
 
+	void PlayTakeoffBrace(float Duration);
 	bool BeginMount(ACharacter& Dragon, FScalebornRideFinished OnFinished);
 	bool BeginDismount(FScalebornRideFinished OnFinished, bool bNeckSlide = false);
 	bool ReleaseFromSaddle();

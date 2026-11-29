@@ -78,7 +78,9 @@ def sample(seg, i):
     dl, rl = d.get_actor_location(), r.get_actor_location()
     log["samples"].append({"seg": seg, "i": i, "t": round(unreal.GameplayStatics.get_time_seconds(G["world"]), 2),
                            "mode": str(mv.movement_mode).split(".")[-1].split(":")[0], "under": bool(fl.is_underwater()) if fl else None,
-                           "z": round(dl.z), "speed": round(d.get_velocity().length()), "yaw": round(d.get_actor_rotation().yaw),
+                           "z": round(dl.z), "speed": round(d.get_velocity().length()),
+                           "v_angle": round(math.degrees(math.atan2(d.get_velocity().z, math.hypot(d.get_velocity().x, d.get_velocity().y)))) if d.get_velocity().length() > 20 else None,
+                           "mesh_pitch": round(d.get_component_by_class(unreal.SkeletalMeshComponent).get_world_rotation().pitch), "yaw": round(d.get_actor_rotation().yaw),
                            "pitch": round(d.get_actor_rotation().pitch),
                            "rider_attached": bool(r.get_attach_parent_actor() == d), "rider_dz": round(rl.z - dl.z),
                            "rider_d": round(math.dist(rl.to_tuple(), dl.to_tuple())), "controlling_dragon": bool(G["pc"].is_controlling_dragon()),
@@ -195,6 +197,7 @@ def script():
     yield from drive("under", 240, 1.0, steer=0.0, cam=(70, 1500, 0), under=True)
     yield from drive("under", 150, 1.0, steer=40.0, cam=(70, 1500, 0), under=True)
     yield from orbit360("turn_under", 1400, True)
+    yield from drive("glide_down", 120, 0.0, keys=("LeftControl",), cam=(90, 1500, 0), under=True)
     yield from drive("rise", 150, 0.6, keys=("SpaceBar",), cam=(90, 1600, 0), under=False)
     yield from drive("rise", 60, 0.0, cam=(90, 1600, 200))
 

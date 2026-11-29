@@ -113,6 +113,9 @@ public:
 	/** Make fish Index go up for air now (air breathers). */
 	UFUNCTION(BlueprintCallable, Category = "Fish") void GulpNow(int32 Index);
 
+	int32 FindCatchableFish(const FVector& Location, float& InOutDistanceSquared) const;
+	bool CatchFishForDragon(int32 Index);
+
 	UFUNCTION(BlueprintCallable, Category = "Fish") int32 GetFishCount() const { return Fish.Num(); }
 	UFUNCTION(BlueprintCallable, Category = "Fish") FVector GetFishLocation(int32 Index) const;
 	UFUNCTION(BlueprintCallable, Category = "Fish") FString GetFishStateName(int32 Index) const;
@@ -132,6 +135,7 @@ public:
 private:
 	struct FFish
 	{
+		double EatenUntil = 0.0;
 		FVector Pos = FVector::ZeroVector;
 		FQuat Rot = FQuat::Identity;           // heading (actor space +X forward)
 		float Speed = 0.f;                     // cm/s actually travelled

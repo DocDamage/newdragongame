@@ -445,6 +445,7 @@ void UScalebornFlightAnimComponent::TickSwim(float DeltaTime)
 	if (bSubmerged && !bDown && Depth < 40.f && Move->Velocity.Z > -50.f)
 	{
 		bSubmerged = false;  // back up at the surface
+		PlayTraversalAnimation(ETraversalAnimation::Resurface);
 	}
 
 	if (!bSubmerged)
@@ -458,7 +459,9 @@ void UScalebornFlightAnimComponent::TickSwim(float DeltaTime)
 		{
 			ApplyRoll(0.f, 0.f);
 			BankAngle = 0.f;
+			bWading = true;
 			Move->SetMovementMode(MOVE_Walking);
+			PlayTraversalAnimation(ETraversalAnimation::SwimToWade);
 			return;
 		}
 		TickAttitude(DeltaTime, 0.f, false, 0.f);   // settle level on the surface

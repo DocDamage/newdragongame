@@ -222,18 +222,16 @@ bool UScalebornFlightAnimComponent::TryTakeOff()
 	}
 	if (Move->IsMovingOnGround())
 	{
-		// From the ground: the pack's take-off clip, crouch and leap on the ground, then the climb. From a run it
-		// skips the crouch (leaping straight off the stride) and carries the run's speed into the climb.
-		bTakeOffDust = false;
-		Phase = EPhase::LandWindup;
-		RunTakeOffCarry = Move->Velocity.Size2D();
-		bRunTakeOff = RunTakeOffCarry > RunTakeOffSpeed;
-		PhaseTime = bRunTakeOff ? RunTakeOffStart : 0.f;
-		if (!bRunTakeOff)
+		if (UScalebornDragonActionComponent* Actions = Dragon->FindComponentByClass<UScalebornDragonActionComponent>();
+			Actions && !Actions->YieldPassiveAction())
 		{
-			Move->StopMovementImmediately();
+			return false;
 		}
-		PlayClip(3, LandTakeOffAnim, 1, bRunTakeOff ? RunTakeOffStart : 0.f);
+		bCliffTakeOff = CanLaunchFromCliff(*Dragon);
+		if (!BeginRiderCheck(*Dragon))
+		{
+			BeginGroundTakeOff(*Move, bCliffTakeOff);
+		}
 		return true;
 	}
 	return false;
@@ -258,9 +256,60 @@ void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	TickEffects(DeltaTime);
 	TickTalons(DeltaTime);
 	TickCamera(DeltaTime);
+	TickShoreTransition(*Move);
 
 	switch (Phase)
 	{
+	case EPhase::RiderCheck:
+		if (!Move->IsMovingOnGround() || ActionOwnsSlot())
+		{
+			StopClip();
+			Phase = EPhase::None;
+			return;
+		}
+		Dragon->ConsumeMovementInputVector();
+		Move->StopMovementImmediately();
+		if (PhaseTime >= 0.85f)
+		{
+			BeginGroundTakeOff(*Move, bCliffTakeOff && CanLaunchFromCliff(*Dragon));
+		}
+		return;
+
+	case EPhase::CliffWindup:
+		if (!Move->IsMovingOnGround() || ActionOwnsSlot())
+		{
+			StopClip();
+			Phase = EPhase::None;
+			return;
+		}
+		Dragon->ConsumeMovementInputVector();
+		Move->StopMovementImmediately();
+		if (PhaseTime >= 0.42f)
+		{
+			Move->SetMovementMode(MOVE_Flying);
+			// The dragon Blueprint clears ground montages on the movement-mode switch.
+			if (!IsTraversalAnimationPlaying())
+			{
+				PlayTraversalAnimation(ETraversalAnimation::CliffLaunch, PhaseTime);
+			}
+			Phase = EPhase::CliffGlide;
+			PhaseTime = 0.f;
+		}
+		return;
+
+	case EPhase::CliffGlide:
+	{
+		// Clear the rock with the wings folded, then convert the drop into a glide.
+		const float Open = FMath::SmoothStep(0.2f, 0.78f, PhaseTime);
+		Move->Velocity = Dragon->GetActorForwardVector() * FMath::Lerp(620.f, 1250.f, Open);
+		Move->Velocity.Z = FMath::Lerp(-325.f, 90.f, Open);
+		if (PhaseTime >= 0.84f)
+		{
+			FinishTakeOff();
+		}
+		return;
+	}
+
 	case EPhase::LandWindup:
 		// Crouch and leap happen in the clip with the body on the ground: the legs really drive off it.
 		// The take-off clip lifts the body about 2 m above its feet by its peak; flight clips carry the body at
@@ -411,6 +460,11 @@ void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 		if (Move->IsSwimming())
 		{
 			TickSwim(DeltaTime);
+			TickUnderwaterActions(*Dragon, *Move, DeltaTime);
+		}
+		else
+		{
+			bSwimBrakeHeld = false;
 		}
 		TickSpeedModifiers(DeltaTime);
 		if (ActionOwnsSlot())
@@ -990,6 +1044,10 @@ void UScalebornFlightAnimComponent::ApplyRoll(float Degrees, float PitchDegrees)
 
 void UScalebornFlightAnimComponent::TickFlapping()
 {
+	if (IsTraversalAnimationPlaying())
+	{
+		return;
+	}
 	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
 	const UCharacterMovementComponent* Move = Dragon ? Dragon->GetCharacterMovement() : nullptr;
 	if (Move && Move->IsSwimming() && bSubmerged)
@@ -1089,7 +1147,7 @@ void UScalebornFlightAnimComponent::TickFlapping()
 	}
 }
 
-void UScalebornFlightAnimComponent::PlayClip(int32 ClipId, const TSoftObjectPtr<UAnimSequence>& Soft, int32 Loops, float StartAt, float Rate)
+void UScalebornFlightAnimComponent::PlayClip(int32 ClipId, const TSoftObjectPtr<UAnimSequence>& Soft, int32 Loops, float StartAt, float Rate, float BlendOverride)
 {
 	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
 	UAnimInstance* Anim = Dragon && Dragon->GetMesh() ? Dragon->GetMesh()->GetAnimInstance() : nullptr;
@@ -1099,7 +1157,8 @@ void UScalebornFlightAnimComponent::PlayClip(int32 ClipId, const TSoftObjectPtr<
 		return;
 	}
 	// A dynamic montage in the slot blends out whatever was playing there (the previous clip) by itself.
-	ActiveMontage = Anim->PlaySlotAnimationAsDynamicMontage(Seq, SlotName, BlendTime, BlendTime, Rate, Loops, -1.f, StartAt);
+	const float ClipBlend = BlendOverride >= 0.f ? BlendOverride : BlendTime;
+	ActiveMontage = Anim->PlaySlotAnimationAsDynamicMontage(Seq, SlotName, ClipBlend, ClipBlend, Rate, Loops, -1.f, StartAt);
 	ActiveClip = ActiveMontage ? ClipId : -1;
 }
 

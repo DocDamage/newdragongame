@@ -27,6 +27,7 @@ class UScalebornFlightAnimComponent;
  *   P pounce and pin   L leap   Left Shift charge (flying: boost, from slow flight a fast-flight start)
  *   Left Ctrl stalk (hold; Ctrl+S backs away)   Tab (flying) air brake   M lie down / sleep   , bow   . nuzzle
  *   / happy   ' eat (drink at the water's edge)   flying: double-tap A / D snap turn
+ *   Underwater: Tab brake, Tab + A / D pivot, Z snap at a nearby fish.
  * Automatic: walk / run starts and stops, turning on the spot toward the camera, strafing while the rider aims her
  * bow, climbing ledges walked into, perching at drops, idle fidgets (scratch, yawn, shake off water...), lying down
  * after a long idle, hit reactions by direction and strength, knockdown and revive, the mount crouch for the rider.
@@ -76,6 +77,8 @@ public:
 	void OnRiderMounting(bool bFromLeft);
 	void OnRiderDismounting(bool bLeftSide, bool bInAir);
 	void OnTalonsReleased(bool bThrow);
+	bool AtDropEdge() const;
+	bool YieldPassiveAction();
 
 	/** Clip id -> clip. Filled with the pack's clips, the tucked copies and the AS_SB_Dragon_* action clips. */
 	UPROPERTY(EditAnywhere, Category = "Dragon|Clips")
@@ -172,7 +175,6 @@ private:
 	void TickAutomatic(float DeltaTime);
 	void TickLocomotionClips(float DeltaTime);
 	bool TryClimb();
-	bool AtDropEdge() const;
 	bool WaterAhead() const;
 	void SetStrafe(bool bOn);
 	float InputSide(const APlayerController& PC) const;

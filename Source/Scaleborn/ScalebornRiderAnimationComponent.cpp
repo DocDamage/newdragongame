@@ -271,6 +271,15 @@ bool UScalebornRiderAnimationComponent::PlayRiderAnimation(FName ClipId, bool bL
 	return true;
 }
 
+void UScalebornRiderAnimationComponent::PlayTakeoffBrace(float Duration)
+{
+	const float Length = GetClipLength(RiderClips::Ready);
+	if (IsSeated() && Length > 0.f)
+	{
+		PlayRiderAnimation(RiderClips::Ready, false, Length / Duration);
+	}
+}
+
 bool UScalebornRiderAnimationComponent::PlayCombatAnimation(FName ClipId, float PlayRate, bool bHoldUntilEnd)
 {
 	if (IsRideTransitionActive() || !PlayClip(ClipId, false, PlayRate, true, bHoldUntilEnd))

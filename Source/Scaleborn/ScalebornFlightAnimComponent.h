@@ -5,6 +5,9 @@
 #include "ScalebornFlightAnimComponent.generated.h"
 
 class UAnimSequence;
+class UCharacterMovementComponent;
+class AScalebornFishGroup;
+class AScalebornFishSchool;
 class UAnimMontage;
 class UInstancedStaticMeshComponent;
 class UMaterialInterface;
@@ -101,6 +104,11 @@ public:
 	 *  8 landing reach, 9 bank left, 10 bank right, 11 trick, 12 dive, 13 swim stroke, 14 underwater glide. */
 	UFUNCTION(BlueprintPure, Category = "Flight")
 	int32 GetActiveClip() const { return ActiveClip; }
+
+	UFUNCTION(BlueprintPure, Category = "Dragon|Animation")
+	FName GetActiveTraversalAnimation() const;
+
+	bool IsTraversalAnimationPlaying() const;
 
 	/** Current barrel-roll angle in degrees (0 when not rolling). */
 	UFUNCTION(BlueprintPure, Category = "Flight")
@@ -391,7 +399,7 @@ protected:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
-	enum class EPhase : uint8 { None, LandWindup, LandClimb, WaterClimb, WaterLand, GroundLand, Trick };
+	enum class EPhase : uint8 { None, RiderCheck, CliffWindup, CliffGlide, LandWindup, LandClimb, WaterClimb, WaterLand, GroundLand, Trick };
 
 	float PrevYaw = 0.f;
 	float BankAngle = 0.f;
@@ -526,8 +534,34 @@ private:
 	bool WaterSurfaceBelow(const FVector& Location, float& OutSurfaceZ) const;
 	void StartWaterLanding(float WaterZ);
 
+	enum class ETraversalAnimation : int32
+	{
+		Resurface = 27, SwimToWade, WadeToSwim, SwimBrake, SwimPivotLeft, SwimPivotRight,
+		CatchFishLeft, CatchFishRight, CliffLaunch, CheckRider, Count
+	};
+	static const TCHAR* TraversalAnimationName(ETraversalAnimation Animation);
+	bool PlayTraversalAnimation(ETraversalAnimation Animation, float StartAt = 0.f);
+	void TickShoreTransition(UCharacterMovementComponent& Move);
+	void TickUnderwaterActions(ACharacter& Dragon, UCharacterMovementComponent& Move, float DeltaTime);
+	bool BeginFishCatch(ACharacter& Dragon);
+	void TickFishCatch(ACharacter& Dragon, UCharacterMovementComponent& Move, float DeltaTime);
+	void BeginGroundTakeOff(UCharacterMovementComponent& Move, bool bCliff);
+	bool CanLaunchFromCliff(const ACharacter& Dragon) const;
+	bool BeginRiderCheck(ACharacter& Dragon);
+
+	bool bPreviouslySwimming = false;
+	bool bWading = false;
+	double LastWalkAt = -1.0;
+	bool bSwimBrakeHeld = false;
+	bool bSwimPivotUsed = false;
+	bool bCliffTakeOff = false;
+	bool bFishStrikePending = false;
+	TWeakObjectPtr<AScalebornFishGroup> HuntGroup;
+	TWeakObjectPtr<AScalebornFishSchool> HuntSchool;
+	int32 HuntFishIndex = INDEX_NONE;
+
 	void TickFlapping();
-	void PlayClip(int32 Clip, const TSoftObjectPtr<UAnimSequence>& Seq, int32 Loops, float StartAt = 0.f, float Rate = 1.f);
+	void PlayClip(int32 Clip, const TSoftObjectPtr<UAnimSequence>& Seq, int32 Loops, float StartAt = 0.f, float Rate = 1.f, float BlendOverride = -1.f);
 	bool bGroundFlare = false;
 	void StopClip();
 	void ApplyRoll(float Degrees, float PitchDegrees);
