@@ -12,6 +12,7 @@
 #include "ScalebornPlayerController.h"
 #include "ScalebornPracticeTarget.h"
 #include "ScalebornSwingRope.h"
+#include "ScalebornRiderInteractable.h"
 
 namespace
 {
@@ -25,6 +26,65 @@ namespace
 		}
 		Ground = Hit.ImpactPoint;
 		return true;
+	}
+
+	bool FindBeachBarrowSite(UWorld& World, const FVector& Origin, const FVector& Forward, const FVector& Right, FVector& Site)
+	{
+		const FCollisionObjectQueryParams Terrain(ECC_WorldStatic);
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornBarrowSite), false);
+		const FVector Clearance = FVector::UpVector * 68.0;
+		for (const FVector& Candidate : {Origin + Forward * 680.0 - Right * 211.0, Origin + Forward * 405.0 + Right * 45.0,
+			Origin + Forward * 235.0 + Right * 530.0, Origin + Forward * 640.0 - Right * 390.0,
+			Origin - Forward * 175.0 - Right * 325.0})
+		{
+			FVector Ground;
+			if (!FindBeachGround(World, Candidate, Ground)) continue;
+			const auto ClearLane = [&](const FVector& Offset)
+			{
+				FVector End;
+				if (!FindBeachGround(World, Ground + Offset, End) || FMath::Abs(End.Z - Ground.Z) > 60.0) return false;
+				FHitResult Hit;
+				return !World.SweepSingleByObjectType(Hit, Ground + Clearance, End + Clearance, FQuat::Identity,
+					Terrain, FCollisionShape::MakeSphere(33.0), Query);
+			};
+			if (ClearLane(Forward * 185.0) && ClearLane(-Forward * 160.0)
+				&& ClearLane(Forward * 65.0 + Right * 135.0) && ClearLane(Forward * 65.0 - Right * 135.0))
+			{
+				Site = Ground;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void PlaceBeachInteractions(UWorld& World, const FVector& Origin, const FVector& Forward, const FVector& Right)
+	{
+		if (TActorIterator<AScalebornRiderInteractable>(&World)) return;
+		const auto Place = [&](const FVector& Site, EScalebornInteraction Kind, AScalebornRiderInteractable* LinkedDoor = nullptr)
+		{
+			FVector Ground;
+			if (!FindBeachGround(World, Site, Ground)) return static_cast<AScalebornRiderInteractable*>(nullptr);
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			auto* Actor = World.SpawnActor<AScalebornRiderInteractable>(Ground, Forward.Rotation(), Params);
+			if (Actor) Actor->Configure(Kind, LinkedDoor);
+			return Actor;
+		};
+		const FVector DoorSite = Origin + Forward * 455.0 - Right * 275.0;
+		AScalebornRiderInteractable* Door = Place(DoorSite, EScalebornInteraction::Door);
+		if (Door) Place(DoorSite - Forward * 110.0 - Right * 100.0, EScalebornInteraction::Lever, Door);
+		Place(Origin + Forward * 290.0 - Right * 170.0, EScalebornInteraction::Crop);
+		Place(Origin + Forward * 580.0 - Right * 85.0, EScalebornInteraction::Crate);
+		Place(Origin + Forward * 235.0 - Right * 495.0, EScalebornInteraction::Cow);
+		FVector BarrowSite;
+		if (!FindBeachBarrowSite(World, Origin, Forward, Right, BarrowSite)) return;
+		if (auto* Barrow = Place(BarrowSite, EScalebornInteraction::Wheelbarrow))
+		{
+			if (auto* Cargo = Place(BarrowSite, EScalebornInteraction::Crate))
+			{
+				Barrow->LoadBarrow(*Cargo);
+			}
+		}
 	}
 
 	void PlacePracticeSwing(UWorld& World, const FVector& Origin, const FVector& Forward, const FVector& Right)
@@ -81,6 +141,7 @@ void AScalebornGameMode::RestartPlayer(AController* NewPlayer)
 	const FVector Forward = Player->GetActorForwardVector();
 	const FVector Right = Player->GetActorRightVector();
 	PlacePracticeSwing(*World, Origin, Forward, Right);
+	PlaceBeachInteractions(*World, Origin, Forward, Right);
 	FVector Ground;
 	if (!TActorIterator<AScalebornPracticeTarget>(World)
 		&& FindBeachGround(*World, Origin + Forward * 335.0 + Right * 280.0, Ground))

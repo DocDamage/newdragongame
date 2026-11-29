@@ -65,12 +65,13 @@ bool UScalebornRiderActionComponent::BeginRopeSwing(AScalebornSwingRope& Rope)
 	const double Along = FVector::DotProduct(Origin - Rope.GetActorLocation(), Direction) + HandForward;
 	const double Angle = FMath::Asin(FMath::Clamp(Along / Length, -0.55, 0.55));
 	const FVector Target = SwingPosition(Rope, Direction, Angle, Rider->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-	const float Rate = Animation->GetClipLength(RopeReach) / RopeReachTime;
+	const FName Clip = ResolveGameplayAnimation(RopeReach);
+	const float Rate = Animation->GetClipLength(Clip) / RopeReachTime;
 	if (Axis.IsNearlyZero() || !TraversalCapsuleFits(Target) || !TraversalPathClear(Origin, Target) || Rate <= 0.f || !Rope.Claim(*Rider))
 	{
 		return false;
 	}
-	if (!BeginCombat(ECombatAction::Technique, RopeReach, false, Rate))
+	if (!BeginCombat(ECombatAction::Technique, Clip, false, Rate, Clip != RopeReach))
 	{
 		Rope.Release(*Rider);
 		return false;
@@ -116,7 +117,8 @@ void UScalebornRiderActionComponent::TickRopeSwing(float DeltaTime)
 		}
 		else if (Elapsed >= RopeReachTime)
 		{
-			if (BeginCombat(ECombatAction::Technique, RopeHang, true, 0.85f))
+			const FName Clip = ResolveGameplayAnimation(RopeHang);
+			if (BeginCombat(ECombatAction::Technique, Clip, true, 0.85f, Clip != RopeHang))
 			{
 				TechniqueStage = 1;
 			}
@@ -172,9 +174,11 @@ void UScalebornRiderActionComponent::ReleaseRopeSwing(bool bJump, bool bBlocked)
 	}
 	SwingRegrabTime = GetWorld()->GetTimeSeconds() + 0.35;
 	FinishTechnique();
-	if (bJump)
+	const FName ExitClip = bBlocked ? GetAssignedGameplayAnimation(TEXT("Rope collision"))
+		: bJump ? ResolveGameplayAnimation(RopeJump) : NAME_None;
+	if (!ExitClip.IsNone())
 	{
-		Animation->PlayRiderAnimation(RopeJump, false, 1.5f);
+		Animation->PlayRiderAnimation(ExitClip, false, 1.5f, false, ExitClip != RopeJump);
 	}
 	Rider->LaunchCharacter(Velocity, true, true);
 }

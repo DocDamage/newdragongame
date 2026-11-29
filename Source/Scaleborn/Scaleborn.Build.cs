@@ -6,7 +6,7 @@ public class Scaleborn : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "Niagara" });
-		PrivateDependencyModuleNames.AddRange(new string[] { "AnimationCore", "ChaosCloth", "ClothingSystemRuntimeCommon", "ClothingSystemRuntimeInterface", "Json", "Landscape", "UMG", "SlateCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "AnimationCore", "ChaosCloth", "ClothingSystemRuntimeCommon", "ClothingSystemRuntimeInterface", "Json", "Landscape", "UMG", "Slate", "SlateCore" });
 
 		bool bFootstepKitAvailable = Target.Platform == UnrealTargetPlatform.Win64;
 		PrivateDefinitions.Add("WITH_SCALEBORN_FOOTSTEP_LITE=" + (bFootstepKitAvailable ? "1" : "0"));

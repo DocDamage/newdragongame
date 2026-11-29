@@ -30,6 +30,11 @@ struct FScalebornCombatMove
 	bool bKeepsMovement = false;
 };
 
+class AScalebornRiderInteractable;
+class UAnimSequence;
+class UPointLightComponent;
+class USoundBase;
+
 UENUM(BlueprintType)
 enum class EScalebornBladeStyle : uint8
 {
@@ -39,7 +44,7 @@ enum class EScalebornBladeStyle : uint8
 UENUM(BlueprintType)
 enum class EScalebornRiderWeapon : uint8
 {
-	None, Axe, Bow, Polearm, Hammer, Knife
+	None, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, Torch, Pistol, Rifle
 };
 
 UENUM(BlueprintType)
@@ -56,6 +61,15 @@ enum class EScalebornRiderTechnique : uint8
 	Portal, Ward, Distraction, PlantSword, Shadowstrike, CrewGesture, Camp, AirBrake
 };
 
+enum class EScalebornGameplayAnimation : uint8
+{
+	None, Punch, Kick, SingleBlade, DualBlades, Axe, Spear, Staff, Hammer,
+	DodgeForward, DodgeBack, DodgeLeft, DodgeRight,
+	BowDraw, BowAim, BowFire,
+	FishEquip, FishCast, FishWait, FishBite, FishReel, FishLand, FishLost, FishStow,
+	SwimIdle, SwimForward, SwimLeft, SwimRight
+};
+
 UCLASS(ClassGroup = (Scaleborn), meta = (BlueprintSpawnableComponent))
 class SCALEBORN_API UScalebornRiderActionComponent : public UActorComponent
 {
@@ -67,12 +81,40 @@ public:
 	void Attack(bool bKick, const FVector2D& Stick);
 	void ToggleBlades();
 	void ToggleWeapon(EScalebornRiderWeapon Weapon);
+	bool ReloadFirearm();
+	bool IsAimingFirearm() const { return bFirearmAimHeld; }
+	void ResupplyFirearms();
+	FString GetFirearmAmmoPrompt() const;
+
+	UFUNCTION(BlueprintPure, Category = "Scarlett|Firearms")
+	int32 GetLoadedRounds() const;
 	void CycleWeaponModel(bool bReverse = false);
+	void ChangeSpearGrip(bool bReverse);
 	void CycleWeaponPackAnimation(bool bGroup, bool bReverse);
 	FString GetWeaponPackPrompt() const;
 	void CycleMixamoAnimation(bool bGroup, bool bReverse);
 	void PlayMixamoAnimation();
 	FString GetMixamoPrompt() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Scarlett|Animations")
+	bool PlayCatalogAnimation(FName Clip);
+
+	UFUNCTION(BlueprintCallable, Category = "Scarlett|Animations")
+	bool StopCatalogAnimation();
+
+	UFUNCTION(BlueprintPure, Category = "Scarlett|Animations")
+	FName GetActiveCatalogAnimation() const;
+
+	FString GetGameplayAnimationHint(FName Clip) const;
+	bool CanAssignGameplayAnimation(FName Clip) const;
+	bool HasGameplayAnimationBinding(FName Clip) const;
+	bool SetGameplayAnimationBinding(FName Clip);
+	bool ClearGameplayAnimationBinding(FName Clip);
+	FName ResolveGameplayAnimation(FName DefaultClip) const;
+	FName GetAssignedGameplayAnimation(FName GameplayRole, FName DefaultClip = NAME_None) const;
+	FName GetRiderJumpAnimation() const;
+	FName GetRiderFallAnimation() const;
+	FName GetRiderLandingAnimation(FName DefaultClip = NAME_None) const;
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Animations")
 	FName GetSelectedMixamoAnimation() const { return MixamoSelection; }
@@ -100,6 +142,8 @@ public:
 	bool TryTraversalJump();
 	bool TryTraversalDrop();
 	FString GetTraversalPrompt() const;
+	bool TryWorldInteraction();
+	FString GetWorldInteractionPrompt() const;
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Traversal")
 	bool IsSneaking() const { return bSneakHeld && LocomotionSpeed.IsSet(); }
@@ -109,6 +153,10 @@ public:
 	bool IsDiveAttacking() const { return TechniqueAction == ETechniqueAction::Dive || TechniqueAction == ETechniqueAction::ShieldDive; }
 	void Fish();
 	void ResetActions();
+	float BeginDefeat(const AActor* Source);
+	void EndDefeat();
+	UFUNCTION(BlueprintPure, Category = "Scarlett|Combat")
+	bool IsDefeated() const { return bDefeated; }
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Combat")
 	bool HasDrawnBlades() const { return BladeStyle != EScalebornBladeStyle::None; }
@@ -124,12 +172,17 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Traversal")
 	bool IsLandingRollActive() const { return CombatAction == ECombatAction::LandingRoll; }
+	float ModifyIncomingDamage(float Damage, const AActor* Source) const;
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Fishing")
 	EScalebornFishingPhase GetFishingPhase() const { return FishingPhase; }
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Fishing")
 	int32 GetFishCaught() const { return FishCaught; }
+
+	UFUNCTION(BlueprintPure, Category = "Scarlett|Farming")
+	int32 GetMilkCollected() const { return MilkCollected; }
+	bool IsPushingWheelbarrow() const { return PushedBarrow.IsValid(); }
 
 protected:
 	virtual void BeginPlay() override;
@@ -140,15 +193,15 @@ private:
 	enum class ECombatAction : uint8
 	{
 		None, Draw, Stow, DrawSlash, Attack, MountedAttack, GuardIntro, Guard, Evade, React, LandingRoll, LandingDraw,
-		BowDraw, BowAim, BowFire, MountedBowEquip, MountedBowStow, Technique, HeavyRecovery, WeaponPackMotion, MixamoMotion
+		BowDraw, BowAim, BowFire, MountedBowEquip, MountedBowStow, Technique, HeavyRecovery, WeaponPackMotion, MixamoMotion, CatalogMotion, EquipmentDraw, EquipmentStow, SpearGripChange, GunFire, GunDryFire, GunReload
 	};
 	enum class ETechniqueAction : uint8
 	{
 		None, BackEvade, Stagger, Dive, GroundCast, HoverCast, Sword, Grapple, Recall, Emote, ShieldDive, Traversal,
-		Portal, Ward, Distraction, PlantSword, Shadowstrike, AirBrake, Knockdown, RopeSwing
+		Portal, Ward, Distraction, PlantSword, Shadowstrike, AirBrake, Knockdown, RopeSwing, WorldUse
 	};
 	enum class EAttackDirection : uint8 { Neutral, Forward, Side, Back };
-	enum class EComboWeapon : uint8 { Unarmed, Blades, Axe, Bow, Polearm, Hammer, Knife };
+	enum class EComboWeapon : uint8 { Unarmed, Blades, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield };
 	enum class EBackJogPhase : uint8 { None, Start, Loop, Stop, Pivot, ToForward, FromForward };
 	enum class ECrawlPhase : uint8 { None, Entering, Idle, Start, Loop, Stop, Exiting };
 
@@ -168,8 +221,9 @@ private:
 	bool CanUseActions() const;
 	bool BeginAttack(const FAttackRequest& Request, bool bContinue);
 	bool BeginStrike(const FScalebornCombatMove& Move, int32 Index, const FVector& Facing);
+	bool BeginAssignedStrike(bool bKick, const FVector& Facing);
 	bool IsMovingBladeStrike() const;
-	bool BeginCombat(ECombatAction Action, FName Clip, bool bLoop = false, float PlayRate = 1.f);
+	bool BeginCombat(ECombatAction Action, FName Clip, bool bLoop = false, float PlayRate = 1.f, bool bDisableRootMotion = false);
 	bool QueueWeaponCombo(EComboWeapon Weapon);
 	bool UseBufferedCombatInput(bool bContinue);
 	bool BeginWeaponCombo(EComboWeapon Weapon);
@@ -191,6 +245,15 @@ private:
 	void DamageAlongTechniquePath(const FVector& From, const FVector& To, float Radius, float Damage);
 	void TickTraversal(float DeltaTime, float Progress);
 	bool BeginLedgeClimb();
+	AScalebornRiderInteractable* FindWorldInteraction() const;
+	void TickWorldInteraction(float Progress);
+	bool TryThrowCarriedCrate();
+	void ReleaseCarriedCrate(const FVector& Velocity = FVector::ZeroVector);
+	bool BeginWheelbarrow(AScalebornRiderInteractable& Barrow);
+	void ReleaseWheelbarrow();
+	bool BeginWheelbarrowDump();
+	FName UpdateWheelbarrowPose(float DeltaTime, bool bMoving, const FVector& Input);
+	bool BeginLedgeHop(double Direction);
 	bool TryShimmy(double Distance);
 	void UpdateLedgeGrip(float DeltaTime, bool bHolding);
 	void RestoreLedgeMesh();
@@ -208,6 +271,17 @@ private:
 	void CaptureRoost();
 	void ApplyAreaImpact(const FVector& Center, float Radius, float Damage);
 	bool TickParagonLocomotion(float DeltaTime);
+	bool TickGameplayLocomotion(const FVector& Input, float LookYaw, float DeltaTime);
+	FName GetGameplayBowAim() const;
+	bool IsPlayingNonLocomotion() const;
+	static FName GetContextualGameplayRole(FName Clip);
+	static FString GetContextualGameplayHint(FName Clip, FName GameplayRole);
+	const TCHAR* GetGameplayEquipment() const;
+	FName GetGameplayDodge(double Side, bool bBack) const;
+	FName GetGameplayGuard(const TCHAR* Phase, FName DefaultClip, double Forward = 1.0, double Side = 0.0) const;
+	FName GetGameplayHitReact(double Forward, double Side, FName DefaultClip) const;
+	bool HasGameplayGuard() const;
+	bool BeginLoadoutStrike(const FAttackRequest& Request, int32 Index);
 	bool SelectBackwardJog(const FVector& Input, float LookYaw, FName& Clip, bool& bLoop, float& Rate);
 	void SetParagonMovement(float Speed, bool bFaceCamera, float LookYaw, float DeltaTime);
 	void StopParagonLocomotion(bool bRestoreMovement = true);
@@ -215,15 +289,37 @@ private:
 	bool ApplyAttackImpact(bool bMounted);
 	void SetBladeStyle(EScalebornBladeStyle Style);
 	void LoadWeaponMeshes();
+	void LoadAdditionalLoadoutMeshes();
+	void UpdateFirearmGrip();
+	bool HasFirearm() const;
+	FName GetFirearmClip(const TCHAR* Action) const;
+	FName GetFirearmGait(int32 Octant, bool bMoving, bool bRunning, bool bCrouched) const;
+	void RequestFirearmShot();
+	void TickFirearmAction(float Progress);
+	void FireRound();
 	void SetEquippedWeapon(EScalebornRiderWeapon Weapon);
 	void TickWeaponLocomotion();
 	void CycleHammerAnimation(bool bReverse);
 	FName GetWeaponPackGroup(FName Clip) const;
 	bool PlaySelectedWeaponPackAnimation(const FVector& Facing);
-	bool PlaySpearPropAnimation(FName Clip, float PlayRate);
+	bool PlaySpearPropAnimation(FName Clip, float PlayRate, ECombatAction Action = ECombatAction::WeaponPackMotion);
 	void UpdateWeaponPackPreview();
+	void PlaySpearCompanion(FName BodyClip, float PlayRate);
+	FName GetSpearGait(bool bMoving, bool bRunning, bool bSneaking) const;
+	bool BeginSpearGripStrike(const FAttackRequest& Request, int32 Index);
+	bool IsOneHandedSpearGrip() const;
+	void ShowSpearAnimation(UAnimSequence& Sequence, float PlayRate);
 	bool CanBrowseMixamo() const;
 	void ShowMixamoProps();
+	void SetSwordLoadoutProps(UStaticMesh* Sword);
+	void SetTorchProp(UStaticMesh* Torch);
+	void InspectWithTorch();
+	void SetTorchLit(bool bLit);
+	bool UsesSwordLoadout() const;
+	void ShowCatalogEquipment(FName Clip);
+	void ShowAnimationProp(bool bLeftSlot, UStaticMesh* Mesh, FName Socket, const FTransform& Grip);
+	void HideWeaponsForAnimation();
+	void TickCatalogAnimation();
 	void ClearMixamoProps();
 	bool BeginHammerDash(const FVector& Input);
 	void UpdateTwoHandedWeaponGrip();
@@ -239,7 +335,7 @@ private:
 	void RequestBowShot();
 	void BeginBowDraw(bool bFireWhenReady, bool bRapidFollowUp = false);
 	void EndBowAction(bool bStopAnimation = true);
-	void TickBow(float Progress);
+	void TickBow(float Progress, float DeltaTime);
 	void UpdateNockedArrow();
 	void FireBow();
 	UFUNCTION()
@@ -325,6 +421,41 @@ private:
 	TObjectPtr<UStaticMesh> HammerMesh;
 	UPROPERTY()
 	TObjectPtr<UStaticMesh> KnifeMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> SwordLoadoutMesh;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> LongswordMeshes;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> GreatswordMeshes;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> ShieldMeshes;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> PistolMesh;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> RifleMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> FirearmShotSound;
+
+	int32 LongswordModel = 0;
+	int32 GreatswordModel = 0;
+	int32 ShieldModel = 0;
+	int32 PistolRounds = 6;
+	int32 RifleRounds = 5;
+	int32 PistolReserve = 30;
+	int32 RifleReserve = 25;
+	bool bFirearmAimHeld = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> TorchMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPointLightComponent> TorchLight;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> EquippedShield;
 	UPROPERTY()
 	TObjectPtr<USkeletalMesh> SpearAnimationMesh;
 	UPROPERTY(Transient)
@@ -386,6 +517,15 @@ private:
 	TWeakObjectPtr<UPrimitiveComponent> LedgeWall;
 	TOptional<FVector> LedgeMeshOrigin;
 	double LedgeGripOffset = 0.0;
+	double LedgeHopDirection = 0.0;
+	TWeakObjectPtr<AScalebornRiderInteractable> InteractionTarget;
+	TWeakObjectPtr<AScalebornRiderInteractable> CarriedCrate;
+	TWeakObjectPtr<AScalebornRiderInteractable> PushedBarrow;
+	FVector PreviousBarrowPusherSpot = FVector::ZeroVector;
+	float BarrowTurn = 0.f;
+	double BarrowHandleDistance = 111.0;
+	bool bParkBarrowAfterDump = false;
+	int32 MilkCollected = 0;
 	bool bMixamoLedge = false;
 	bool bLedgeForwardReleased = false;
 	TWeakObjectPtr<AScalebornSwingRope> SwingRope;
@@ -418,6 +558,10 @@ private:
 	FName WeaponPackSelection;
 	FName MixamoGroup;
 	FName MixamoSelection;
+	FName CatalogAnimation;
+	TMap<EScalebornGameplayAnimation, FName> GameplayAnimations;
+	TMap<FName, FName> ContextualGameplayAnimations;
+	bool bCatalogStartedSeated = false;
 	FScalebornCombatMove WeaponPackStrike{};
 	bool bMixamoBrowserVisible = false;
 	bool bPackSingleBlade = false;
@@ -427,9 +571,12 @@ private:
 	float BowstringReleaseRemaining = 0.f;
 	int32 MountedAimPose = INDEX_NONE;
 	EScalebornRiderWeapon EquippedWeapon = EScalebornRiderWeapon::None;
+	int32 SpearGrip = 4;
+	int32 PendingSpearGrip = 4;
 	EScalebornBladeStyle BladeStyle = EScalebornBladeStyle::None;
 	EScalebornBladeStyle DrawStyle = EScalebornBladeStyle::Dual;
 	bool bGuardHeld = false;
+	bool bDefeated = false;
 	bool bComboHasKick = false;
 	bool bQueuedLandingBladeDraw = false;
 	bool bQueuedGuardBreakFinisher = false;

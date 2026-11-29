@@ -26,6 +26,7 @@ namespace
 	constexpr int32 Reaching = 0;
 	constexpr int32 Hanging = 1;
 	constexpr int32 Climbing = 2;
+	constexpr int32 Hopping = 3;
 }
 
 bool UScalebornRiderActionComponent::TryTraversal()
@@ -135,8 +136,10 @@ bool UScalebornRiderActionComponent::TryTraversal()
 			Clip = Vault;
 		}
 	}
-	const float Rate = bUseMixamo ? Animation->GetClipLength(LedgeReach) / 0.38f : bHang ? 1.f : 1.2f;
-	if ((!bHang && !TraversalCapsuleFits(Destination)) || !BeginCombat(ECombatAction::Technique, Clip, bHang && !bUseMixamo, Rate))
+	const FName DefaultClip = Clip;
+	if (bUseMixamo) Clip = ResolveGameplayAnimation(Clip);
+	const float Rate = bUseMixamo ? Animation->GetClipLength(Clip) / 0.38f : bHang ? 1.f : 1.2f;
+	if ((!bHang && !TraversalCapsuleFits(Destination)) || !BeginCombat(ECombatAction::Technique, Clip, bHang && !bUseMixamo, Rate, Clip != DefaultClip))
 	{
 		return false;
 	}
@@ -198,9 +201,10 @@ bool UScalebornRiderActionComponent::BeginLedgeClimb()
 		ShowMessage(TEXT("Climb-up blocked"));
 		return false;
 	}
-	const FName Clip = bMixamoLedge ? LedgeClimb : PullUp;
-	const float Rate = bMixamoLedge ? Animation->GetClipLength(Clip) / 1.55f : 1.25f;
-	if (!BeginCombat(ECombatAction::Technique, Clip, false, Rate))
+	const FName DefaultClip = bMixamoLedge ? LedgeClimb : PullUp;
+	const FName Clip = ResolveGameplayAnimation(DefaultClip);
+	const float Duration = bMixamoLedge ? 1.55f : Animation->GetClipLength(DefaultClip) / 1.25f;
+	if (!BeginCombat(ECombatAction::Technique, Clip, false, Animation->GetClipLength(Clip) / FMath::Max(0.01f, Duration), Clip != DefaultClip))
 	{
 		return false;
 	}
@@ -248,6 +252,20 @@ bool UScalebornRiderActionComponent::TryShimmy(double Distance)
 	return true;
 }
 
+bool UScalebornRiderActionComponent::BeginLedgeHop(double Direction)
+{
+	const FName DefaultClip(Direction < 0.0 ? TEXT("Mixamo/Climbing/Free_Hang_Hop_Left") : TEXT("Mixamo/Climbing/Free_Hang_Hop_Right"));
+	const FName Clip = ResolveGameplayAnimation(DefaultClip);
+	const double Sign = FMath::Sign(Direction);
+	if (!TryShimmy(Sign * 4.0) || !BeginCombat(ECombatAction::Technique, Clip, false, 1.f, true))
+	{
+		return false;
+	}
+	LedgeHopDirection = Sign;
+	TechniqueStage = Hopping;
+	return true;
+}
+
 bool UScalebornRiderActionComponent::TryTraversalJump()
 {
 	if (TechniqueAction == ETechniqueAction::RopeSwing)
@@ -257,7 +275,12 @@ bool UScalebornRiderActionComponent::TryTraversalJump()
 	}
 	if (TechniqueAction == ETechniqueAction::Traversal && TechniqueStage == Hanging)
 	{
-		BeginLedgeClimb();
+		const AScalebornPlayerController* Controller = Cast<AScalebornPlayerController>(Rider->GetController());
+		const double Side = Controller ? Controller->GetRiderMovementInput().X : 0.0;
+		if (FMath::Abs(Side) < 0.45 || !BeginLedgeHop(Side))
+		{
+			BeginLedgeClimb();
+		}
 		return true;
 	}
 	return false;
@@ -308,7 +331,8 @@ bool UScalebornRiderActionComponent::TryTraversalDrop()
 	FinishTechnique();
 	if (bRelease)
 	{
-		Animation->PlayRiderAnimation(LedgeDrop, false, 1.65f);
+		const FName Clip = ResolveGameplayAnimation(LedgeDrop);
+		Animation->PlayRiderAnimation(Clip, false, 1.65f, false, Clip != LedgeDrop);
 		Rider->LaunchCharacter(-LedgeForward * 75.0 - FVector::UpVector * 110.0, true, true);
 	}
 	return true;
@@ -322,7 +346,7 @@ FString UScalebornRiderActionComponent::GetTraversalPrompt() const
 	}
 	if (TechniqueAction == ETechniqueAction::Traversal && TechniqueStage == Hanging)
 	{
-		return TEXT("A/D or stick Shimmy   W / Space / Pad A Climb   S / Q / LB Drop");
+		return TEXT("A/D Shimmy   A/D + Space Hop   W / Space Climb   S / Q Drop");
 	}
 	return CanUseActions() && Rider && Rider->GetController() && CombatAction == ECombatAction::None
 		&& (IsOnFoot() || IsAirborne()) && FindSwingRope()
@@ -334,6 +358,15 @@ void UScalebornRiderActionComponent::TickTraversal(float DeltaTime, float Progre
 	if (!LedgeWall.IsValid())
 	{
 		FinishTechnique();
+		return;
+	}
+	if (TechniqueStage == Hopping)
+	{
+		UpdateLedgeGrip(DeltaTime, true);
+		if (Progress >= 1.f || !TryShimmy(LedgeHopDirection * 125.0 * FMath::Min(DeltaTime, 0.05f)))
+		{
+			TechniqueStage = Hanging;
+		}
 		return;
 	}
 	if (TechniqueStage == Hanging)
@@ -359,8 +392,9 @@ void UScalebornRiderActionComponent::TickTraversal(float DeltaTime, float Progre
 			}
 		}
 		const bool bMoving = FMath::Abs(Input.X) > 0.22 && TryShimmy(Input.X * 57.0 * FMath::Min(DeltaTime, 0.05f));
-		const FName Clip = !bMixamoLedge ? LedgeHang : !bMoving ? LedgeHold : Input.X < 0 ? ShimmyLeft : ShimmyRight;
-		if (ActionClip != Clip && !BeginCombat(ECombatAction::Technique, Clip, true, bMoving ? 1.35f : 1.f))
+		const FName DefaultClip = !bMixamoLedge ? LedgeHang : !bMoving ? LedgeHold : Input.X < 0 ? ShimmyLeft : ShimmyRight;
+		const FName Clip = ResolveGameplayAnimation(DefaultClip);
+		if (ActionClip != Clip && !BeginCombat(ECombatAction::Technique, Clip, true, bMoving ? 1.35f : 1.f, Clip != DefaultClip))
 		{
 			FinishTechnique();
 		}
@@ -392,7 +426,9 @@ void UScalebornRiderActionComponent::TickTraversal(float DeltaTime, float Progre
 	else if (TechniqueStage == Reaching && Elapsed >= ReachTime)
 	{
 		TechniqueStage = Hanging;
-		if (bMixamoLedge && !BeginCombat(ECombatAction::Technique, LedgeHold, true))
+		const FName Hold = ResolveGameplayAnimation(LedgeHold);
+		if ((bMixamoLedge || Hold != LedgeHold)
+			&& !BeginCombat(ECombatAction::Technique, bMixamoLedge ? Hold : ResolveGameplayAnimation(LedgeHang), true, 1.f, Hold != LedgeHold))
 		{
 			FinishTechnique();
 		}

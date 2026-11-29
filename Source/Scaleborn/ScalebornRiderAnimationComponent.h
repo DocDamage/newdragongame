@@ -82,7 +82,7 @@ public:
 	/** Play a named clip on the hidden driver mesh so the outfit and cape follow it. */
 	UFUNCTION(BlueprintCallable, Category = "Rider Animation")
 	UAnimSequence* GetSpearPropClip(FName ClipId) const;
-	bool PlayRiderAnimation(FName ClipId, bool bLoop = false, float PlayRate = 1.f, bool bKeepCycle = false);
+	bool PlayRiderAnimation(FName ClipId, bool bLoop = false, float PlayRate = 1.f, bool bKeepCycle = false, bool bDisableRootMotion = false);
 
 	UFUNCTION(BlueprintCallable, Category = "Rider Animation")
 	void StopRiderAnimation();
@@ -102,6 +102,8 @@ public:
 	void PlayTakeoffBrace(float Duration);
 	bool BeginMount(ACharacter& Dragon, FScalebornRideFinished OnFinished);
 	bool BeginDismount(FScalebornRideFinished OnFinished, bool bNeckSlide = false);
+	void InterruptRideForDefeat();
+	void ResetAfterDefeat();
 	bool ReleaseFromSaddle();
 	bool TryGetSaddleTransform(const ACharacter& Dragon, FTransform& Transform) const;
 	bool CatchSaddle(ACharacter& Dragon);
@@ -118,6 +120,7 @@ public:
 	bool IsPlayingFallLoop() const;
 	void PlaySoftLanding();
 	float GetClipLength(FName ClipId) const;
+	float GetActiveMontageLength() const;
 
 protected:
 	virtual void BeginPlay() override;
@@ -142,8 +145,9 @@ private:
 	FVector GetRideClipRoot(const ACharacter& Dragon, const UAnimSequence& Clip, float Time) const;
 	bool FindRideGround(const ACharacter& Dragon, FVector Root, FVector& CapsuleLocation, double MaxDrop = 235.0) const;
 	FName GetAutomaticClip(float DeltaTime);
+	FName GetMountedPose(FName Loop, FName Start, float DeltaTime);
 	bool PlayClip(FName ClipId, bool bLoop, float PlayRate, bool bCombatBlend = false, bool bHoldUntilEnd = false, float BlendInOverride = -1.f,
-		bool bKeepCycle = false);
+		bool bKeepCycle = false, bool bDisableRootMotion = false);
 	UAnimSequence* ResolveClip(FName ClipId) const;
 	USkeletalMeshComponent* GetDriver() const;
 
@@ -199,6 +203,12 @@ private:
 	float LastHeading = 0.f;
 	float TurnRate = 0.f;
 	float MountedIdleTime = 0.f;
+	float MountedPoseTime = 0.f;
+	FName MountedPoseLoop;
+	FName AutomaticEntryClip;
+	FName GroundLandingClip;
+	bool bWasOnGround = false;
+	float PendingGroundJumpTime = 0.f;
 	bool bSeated = false;
 	bool bWasCollisionEnabled = true;
 	bool bManualClip = false;

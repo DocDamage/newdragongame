@@ -12,6 +12,7 @@ struct FScalebornDismountMomentum;
 class ACharacter;
 class UScalebornDragonActionComponent;
 class UScalebornFabGameplay;
+class SWidget;
 
 /**
  * Player controller for Scarlett and her dragon. Mount and dismount animations finish before possession
@@ -39,8 +40,39 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Aerial")
 	FString GetAerialPrompt() const;
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Interaction")
 	FString GetTraversalPrompt() const;
 	FString GetWeaponPackPrompt() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Rider Animations")
+	void ToggleRiderAnimationBrowser();
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Rider Animations")
+	bool IsRiderAnimationBrowserOpen() const { return RiderAnimationBrowser.IsValid(); }
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Rider Animations")
+	TArray<FName> GetRiderAnimationCatalog() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Rider Animations")
+	bool PlayRiderCatalogAnimation(FName Clip);
+
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Rider Animations")
+	void ReplayRiderCatalogAnimation();
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Rider Animations")
+	FString GetRiderGameplayAnimationHint(FName Clip) const;
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Rider Animations")
+	bool CanAssignRiderGameplayAnimation(FName Clip) const;
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Rider Animations")
+	bool HasRiderGameplayAnimationBinding(FName Clip) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Rider Animations")
+	bool SetRiderGameplayAnimationBinding(FName Clip);
+
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Rider Animations")
+	bool ClearRiderGameplayAnimationBinding(FName Clip);
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Aerial")
 	bool IsRiderAerialDismount() const;
@@ -53,7 +85,9 @@ public:
 	bool HasRiderMovementInput() const;
 	FVector2D GetRiderMovementInput() const;
 	UScalebornDragonActionComponent* GetNearbyDragonActions() const;
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Stats")
 	UScalebornFabGameplay* GetFabGameplay() const { return FabGameplay; }
+	void RespawnScarlett(ACharacter& Scarlett);
 
 	/** Controlled dragon takes off from the ground or the water (see UScalebornFlightAnimComponent). Bound to Space. */
 	UFUNCTION(BlueprintCallable, Category = "Scaleborn")
@@ -121,6 +155,10 @@ private:
 	void OnRiderFish();
 	UScalebornRiderActionComponent* GetRiderActions() const;
 	UScalebornRiderAnimationComponent* GetRiderAnimation() const;
+	void CloseRiderAnimationBrowser();
+	TSharedPtr<SWidget> RiderAnimationBrowser;
+	FName LastRiderCatalogAnimation;
+	bool bShowCursorBeforeAnimationBrowser = false;
 	/** The dragon's action component (attacks, idles, reactions), added the first time it's needed. */
 	class UScalebornDragonActionComponent* EnsureDragonActions(APawn* Dragon) const;
 	void FinishRideSwitch(APawn* NewPawn, ACharacter* DepartedDragon, bool bCompleted);
@@ -153,5 +191,6 @@ private:
 	/** The non-dragon pawn this controller returns to (Scarlett). */
 	UPROPERTY(Transient)
 	TObjectPtr<APawn> Rider;
+	FTransform RiderSpawnTransform;
 	bool bSwitchingRide = false;
 };

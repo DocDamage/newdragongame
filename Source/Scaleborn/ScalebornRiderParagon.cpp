@@ -90,7 +90,9 @@ bool UScalebornRiderActionComponent::StartTechnique(ETechniqueAction Action, con
 
 void UScalebornRiderActionComponent::NextTechniqueClip(const TCHAR* Clip, bool bLoop, float PlayRate)
 {
-	if (BeginCombat(ECombatAction::Technique, Paragon(Clip), bLoop, PlayRate))
+	const FName DefaultClip = Paragon(Clip);
+	const FName Chosen = ResolveGameplayAnimation(DefaultClip);
+	if (BeginCombat(ECombatAction::Technique, Chosen, bLoop, PlayRate, Chosen != DefaultClip))
 	{
 		++TechniqueStage;
 	}
@@ -443,6 +445,9 @@ void UScalebornRiderActionComponent::TickTechnique(float DeltaTime)
 	const FRotator Facing(0.f, Rider->GetController()->GetControlRotation().Yaw, 0.f);
 	switch (TechniqueAction)
 	{
+	case ETechniqueAction::WorldUse:
+		TickWorldInteraction(Progress);
+		break;
 	case ETechniqueAction::Traversal:
 		TickTraversal(DeltaTime, Progress);
 		break;
@@ -805,7 +810,7 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 		|| LocomotionClip == RunLikeHell;
 	const float LookYaw = Rider->GetController()->GetControlRotation().Yaw;
 	const FRotator Look(0.f, LookYaw, 0.f);
-	if (bRunLikeHellHeld && !bSneakHeld && bMoving && FVector::DotProduct(Input, Look.Vector()) > 0.35
+	if (!IsPushingWheelbarrow() && bRunLikeHellHeld && !bSneakHeld && bMoving && FVector::DotProduct(Input, Look.Vector()) > 0.35
 		&& (Animation->GetActiveRiderAnimation() == RunLikeHell || Animation->PlayRiderAnimation(RunLikeHell, true)))
 	{
 		const float NormalSpeed = LocomotionSpeed.Get(Movement->MaxWalkSpeed);
@@ -815,13 +820,17 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 		bIdleTurnInitialized = false;
 		return true;
 	}
-	if (bSkipHeld && !bSprintHeld && !bSneakHeld && !IsCrawling() && bMoving && FVector::DotProduct(Input, Look.Vector()) > 0.35
+	if (!IsPushingWheelbarrow() && bSkipHeld && !bSprintHeld && !bSneakHeld && !IsCrawling() && bMoving && FVector::DotProduct(Input, Look.Vector()) > 0.35
 		&& (Animation->GetActiveRiderAnimation() == Skipping || Animation->PlayRiderAnimation(Skipping, true)))
 	{
 		SetParagonMovement(120.f, false, LookYaw, DeltaTime);
 		LocomotionClip = Skipping;
 		BackJogPhase = EBackJogPhase::None;
 		bIdleTurnInitialized = false;
+		return true;
+	}
+	if (TickGameplayLocomotion(Input, LookYaw, DeltaTime))
+	{
 		return true;
 	}
 	if (EquippedWeapon == EScalebornRiderWeapon::Hammer)

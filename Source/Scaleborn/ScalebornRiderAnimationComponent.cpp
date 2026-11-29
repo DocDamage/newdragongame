@@ -14,6 +14,7 @@
 #include "ScalebornDragonActionComponent.h"
 #include "ScalebornFabGameplay.h"
 #include "ScalebornPlayerController.h"
+#include "ScalebornRiderActionComponent.h"
 
 namespace RiderClips
 {
@@ -196,7 +197,7 @@ TArray<FName> UScalebornRiderAnimationComponent::GetRiderAnimationIds() const
 }
 
 bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float PlayRate, bool bCombatBlend, bool bHoldUntilEnd,
-	float BlendInOverride, bool bKeepCycle)
+	float BlendInOverride, bool bKeepCycle, bool bDisableRootMotion)
 {
 	USkeletalMeshComponent* Driver = GetDriver();
 	UAnimInstance* Anim = Driver ? Driver->GetAnimInstance() : nullptr;
@@ -233,6 +234,13 @@ bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float
 	}
 	ActiveMontage = Montage;
 	ActiveClip = ClipId;
+	if (bDisableRootMotion)
+	{
+		if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage))
+		{
+			Instance->PushDisableRootMotion();
+		}
+	}
 	if (bCombatBlend)
 	{
 		const ACharacter* Rider = CastChecked<ACharacter>(GetOwner());
@@ -261,9 +269,14 @@ float UScalebornRiderAnimationComponent::GetClipLength(FName ClipId) const
 	return Clip ? Clip->GetPlayLength() : 0.f;
 }
 
-bool UScalebornRiderAnimationComponent::PlayRiderAnimation(FName ClipId, bool bLoop, float PlayRate, bool bKeepCycle)
+float UScalebornRiderAnimationComponent::GetActiveMontageLength() const
 {
-	if (IsRideTransitionActive() || !PlayClip(ClipId, bLoop, PlayRate, false, false, -1.f, bKeepCycle))
+	return ActiveMontage ? ActiveMontage->GetPlayLength() : 0.f;
+}
+
+bool UScalebornRiderAnimationComponent::PlayRiderAnimation(FName ClipId, bool bLoop, float PlayRate, bool bKeepCycle, bool bDisableRootMotion)
+{
+	if (IsRideTransitionActive() || !PlayClip(ClipId, bLoop, PlayRate, false, false, -1.f, bKeepCycle, bDisableRootMotion))
 	{
 		return false;
 	}
@@ -292,7 +305,8 @@ bool UScalebornRiderAnimationComponent::PlayCombatAnimation(FName ClipId, float 
 
 bool UScalebornRiderAnimationComponent::IsPlayingFallLoop() const
 {
-	return ActiveClip == RiderClips::FallLoop;
+	const UScalebornRiderActionComponent* Actions = GetOwner()->FindComponentByClass<UScalebornRiderActionComponent>();
+	return ActiveClip == RiderClips::FallLoop || (Actions && ActiveClip == Actions->GetRiderFallAnimation());
 }
 
 bool UScalebornRiderAnimationComponent::BeginAerialFlourish()
@@ -319,8 +333,12 @@ bool UScalebornRiderAnimationComponent::IsAirDismount() const
 
 void UScalebornRiderAnimationComponent::PlaySoftLanding()
 {
-	if (!bManualClip && !IsRideTransitionActive() && PlayClip(RiderClips::SoftLanding, false, 1.4f))
+	if (bManualClip || IsRideTransitionActive()) return;
+	const UScalebornRiderActionComponent* Actions = GetOwner()->FindComponentByClass<UScalebornRiderActionComponent>();
+	const FName Chosen = Actions ? Actions->GetRiderLandingAnimation(RiderClips::SoftLanding) : RiderClips::SoftLanding;
+	if (PlayClip(Chosen, false, 1.4f, false, false, -1.f, false, Chosen != RiderClips::SoftLanding))
 	{
+		GroundLandingClip = Chosen;
 		bHardAerialLanding = false;
 	}
 }
@@ -663,6 +681,10 @@ bool UScalebornRiderAnimationComponent::SeatOnDragon(ACharacter& Dragon)
 	LastHeading = Dragon.GetActorRotation().Yaw;
 	TurnRate = 0.f;
 	MountedIdleTime = 0.f;
+	MountedPoseTime = 0.f;
+	MountedPoseLoop = NAME_None;
+	bWasOnGround = false;
+	PendingGroundJumpTime = 0.f;
 	Rider->SetActorEnableCollision(false);
 	Rider->GetCharacterMovement()->StopMovementImmediately();
 	Rider->GetCharacterMovement()->DisableMovement();
@@ -924,8 +946,27 @@ TOptional<FScalebornDismountMomentum> UScalebornRiderAnimationComponent::Consume
 	return Momentum;
 }
 
+FName UScalebornRiderAnimationComponent::GetMountedPose(FName Loop, FName Start, float DeltaTime)
+{
+	if (MountedPoseLoop != Loop)
+	{
+		MountedPoseLoop = Loop;
+		MountedPoseTime = 0.f;
+	}
+	if (!Start.IsNone() && MountedPoseTime < GetClipLength(Start))
+	{
+		if (!bManualClip) MountedPoseTime += DeltaTime;
+		AutomaticEntryClip = Start;
+		return Start;
+	}
+	return Loop;
+}
+
 FName UScalebornRiderAnimationComponent::GetAutomaticClip(float DeltaTime)
 {
+	AutomaticEntryClip = NAME_None;
+	const ACharacter* Rider = CastChecked<ACharacter>(GetOwner());
+	const UScalebornRiderActionComponent* Actions = Rider->FindComponentByClass<UScalebornRiderActionComponent>();
 	if (const ACharacter* Dragon = Mount.Get())
 	{
 		const float Heading = Dragon->GetActorRotation().Yaw;
@@ -934,33 +975,55 @@ FName UScalebornRiderAnimationComponent::GetAutomaticClip(float DeltaTime)
 		TurnRate = FMath::FInterpTo(TurnRate, Sample, DeltaTime, 6.f);
 		const bool bFlying = Dragon->GetCharacterMovement()->IsFlying();
 		const double SpeedSquared = Dragon->GetVelocity().SizeSquared();
+		const auto Select = [&](FName Loop, FName Start = NAME_None)
+		{
+			return GetMountedPose(Actions ? Actions->ResolveGameplayAnimation(Loop) : Loop,
+				Actions ? Actions->ResolveGameplayAnimation(Start) : Start, DeltaTime);
+		};
+		const UScalebornDragonActionComponent* DragonActions = Dragon->FindComponentByClass<UScalebornDragonActionComponent>();
+		if (DragonActions && DragonActions->GetCurrentAction() == FName(TEXT("Rest_WithRider")))
+		{
+			return Select(TEXT("Riding/Rider_Idle_Animations/AS_Sleeping_on_Dragon_Loop"), TEXT("Riding/Rider_Idle_Animations/AS_Sleeping_on_Dragon"));
+		}
 		if (bFlying && Dragon->GetVelocity().SizeSquared2D() >= FMath::Square(1200.0))
 		{
 			MountedIdleTime = 0.f;
-			if (FMath::Abs(TurnRate) > (ActiveClip == RiderClips::FastLeft || ActiveClip == RiderClips::FastRight ? 20.f : 35.f))
+			if (FMath::Abs(TurnRate) > (MountedPoseLoop == RiderClips::FastLeft || MountedPoseLoop == RiderClips::FastRight ? 20.f : 35.f))
 			{
-				return TurnRate > 0.f ? RiderClips::FastRight : RiderClips::FastLeft;
+				return TurnRate > 0.f ? Select(RiderClips::FastRight, TEXT("Riding/Flying_Animations/AS_High-Speed_Turn_Right"))
+					: Select(RiderClips::FastLeft, TEXT("Riding/Flying_Animations/AS_High-Speed_Turn_Left"));
 			}
-			return RiderClips::FastFlight;
+			return Select(RiderClips::FastFlight, TEXT("Riding/Flying_Animations/AS_Start_Fast_Flight"));
 		}
 		if (bFlying && SpeedSquared > FMath::Square(250.0) && FMath::Abs(TurnRate) > 28.f)
 		{
 			MountedIdleTime = 0.f;
-			return TurnRate > 0.f ? RiderClips::BankRight : RiderClips::BankLeft;
+			const bool bSnap = FMath::Abs(TurnRate) > 95.f;
+			if (bSnap)
+			{
+				return TurnRate > 0.f ? Select(TEXT("Riding/Flying_Animations/AS_Snap_Turn_Right_Loop"), TEXT("Riding/Flying_Animations/AS_Snap_Turn_Right"))
+					: Select(TEXT("Riding/Flying_Animations/AS_Snap_Turn_Left_Loop"), TEXT("Riding/Flying_Animations/AS_Snap_Turn_Left"));
+			}
+			return Select(TurnRate > 0.f ? RiderClips::BankRight : RiderClips::BankLeft);
 		}
 		if (SpeedSquared > FMath::Square(70.0) || FMath::Abs(TurnRate) > 12.f)
 		{
 			MountedIdleTime = 0.f;
-			return RiderClips::Ready;
+			return Select(RiderClips::Ready);
 		}
 		MountedIdleTime = bFlying ? FMath::Fmod(MountedIdleTime + DeltaTime, 16.f) : 0.f;
-		if (MountedIdleTime >= 7.f && MountedIdleTime < 10.f) return RiderClips::LookAround;
-		if (MountedIdleTime >= 12.f && MountedIdleTime < 14.f) return RiderClips::HoverBalance;
-		return RiderClips::Seated;
+		if (MountedIdleTime >= 7.f && MountedIdleTime < 10.f) return Select(RiderClips::LookAround);
+		if (MountedIdleTime >= 11.f && MountedIdleTime < 15.f)
+		{
+			return Select(RiderClips::HoverBalance, TEXT("Riding/Rider_Idle_Animations/AS_Hands-free_balance"));
+		}
+		return Select(RiderClips::Seated);
 	}
 
-	const ACharacter* Rider = CastChecked<ACharacter>(GetOwner());
 	const UCharacterMovementComponent* Movement = Rider->GetCharacterMovement();
+	const bool bJumping = Movement->IsFalling() && Movement->GetGravitySpaceZ(Movement->Velocity) > 0.f;
+	PendingGroundJumpTime = !bJumping ? 0.f : bWasOnGround ? 0.17f : FMath::Max(0.f, PendingGroundJumpTime - DeltaTime);
+	bWasOnGround = Movement->IsMovingOnGround();
 	if (bStylishDescent && !Movement->IsFalling())
 	{
 		// Touched down (or splashed in): the landing recovery that follows a tick later still gets the hero landing.
@@ -970,27 +1033,30 @@ FName UScalebornRiderAnimationComponent::GetAutomaticClip(float DeltaTime)
 	if (Movement->IsSwimming())
 	{
 		const FVector Velocity = Rider->GetVelocity();
-		if (Velocity.SizeSquared2D() < FMath::Square(15.0))
-		{
-			return RiderClips::SwimIdle;
-		}
 		const double Side = FVector::DotProduct(Velocity.GetSafeNormal2D(), Rider->GetActorRightVector());
-		if (FMath::Abs(Side) > 0.65)
-		{
-			return Side > 0.0 ? RiderClips::SwimRight : RiderClips::SwimLeft;
-		}
-		return RiderClips::SwimForward;
+		const FName DefaultSwim = Velocity.SizeSquared2D() < FMath::Square(15.0) ? RiderClips::SwimIdle
+			: Side > 0.65 ? RiderClips::SwimRight : Side < -0.65 ? RiderClips::SwimLeft : RiderClips::SwimForward;
+		return Actions ? Actions->ResolveGameplayAnimation(DefaultSwim) : DefaultSwim;
 	}
 	if (Movement->IsFalling() && bStylishDescent && !TrickMeshTransform.IsSet())
 	{
 		// Air tricks borrow the fall loop while they spin; between them she holds the poised descent.
 		return RiderClips::StylishDescent;
 	}
+	if (PendingGroundJumpTime > 0.f && Actions && !bManualClip)
+	{
+		const FName Jump = Actions->GetRiderJumpAnimation();
+		if (!Jump.IsNone() && PlayRiderAnimation(Jump, false, 1.15f, false, true))
+		{
+			PendingGroundJumpTime = 0.f;
+			return Jump;
+		}
+	}
 	if (Movement->IsFalling() && (IsPlayingFallLoop() || -Movement->GetGravitySpaceZ(Movement->Velocity) >= RiderClips::FallLoopSpeed))
 	{
-		return RiderClips::FallLoop;
+		return Actions ? Actions->GetRiderFallAnimation() : RiderClips::FallLoop;
 	}
-	if ((ActiveClip == RiderClips::SoftLanding || ActiveClip == RiderClips::StylishLanding || ActiveClip == RiderClips::HardLanding)
+	if ((ActiveClip == GroundLandingClip || ActiveClip == RiderClips::SoftLanding || ActiveClip == RiderClips::StylishLanding || ActiveClip == RiderClips::HardLanding)
 		&& Movement->IsMovingOnGround())
 	{
 		return ActiveClip;
@@ -1045,7 +1111,7 @@ void UScalebornRiderAnimationComponent::TickComponent(float DeltaTime, ELevelTic
 	}
 	if (ActiveClip == DesiredClip)
 	{
-		if (DesiredClip == RiderClips::SoftLanding)
+		if (DesiredClip == GroundLandingClip || DesiredClip == RiderClips::SoftLanding)
 		{
 			TryBlendToLocomotion(bHardAerialLanding ? 0.62f : RiderClips::SoftLandingMovementExitPhase);
 		}
@@ -1064,7 +1130,11 @@ void UScalebornRiderAnimationComponent::TickComponent(float DeltaTime, ELevelTic
 		StopRiderAnimation();
 		return;
 	}
-	PlayClip(DesiredClip, true, 1.f);
+	const ACharacter* Owner = CastChecked<ACharacter>(GetOwner());
+	const UScalebornRiderActionComponent* Actions = Owner->FindComponentByClass<UScalebornRiderActionComponent>();
+	const bool bPhysicsOwnedPose = bSeated || Owner->GetCharacterMovement()->IsFalling()
+		|| (Owner->GetCharacterMovement()->IsSwimming() && Actions && Actions->HasGameplayAnimationBinding(DesiredClip));
+	PlayClip(DesiredClip, DesiredClip != AutomaticEntryClip, 1.f, false, false, -1.f, false, bPhysicsOwnedPose);
 }
 
 #if !UE_BUILD_SHIPPING
@@ -1114,3 +1184,18 @@ static FAutoConsoleCommandWithWorldAndArgs RiderAnimationCommand(
 		}
 	}));
 #endif
+
+void UScalebornRiderAnimationComponent::InterruptRideForDefeat()
+{
+	if (IsRideTransitionActive()) FinishRideTransition(false);
+	EndAerialTrick();
+	CapeFlourish.Stop();
+	bStylishDescent = false;
+}
+
+void UScalebornRiderAnimationComponent::ResetAfterDefeat()
+{
+	InterruptRideForDefeat();
+	if (IsSeated()) LeaveSaddle();
+	StopRiderAnimation();
+}

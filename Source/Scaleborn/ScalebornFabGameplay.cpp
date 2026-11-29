@@ -10,12 +10,16 @@
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "PhysicsEngine/PhysicsHandleComponent.h"
 #include "ScalebornHUD.h"
+#include "ScalebornPlayerController.h"
+#include "TimerManager.h"
+#include "ScalebornRiderActionComponent.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -214,7 +218,7 @@ APlayerController* UScalebornFabGameplay::Player() const
 
 bool UScalebornFabGameplay::RiderIsControlled() const
 {
-	return Rider.IsValid() && Player() && Player()->GetPawn() == Rider.Get();
+	return Health > 0.f && Rider.IsValid() && Player() && Player()->GetPawn() == Rider.Get();
 }
 
 void UScalebornFabGameplay::SetRider(APawn* Pawn)
@@ -434,11 +438,22 @@ void UScalebornFabGameplay::TickComponent(float DeltaTime, ELevelTick TickType, 
 
 void UScalebornFabGameplay::OnRiderDamage(AActor* Damaged, float Damage, const UDamageType*, AController* Instigator, AActor* Causer)
 {
-	if (Damage <= 0.f || !Damaged)
+	if (Damage <= 0.f || !Damaged || Health <= 0.f)
 		return;
-	Health = FMath::Max(0.f, Health - Damage);
 	const AActor* Source = Instigator && Instigator->GetPawn() != Damaged ? Instigator->GetPawn() : Causer;
+	UScalebornRiderActionComponent* Actions = Damaged->FindComponentByClass<UScalebornRiderActionComponent>();
+	Health = FMath::Max(0.f, Health - (Actions ? Actions->ModifyIncomingDamage(Damage, Source) : Damage));
 	SpawnBlood(*Damaged, Source);
+	if (Health <= 0.f && Actions && Rider.Get() == Damaged)
+	{
+		EndForce();
+		SetLockedTarget(nullptr);
+		LastDamageTimer = 0.f;
+		if (DamageIndicator) DamageIndicator->SetVisibility(ESlateVisibility::Collapsed);
+		const float Duration = Actions->BeginDefeat(Source);
+		GetWorld()->GetTimerManager().SetTimer(RiderRespawnTimer, this, &UScalebornFabGameplay::RespawnRider, Duration, false);
+		return;
+	}
 	if (!Player() || !Player()->IsLocalController() || !Source || Source == Damaged)
 		return;
 	if (!DamageIndicator)
@@ -550,7 +565,14 @@ void UScalebornFabGameplay::RefreshStats(bool bFill)
 	Health = bFill ? MaxHealth : FMath::Clamp(Health + MaxHealth - PreviousMax, 0.f, MaxHealth);
 }
 
-void UScalebornFabGameplay::RestoreAtCamp() { RefreshStats(true); }
+void UScalebornFabGameplay::RestoreAtCamp()
+{
+	RefreshStats(true);
+	if (Rider.IsValid())
+	{
+		if (auto* Actions = Rider->FindComponentByClass<UScalebornRiderActionComponent>()) Actions->ResupplyFirearms();
+	}
+}
 
 void UScalebornFabGameplay::AwardDefeat()
 {
@@ -614,4 +636,14 @@ void UScalebornFabGameplay::DrawStats(AScalebornHUD& HUD)
 			38, 101 + 24 * Index);
 	}
 	HUD.DrawText(TEXT("PgUp / PgDn select    Enter upgrade"), FLinearColor(0.8f, 0.76f, 0.69f), 38, 108 + 24 * Attributes.Num());
+}
+
+void UScalebornFabGameplay::RespawnRider()
+{
+	AScalebornPlayerController* Controller = Cast<AScalebornPlayerController>(Player());
+	ACharacter* Scarlett = Cast<ACharacter>(Rider.Get());
+	if (!Controller || !Scarlett) return;
+	Health = MaxHealth;
+	if (auto* Actions = Scarlett->FindComponentByClass<UScalebornRiderActionComponent>()) Actions->ResupplyFirearms();
+	Controller->RespawnScarlett(*Scarlett);
 }

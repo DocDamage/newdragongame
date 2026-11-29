@@ -123,7 +123,9 @@ void AScalebornPlayerController::KnockRiderOff(ACharacter& Dragon, const FVector
 {
 	UScalebornRiderAnimationComponent* Animation = GetRiderAnimation();
 	ACharacter* RiderCharacter = Cast<ACharacter>(Rider);
-	if (GetPawn() != &Dragon || bSwitchingRide || !RiderCharacter || !Animation || !Animation->ReleaseFromSaddle())
+	const UScalebornRiderActionComponent* RiderActions = GetRiderActions();
+	if (GetPawn() != &Dragon || bSwitchingRide || !RiderCharacter || (RiderActions && RiderActions->IsDefeated())
+		|| !Animation || !Animation->ReleaseFromSaddle())
 	{
 		return;
 	}
@@ -332,6 +334,7 @@ void AScalebornPlayerController::PlayerTick(float DeltaTime)
 
 void AScalebornPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	CloseRiderAnimationBrowser();
 	EndAerialDismount();
 	Super::EndPlay(EndPlayReason);
 }

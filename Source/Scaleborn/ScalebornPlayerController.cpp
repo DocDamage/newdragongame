@@ -48,9 +48,12 @@ void AScalebornPlayerController::BeginPlay()
 			     "5 Air flourish   Shift+C Shield dive   6 Blade flourish   7 Bow balance   8 Salute   9 Celebrate\n"
 			     "Z / L3 Grab ledge or rope   A/D Shimmy   W / Space Climb   S / Q Drop from ledge\n"
 			     "W/S Pump rope swing   Space Jump off   Q Let go   Ctrl+E Grounded neck slide\n"
-			     "1 Spear / staff   0 Hammer   - Knife   Hammer equipped: 4 / Shift+4 select, LMB play\n"
+			     "1 Spear / staff   0 Hammer   - Knife   = Greatsword   ] Sword and shield   L Torch\n"
+			     "Caps Lock Change spear grip   Hammer 4 / Shift+4 select animation\n"
+			     ", Pistol   . Rifle   R Reload   4 Change sword   Shift+4 Change shield\n"
 			     "Spear / blades: F8 animation group   F9 animation   Shift reverses   LMB play\n"
 			     "Ctrl+F8 Mixamo group   Ctrl+F9 Mixamo animation   Shift reverses   F10 play / stop\n"
+			     "F2 Rider animations   F3 Replay selected animation\n"
 			     "Shift Sprint   double-tap and hold Shift Run Like Hell\n"
 			     "Left Shift+Q with A/D Cartwheel or W Parkour roll   Ctrl+Q with A/D Side skip   Right Shift+W Skipping\n"
 			     "J Channel   K Ward dragon   N Distraction   P Plant / recall sword   Y Mark / strike   I Crew gesture   U Camp\n"
@@ -64,6 +67,8 @@ void AScalebornPlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
 	FabGameplay->BindInput(*InputComponent);
+	InputComponent->BindKey(EKeys::F2, IE_Pressed, this, &AScalebornPlayerController::ToggleRiderAnimationBrowser);
+	InputComponent->BindKey(EKeys::F3, IE_Pressed, this, &AScalebornPlayerController::ReplayRiderCatalogAnimation);
 	InputComponent->BindKey(EKeys::E, IE_Pressed, this, &AScalebornPlayerController::ToggleDragon);
 	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Top, IE_Pressed, this, &AScalebornPlayerController::ToggleDragon);
 	// Same keys as the dragon's IA_Jump. The pack's jump never reaches flight from the keyboard, so take-off
@@ -118,6 +123,15 @@ void AScalebornPlayerController::SetupInputComponent()
 	};
 	BindHeld(EKeys::Zero, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Hammer); }, false);
 	BindHeld(EKeys::Hyphen, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Knife); }, false);
+	BindHeld(EKeys::Equals, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::GreatSword); }, false);
+	BindHeld(EKeys::RightBracket, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::SwordShield); }, false);
+	BindHeld(EKeys::L, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Torch); }, false);
+	BindHeld(EKeys::Comma, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Pistol); }, false);
+	BindHeld(EKeys::Period, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Rifle); }, false);
+	BindHeld(EKeys::CapsLock, [this](UScalebornRiderActionComponent& Actions, bool)
+	{
+		Actions.ChangeSpearGrip(IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+	}, false);
 	for (const FKey Key : {EKeys::F8, EKeys::F9})
 	{
 		BindHeld(Key, [this, Key](UScalebornRiderActionComponent& Actions, bool)
@@ -190,7 +204,8 @@ void AScalebornPlayerController::OnJumpPressed()
 
 bool AScalebornPlayerController::TakeOff()
 {
-	APawn* Dragon = !bSwitchingRide && IsControllingDragon() ? GetPawn() : nullptr;
+	const UScalebornRiderActionComponent* Actions = GetRiderActions();
+	APawn* Dragon = !bSwitchingRide && IsControllingDragon() && (!Actions || !Actions->IsDefeated()) ? GetPawn() : nullptr;
 	UScalebornFlightAnimComponent* Flight = Dragon ? Dragon->FindComponentByClass<UScalebornFlightAnimComponent>() : nullptr;
 	// From water this climbs out with a barrel roll; flying mode then holds inside the water volume
 	// (only a volume change re-enters swimming), and diving back into the sea makes the dragon swim again.
@@ -215,6 +230,7 @@ FVector2D AScalebornPlayerController::GetRiderMovementInput() const
 
 void AScalebornPlayerController::OnPossess(APawn* InPawn)
 {
+	CloseRiderAnimationBrowser();
 	Super::OnPossess(InPawn);
 	if (!InPawn)
 	{
@@ -242,6 +258,7 @@ void AScalebornPlayerController::OnPossess(APawn* InPawn)
 	}
 	if (!bDragon)
 	{
+		if (Rider != InPawn) RiderSpawnTransform = InPawn->GetActorTransform();
 		Rider = InPawn;
 		FabGameplay->SetRider(InPawn);
 	}
@@ -305,7 +322,7 @@ void AScalebornPlayerController::ToggleDragon()
 	UScalebornRiderAnimationComponent* Animation = GetRiderAnimation();
 	UScalebornRiderActionComponent* Actions = GetRiderActions();
 	if (!Current || !Animation || bSwitchingRide || Animation->IsRideTransitionActive()
-		|| (Actions && (Actions->IsLandingRollActive() || Actions->IsCrawling())))
+		|| (Actions && (Actions->IsDefeated() || Actions->IsLandingRollActive() || Actions->IsCrawling())))
 	{
 		return;
 	}
@@ -323,6 +340,7 @@ void AScalebornPlayerController::ToggleDragon()
 	}
 
 	const bool bDismount = IsControllingDragon();
+	if (!bDismount && Actions && Actions->TryWorldInteraction()) return;
 	APawn* Next = bDismount ? Rider.Get() : FindDragonNear(Current);
 	ACharacter* Dragon = Cast<ACharacter>(bDismount ? Current : Next);
 	if (!Dragon)
@@ -451,7 +469,7 @@ bool AScalebornPlayerController::IsRiderAimingBow() const
 bool AScalebornPlayerController::ShouldShowRiderReticle() const
 {
 	const UScalebornRiderActionComponent* Actions = GetRiderActions();
-	return Actions && (Actions->IsAimingBow() || Actions->IsAimingTechnique());
+	return Actions && !Actions->IsDefeated() && (Actions->IsAimingBow() || Actions->IsAimingFirearm() || Actions->IsAimingTechnique());
 }
 
 UScalebornRiderActionComponent* AScalebornPlayerController::GetRiderActions() const
@@ -487,7 +505,7 @@ void AScalebornPlayerController::OnRiderToggleBlades()
 {
 	if (UScalebornRiderActionComponent* Actions = GetRiderActions())
 	{
-		Actions->ToggleBlades();
+		if (!Actions->ReloadFirearm()) Actions->ToggleBlades();
 	}
 }
 
@@ -522,6 +540,8 @@ FString AScalebornPlayerController::GetWeaponPackPrompt() const
 	{
 		return FString();
 	}
+	const FString Ammo = Actions->GetFirearmAmmoPrompt();
+	if (!Ammo.IsEmpty()) return Ammo;
 	const FString Mixamo = Actions->GetMixamoPrompt();
 	return Mixamo.IsEmpty() ? Actions->GetWeaponPackPrompt() : Mixamo;
 }
@@ -529,7 +549,9 @@ FString AScalebornPlayerController::GetWeaponPackPrompt() const
 FString AScalebornPlayerController::GetTraversalPrompt() const
 {
 	const UScalebornRiderActionComponent* Actions = GetRiderActions();
-	return Actions ? Actions->GetTraversalPrompt() : FString();
+	if (!Actions) return FString();
+	const FString Interaction = Actions->GetWorldInteractionPrompt();
+	return Interaction.IsEmpty() ? Actions->GetTraversalPrompt() : Interaction;
 }
 
 void AScalebornPlayerController::OnRiderCycleWeaponModel()
@@ -605,4 +627,23 @@ void AScalebornPlayerController::OnRiderFish()
 	{
 		Actions->Fish();
 	}
+}
+
+void AScalebornPlayerController::RespawnScarlett(ACharacter& Scarlett)
+{
+	if (Rider.Get() != &Scarlett) return;
+	EndAerialDismount();
+	if (UScalebornRiderActionComponent* Actions = GetRiderActions()) Actions->EndDefeat();
+	const FVector Spawn = RiderSpawnTransform.GetLocation();
+	if (!Scarlett.TeleportTo(Spawn, RiderSpawnTransform.Rotator(), false, false))
+	{
+		for (const FVector& Offset : {FVector(110, 0, 35), FVector(-110, 0, 35), FVector(0, 110, 35), FVector(0, -110, 35)})
+		{
+			if (Scarlett.TeleportTo(Spawn + Offset, RiderSpawnTransform.Rotator(), false, false)) break;
+		}
+	}
+	if (GetPawn() != &Scarlett) Possess(&Scarlett);
+	SetViewTarget(&Scarlett);
+	SetControlRotation(RiderSpawnTransform.Rotator());
+	Scarlett.GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 }

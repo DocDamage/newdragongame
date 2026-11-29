@@ -196,13 +196,21 @@ bool UScalebornRiderActionComponent::PlaySelectedWeaponPackAnimation(const FVect
 	return true;
 }
 
-bool UScalebornRiderActionComponent::PlaySpearPropAnimation(FName Clip, float PlayRate)
+bool UScalebornRiderActionComponent::PlaySpearPropAnimation(FName Clip, float PlayRate, ECombatAction Action)
 {
 	UAnimSequence* Sequence = Animation->GetSpearPropClip(Clip);
-	if (!Sequence || !SpearAnimationMesh || !BeginCombat(ECombatAction::WeaponPackMotion, SpearPreviewStance, true))
+	if (!Sequence || !SpearAnimationMesh || !BeginCombat(Action, SpearPreviewStance, true))
 	{
 		return false;
 	}
+	Rider->GetCharacterMovement()->StopMovementImmediately();
+	ShowSpearAnimation(*Sequence, PlayRate);
+	PhaseLength = Sequence->GetPlayLength() / PlayRate;
+	return true;
+}
+
+void UScalebornRiderActionComponent::ShowSpearAnimation(UAnimSequence& Sequence, float PlayRate)
+{
 	if (!SpearAnimationPreview)
 	{
 		SpearAnimationPreview = NewObject<USkeletalMeshComponent>(Rider, TEXT("SpearAnimationPreview"));
@@ -213,22 +221,21 @@ bool UScalebornRiderActionComponent::PlaySpearPropAnimation(FName Clip, float Pl
 		Rider->AddInstanceComponent(SpearAnimationPreview);
 		SpearAnimationPreview->RegisterComponent();
 	}
-	Rider->GetCharacterMovement()->StopMovementImmediately();
 	if (HeldWeapon)
 	{
 		HeldWeapon->SetVisibility(false);
 	}
 	SpearAnimationPreview->SetVisibility(true);
-	SpearAnimationPreview->PlayAnimation(Sequence, false);
+	SpearAnimationPreview->PlayAnimation(&Sequence, false);
 	SpearAnimationPreview->SetPlayRate(PlayRate);
-	PhaseLength = Sequence->GetPlayLength() / PlayRate;
-	return true;
 }
 
 void UScalebornRiderActionComponent::UpdateWeaponPackPreview()
 {
 	const bool bMatchingClip = Animation && Animation->GetActiveRiderAnimation() == ActionClip;
 	const bool bPackActive = bMatchingClip && (CombatAction == ECombatAction::WeaponPackMotion
+		|| (CombatAction == ECombatAction::CatalogMotion && ActionClip == SpearPreviewStance)
+		|| CombatAction == ECombatAction::SpearGripChange
 		|| (CombatAction == ECombatAction::Attack && ActiveMove == &WeaponPackStrike));
 	if (bPackActive)
 	{
@@ -248,5 +255,36 @@ void UScalebornRiderActionComponent::UpdateWeaponPackPreview()
 		{
 			HeldWeapon->SetVisibility(EquippedWeapon != EScalebornRiderWeapon::None);
 		}
+	}
+}
+
+void UScalebornRiderActionComponent::PlaySpearCompanion(FName BodyClip, float PlayRate)
+{
+	const FString Id = BodyClip.ToString();
+	if (!SpearAnimationMesh || !Id.StartsWith(TEXT("Weapons/Spear/"))) return;
+	TArray<FString> Parts;
+	Id.ParseIntoArray(Parts, TEXT("/"));
+	if (Parts.Num() != 5 || !Parts[3].StartsWith(TEXT("Pose"))) return;
+	const FString& BodyName = Parts[4];
+	const TCHAR* Action = BodyName.Contains(TEXT("_Jab_")) ? TEXT("Jab")
+		: BodyName.Contains(TEXT("_Thrust_")) ? TEXT("Thrust")
+		: BodyName.Contains(TEXT("_Swing_VerticalUp")) ? TEXT("SwingUp")
+		: BodyName.Contains(TEXT("_Swing_VerticalDown")) ? TEXT("SwingDown")
+		: BodyName.Contains(TEXT("_Swing_")) ? TEXT("SwingHoz") : nullptr;
+	if (!Action) return;
+
+	const bool bOneHand = Parts[2] == TEXT("1Hand");
+	const FString Pose = Parts[3].RightChop(4);
+	const FString Folder = FString::Printf(TEXT("Weapons/SpearProp/%s/%s/"), *Parts[2], *Parts[3]);
+	const FString Stem = FString::Printf(TEXT("%sA_SpearIK_%s%s_"), *Folder, bOneHand ? TEXT("1H") : TEXT("2H"), *Pose);
+	UAnimSequence* Sequence = Animation->GetSpearPropClip(FName(Stem + Action));
+	if (!Sequence && FCString::Stricmp(Action, TEXT("SwingHoz")) == 0)
+	{
+		Sequence = Animation->GetSpearPropClip(FName(Stem + TEXT("HozSwing")));
+	}
+	if (Sequence)
+	{
+		const float BodyLength = Animation->GetClipLength(BodyClip);
+		ShowSpearAnimation(*Sequence, PlayRate * Sequence->GetPlayLength() / FMath::Max(0.01f, BodyLength));
 	}
 }

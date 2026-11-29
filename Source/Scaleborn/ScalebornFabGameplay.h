@@ -51,6 +51,7 @@ protected:
 private:
 	APlayerController* Player() const;
 	bool RiderIsControlled() const;
+	void RespawnRider();
 	void EnsurePackComponents();
 	void ToggleLock();
 	void CycleLeft();
@@ -102,6 +103,7 @@ private:
 	TWeakObjectPtr<UPrimitiveComponent> ForceProp;
 	TWeakObjectPtr<class UPhysicsHandleComponent> ForceHandle;
 	TArray<TPair<int64, FString>> Attributes;
+	FTimerHandle RiderRespawnTimer;
 	float Health = 250.f;
 	float MaxHealth = 250.f;
 	float LastDamageTimer = 0.f;

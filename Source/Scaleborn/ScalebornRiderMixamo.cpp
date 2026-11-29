@@ -1,5 +1,6 @@
 #include "ScalebornRiderActionComponent.h"
 
+#include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Character.h"
@@ -128,42 +129,34 @@ void UScalebornRiderActionComponent::PlayMixamoAnimation()
 
 void UScalebornRiderActionComponent::ShowMixamoProps()
 {
+	const FName Group(*FPaths::GetPath(ActionClip.ToString()));
 	const auto Show = [this](bool bLeft, UStaticMesh* Mesh, FName Socket, double Length, double GripFraction,
 		const FVector& Grip, const FVector& Direction)
 	{
-		if (!Mesh)
+		if (Mesh)
 		{
-			return;
+			ShowAnimationProp(bLeft, Mesh, Socket, FitProp(*Mesh, Length, GripFraction, Grip, Direction));
 		}
-		TObjectPtr<UStaticMeshComponent>& Prop = bLeft ? MixamoLeftProp : MixamoRightProp;
-		if (!Prop)
-		{
-			Prop = MakeProp(bLeft ? TEXT("MixamoLeftProp") : TEXT("MixamoRightProp"), Mesh);
-		}
-		Prop->SetStaticMesh(Mesh);
-		Prop->AttachToComponent(Rider->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, Socket);
-		Prop->SetRelativeTransform(FitProp(*Mesh, Length, GripFraction, Grip, Direction));
-		Prop->SetVisibility(true);
 	};
 	static const FName LeftHand(TEXT("hand_l"));
 	static const FName RightHand(TEXT("hand_r"));
 	const FString Clip = ActionClip.ToString();
-	if (MixamoGroup == FName(TEXT("Mixamo/Torch")))
+	if (Group == FName(TEXT("Mixamo/Torch")))
 	{
 		Show(true, LoadObject<UStaticMesh>(nullptr, TEXT("/Game/CastleTown/Static_Mesh/Props/SM_Torch_A.SM_Torch_A")),
 			LeftHand, 55.0, 0.29, MixamoLeftGrip, FVector(0.10, 0.53, -0.84));
 	}
-	else if (MixamoGroup == FName(TEXT("Mixamo/Pro_Longbow")) && !Clip.Contains(TEXT("Unarmed")) && BowMeshes.IsValidIndex(BowModel))
+	else if (Group == FName(TEXT("Mixamo/Pro_Longbow")) && !Clip.Contains(TEXT("Unarmed")) && BowMeshes.IsValidIndex(BowModel))
 	{
 		Show(true, BowMeshes[BowModel], LeftHand, 146.0, 0.50, MixamoLeftGrip, FVector(0.608, 0.340, -0.717));
 	}
-	else if (MixamoGroup == FName(TEXT("Mixamo/Great_Sword")) || MixamoGroup == FName(TEXT("Mixamo/Sword_And_Shield"))
+	else if (Group == FName(TEXT("Mixamo/Great_Sword")) || Group == FName(TEXT("Mixamo/Sword_And_Shield"))
 		|| Clip == TEXT("Mixamo/Actions/Sheathing_Sword"))
 	{
-		const bool bGreatSword = MixamoGroup == FName(TEXT("Mixamo/Great_Sword"));
+		const bool bGreatSword = Group == FName(TEXT("Mixamo/Great_Sword"));
 		Show(false, LoadObject<UStaticMesh>(nullptr, TEXT("/Game/CastleTown/Static_Mesh/Props/SM_Sword_01.SM_Sword_01")),
 			RightHand, bGreatSword ? 138.0 : 96.0, 0.13, MixamoRightGrip, FVector(0.075, -0.057, 0.996));
-		if (MixamoGroup == FName(TEXT("Mixamo/Sword_And_Shield")))
+		if (Group == FName(TEXT("Mixamo/Sword_And_Shield")))
 		{
 			Show(true, LoadObject<UStaticMesh>(nullptr, TEXT("/Game/CastleTown/Static_Mesh/Props/SM_Shield_01.SM_Shield_01")),
 				TEXT("lowerarm_l"), 64.0, 0.50, FVector(13.0, -7.0, 0.0), FVector(0.0, 0.0, -1.0));
@@ -171,13 +164,36 @@ void UScalebornRiderActionComponent::ShowMixamoProps()
 	}
 	if ((MixamoLeftProp && MixamoLeftProp->IsVisible()) || (MixamoRightProp && MixamoRightProp->IsVisible()))
 	{
-		for (UStaticMeshComponent* Weapon : {HeldWeapon.Get(), RightBlade.Get(), LeftBlade.Get()})
+		HideWeaponsForAnimation();
+	}
+}
+
+void UScalebornRiderActionComponent::ShowAnimationProp(bool bLeftSlot, UStaticMesh* Mesh, FName Socket, const FTransform& Grip)
+{
+	if (!Mesh)
+	{
+		return;
+	}
+	TObjectPtr<UStaticMeshComponent>& Prop = bLeftSlot ? MixamoLeftProp : MixamoRightProp;
+	if (!Prop)
+	{
+		Prop = MakeProp(bLeftSlot ? TEXT("MixamoLeftProp") : TEXT("MixamoRightProp"), Mesh);
+	}
+	Prop->SetStaticMesh(Mesh);
+	Prop->AttachToComponent(Rider->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, Socket);
+	Prop->SetRelativeTransform(Grip);
+	Prop->SetVisibility(true);
+}
+
+void UScalebornRiderActionComponent::HideWeaponsForAnimation()
+{
+	for (UStaticMeshComponent* Weapon : { HeldWeapon.Get(), RightBlade.Get(), LeftBlade.Get(),
+		UpperBowstring.Get(), LowerBowstring.Get(), NockedArrow.Get() })
+	{
+		if (Weapon && Weapon->IsVisible())
 		{
-			if (Weapon && Weapon->IsVisible())
-			{
-				HiddenMixamoWeapons.Add(Weapon);
-				Weapon->SetVisibility(false, true);
-			}
+			HiddenMixamoWeapons.Add(Weapon);
+			Weapon->SetVisibility(false, true);
 		}
 	}
 }
@@ -199,4 +215,67 @@ void UScalebornRiderActionComponent::ClearMixamoProps()
 		}
 	}
 	HiddenMixamoWeapons.Reset();
+}
+
+bool UScalebornRiderActionComponent::UsesSwordLoadout() const
+{
+	return EquippedWeapon == EScalebornRiderWeapon::GreatSword || EquippedWeapon == EScalebornRiderWeapon::SwordShield;
+}
+
+void UScalebornRiderActionComponent::SetSwordLoadoutProps(UStaticMesh* Sword)
+{
+	HeldWeapon->SetRelativeTransform(FitProp(*Sword, EquippedWeapon == EScalebornRiderWeapon::GreatSword ? 138.0 : 96.0,
+		0.13, MixamoRightGrip, FVector(0.075, -0.057, 0.996)));
+	if (EquippedWeapon != EScalebornRiderWeapon::SwordShield) return;
+	UStaticMesh* Shield = ShieldMeshes.IsValidIndex(ShieldModel) ? ShieldMeshes[ShieldModel].Get()
+		: LoadObject<UStaticMesh>(nullptr, TEXT("/Game/CastleTown/Static_Mesh/Props/SM_Shield_01.SM_Shield_01"));
+	if (!Shield) return;
+	if (!EquippedShield)
+	{
+		EquippedShield = MakeProp(TEXT("EquippedShield"), Shield);
+		EquippedShield->AttachToComponent(Rider->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("lowerarm_l"));
+	}
+	EquippedShield->SetStaticMesh(Shield);
+	EquippedShield->SetRelativeTransform(FitProp(*Shield, 64.0, 0.50, FVector(13.0, -7.0, 0.0), FVector(0.0, 0.0, -1.0)));
+}
+
+void UScalebornRiderActionComponent::SetTorchProp(UStaticMesh* Torch)
+{
+	const FTransform Grip = FitProp(*Torch, 55.0, 0.29, MixamoLeftGrip, FVector(0.10, 0.53, -0.84));
+	HeldWeapon->SetRelativeTransform(Grip);
+	if (!TorchLight)
+	{
+		TorchLight = NewObject<UPointLightComponent>(Rider, TEXT("ScarlettTorchLight"));
+		TorchLight->SetupAttachment(HeldWeapon);
+		TorchLight->SetAttenuationRadius(575.f);
+		TorchLight->SetIntensity(1500.f);
+		TorchLight->SetLightColor(FLinearColor(1.f, 0.43f, 0.16f));
+		Rider->AddInstanceComponent(TorchLight);
+		TorchLight->RegisterComponent();
+	}
+	const FBox Bounds = Torch->GetBoundingBox();
+	const FVector Size = Bounds.GetSize();
+	const int32 Axis = Size.Z >= Size.X && Size.Z >= Size.Y ? 2 : Size.X > Size.Y ? 0 : 1;
+	FVector Wick = Bounds.GetCenter();
+	Wick[Axis] = Bounds.Max[Axis];
+	TorchLight->SetRelativeLocation(Wick);
+}
+
+void UScalebornRiderActionComponent::SetTorchLit(bool bLit)
+{
+	if (TorchLight) TorchLight->SetVisibility(bLit);
+}
+
+void UScalebornRiderActionComponent::InspectWithTorch()
+{
+	if (!CanUseActions() || !IsOnFoot() || CombatAction != ECombatAction::None) return;
+	const FRotator Look = Rider->GetController()->GetControlRotation();
+	const double Pitch = FRotator::NormalizeAxis(Look.Pitch);
+	const FName DefaultClip(Pitch > 24.0 ? TEXT("Mixamo/Torch/Standing_Torch_Inspect_Upward")
+		: Pitch < -24.0 ? TEXT("Mixamo/Torch/Standing_Torch_Inspect_Downward") : TEXT("Mixamo/Torch/Standing_Torch_Inspect_Forward"));
+	if (BeginCombat(ECombatAction::React, ResolveGameplayAnimation(DefaultClip), false, 1.f, true))
+	{
+		Rider->GetCharacterMovement()->StopMovementImmediately();
+		Rider->SetActorRotation(FRotator(0.0, Look.Yaw, 0.0));
+	}
 }
