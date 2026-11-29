@@ -102,6 +102,8 @@ public:
 
 	bool HasOathShard(int32 Index) const;
 	bool ClaimOathShard(int32 Index, FName GateId);
+	bool IsOptionalBossDefeated(FName BossId) const;
+	void MarkOptionalBossDefeated(FName BossId);
 
 	/** Controlled dragon takes off from the ground or the water (see UScalebornFlightAnimComponent). Bound to Space. */
 	UFUNCTION(BlueprintCallable, Category = "Scaleborn")

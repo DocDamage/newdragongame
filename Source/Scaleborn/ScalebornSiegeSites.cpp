@@ -7,6 +7,8 @@
 #include "ScalebornBallista.h"
 #include "ScalebornBeachSentry.h"
 #include "ScalebornOathShard.h"
+#include "ScalebornPlayerController.h"
+#include "ScalebornWorldBoss.h"
 
 namespace
 {
@@ -44,11 +46,11 @@ namespace
 		return false;
 	}
 
-	bool PlaceOathShard(UWorld& World, ULevel* Level, int32 Index, const TArray<FVector>& Sites, double Height)
+	AScalebornOathShard* PlaceOathShard(UWorld& World, ULevel* Level, int32 Index, const TArray<FVector>& Sites, double Height)
 	{
 		for (TActorIterator<AScalebornOathShard> It(&World); It; ++It)
 		{
-			if (It->GetShardIndex() == Index) return true;
+			if (It->GetShardIndex() == Index) return *It;
 		}
 		for (const FVector& Site : Sites)
 		{
@@ -60,11 +62,69 @@ namespace
 			if (auto* Shard = World.SpawnActor<AScalebornOathShard>(Floor, FRotator::ZeroRotator, Spawn))
 			{
 				Shard->Configure(Index);
-				return true;
+				return Shard;
 			}
 		}
 		UE_LOG(LogTemp, Warning, TEXT("No walkable location for Shattered Oath gate %s"), *ScalebornOath::GateForShard(Index).ToString());
-		return false;
+		return nullptr;
+	}
+
+	void PlaceBoss(UWorld& World, ULevel* Level, EScalebornBoss Kind, const TArray<FVector>& Sites,
+		const FVector& Approach, double TraceHeight, int32 ShardIndex = INDEX_NONE, double MinimumElevation = -BIG_NUMBER)
+	{
+		const FName Id = AScalebornWorldBoss::GetDefeatId(Kind);
+		const auto* Player = Cast<AScalebornPlayerController>(World.GetFirstPlayerController());
+		if (Player && (ShardIndex == INDEX_NONE ? Player->IsOptionalBossDefeated(Id) : Player->IsOathBossDefeated(Id))) return;
+		for (TActorIterator<AScalebornWorldBoss> Boss(&World); Boss; ++Boss)
+		{
+			if (Boss->GetEncounterId() == Id) return;
+		}
+		const FVector2D Capsule = AScalebornWorldBoss::GetCapsuleSize(Kind);
+		const FCollisionShape Fit = FCollisionShape::MakeCapsule(Capsule.X + 8.f, Capsule.Y + 8.f);
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornBossSite), false);
+		for (const FVector& Site : Sites)
+		{
+			FVector Floor;
+			if (!FindSiegeFloor(World, Site, TraceHeight, Floor) || Floor.Z < MinimumElevation) continue;
+			const FVector Center = Floor + FVector::UpVector * (Capsule.Y + 16.f);
+			if (World.OverlapBlockingTestByChannel(Center, FQuat::Identity, ECC_Pawn, Fit, Query)) continue;
+			int32 Exits = 0;
+			for (const FVector& Offset : {FVector(240,0,0), FVector(0,240,0), FVector(-240,0,0), FVector(0,-240,0)})
+			{
+				FVector Exit;
+				if (FindSiegeFloor(World, Floor + Offset, 100.f, Exit) && FMath::Abs(Exit.Z - Floor.Z) < 70.f
+					&& !World.OverlapBlockingTestByChannel(Exit + FVector::UpVector * (Capsule.Y + 16.f), FQuat::Identity, ECC_Pawn, Fit, Query)) ++Exits;
+			}
+			if (Exits < 2) continue;
+			FActorSpawnParameters Spawn;
+			Spawn.OverrideLevel = Level;
+			Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			const FRotator Facing = (Approach - Floor).GetSafeNormal2D().Rotation();
+			if (auto* Boss = World.SpawnActor<AScalebornWorldBoss>(Center, Facing, Spawn))
+			{
+				if (Boss->Configure(Kind, Id, ShardIndex)) return;
+				Boss->Destroy();
+				UE_LOG(LogTemp, Warning, TEXT("Missing playable boss assets for %s"), *Id.ToString());
+				return;
+			}
+		}
+		UE_LOG(LogTemp, Warning, TEXT("No walkable boss arena for %s"), *Id.ToString());
+	}
+
+	void PlaceShardBoss(UWorld& World, ULevel* Level, EScalebornBoss Kind, const AScalebornOathShard* Shard, const FVector& Approach)
+	{
+		if (!Shard) return;
+		const FVector Anchor = Shard->GetActorLocation();
+		const FVector Direction = Approach.GetSafeNormal2D();
+		TArray<FVector> Candidates;
+		for (double Distance : {660.0, 880.0, 490.0, 1100.0})
+		{
+			for (double Turn : {0.0, 32.0, -32.0, 66.0, -66.0, 110.0, -110.0, 180.0})
+			{
+				Candidates.Add(Anchor + Direction.RotateAngleAxis(Turn, FVector::UpVector) * Distance);
+			}
+		}
+		PlaceBoss(World, Level, Kind, Candidates, Anchor + Direction * 1800.f, 360.f, Shard->GetShardIndex(), Anchor.Z - 240.f);
 	}
 
 	bool PlaceSiegeBallista(UWorld& World, ULevel* Level, const TArray<FVector>& Sites, const FVector& Watch, double Height, FName Label)
@@ -136,7 +196,17 @@ namespace
 
 void ScalebornSiegeSites::PlaceBeach(UWorld& World)
 {
-	PlaceOathShard(World, nullptr, 0, {FVector(-20250, -18600, 325), FVector(-20700, -18380, 330), FVector(-19860, -18370, 310)}, 550.0);
+	const auto* Wreck = PlaceOathShard(World, nullptr, 0, {FVector(-20250, -18600, 325), FVector(-20700, -18380, 330), FVector(-19860, -18370, 310)}, 550.0);
+	if (Wreck)
+	{
+		PlaceBoss(World, nullptr, EScalebornBoss::Reaper,
+			{FVector(-20520, -19680, 270), FVector(-20760, -19440, 250), FVector(-21000, -19680, 265)},
+			FVector(-19150, -20270, 270), 180.f, Wreck->GetShardIndex(), 215.f);
+	}
+	PlaceBoss(World, nullptr, EScalebornBoss::Empress,
+		{FVector(-6520, -7360, 244), FVector(-5960, -8480, 296), FVector(-5960, -7920, 323),
+		 FVector(-6520, -9600, 437), FVector(-7640, -11280, 745)},
+		FVector(-9600, -8500, 345), 325.0, INDEX_NONE, 205.0);
 	PlaceSiegeBallista(World, nullptr,
 		{FVector(-19710, -18080, 300), FVector(-20600, -17600, 330), FVector(-19000, -17500, 400)},
 		FVector(-16650, -15800, 400), 700.0, TEXT("Ballista.WreckApproach"));
@@ -149,22 +219,31 @@ void ScalebornSiegeSites::PlaceRegion(UWorld& World, ULevel& Level, FName Region
 {
 	if (Region == TEXT("DragonCave"))
 	{
-		PlaceOathShard(World, &Level, 1, RegionCandidates(Level, Placement, FVector(1950, 1400, 75)), 1900.0);
+		const auto* Shard = PlaceOathShard(World, &Level, 1, RegionCandidates(Level, Placement, FVector(1950, 1400, 75)), 1900.0);
+		PlaceShardBoss(World, &Level, EScalebornBoss::Spider, Shard, FVector(-1, -.8, 0));
 	}
 	else if (Region == TEXT("MedievalKingdom"))
 	{
-		PlaceOathShard(World, &Level, 2, RegionCandidates(Level, Placement, FVector(-4100, 1500, 500)), 1800.0);
+		const auto* Shard = PlaceOathShard(World, &Level, 2, RegionCandidates(Level, Placement, FVector(-4100, 1500, 500)), 1800.0);
+		PlaceShardBoss(World, &Level, EScalebornBoss::Revenant, Shard, FVector(1, -.4, 0));
 		PlaceSiegeBallista(World, &Level, RegionCandidates(Level, Placement, FVector(-1200, 950, 220)),
 			Placement.TransformPosition(FVector(4000, 1200, 210)), 1800.0, TEXT("Ballista.KeepRoad"));
 	}
 	else if (Region == TEXT("PostApocalypticDesert"))
 	{
-		PlaceOathShard(World, &Level, 3, RegionCandidates(Level, Placement, FVector(2900, 2000, 150)), 3200.0);
+		const auto* Shard = PlaceOathShard(World, &Level, 3, RegionCandidates(Level, Placement, FVector(2900, 2000, 150)), 3200.0);
+		PlaceShardBoss(World, &Level, EScalebornBoss::Pharaoh, Shard, FVector(-.35, -1, 0));
 		PlaceSiegeBallista(World, &Level, RegionCandidates(Level, Placement, FVector(1050, 2700, 150)),
 			Placement.TransformPosition(FVector(1150, -3500, 180)), 3200.0, TEXT("Ballista.DesertPass"));
 	}
 	else if (Region == TEXT("VolcanoLand"))
 	{
-		PlaceOathShard(World, &Level, 4, RegionCandidates(Level, Placement, FVector(4900, -2800, 27000)), 2800.0);
+		const auto* Shard = PlaceOathShard(World, &Level, 4, RegionCandidates(Level, Placement, FVector(4900, -2800, 27000)), 2800.0);
+		PlaceShardBoss(World, &Level, EScalebornBoss::Infernal, Shard, FVector(-1, -.6, 0));
+	}
+	else if (Region == TEXT("NativeAmericanVillage"))
+	{
+		PlaceBoss(World, &Level, EScalebornBoss::Vaelith, RegionCandidates(Level, Placement, FVector(3500, 4600, 360)),
+			Placement.TransformPosition(FVector(800, 8200, 360)), 2950.0);
 	}
 }

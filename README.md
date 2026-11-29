@@ -20,12 +20,20 @@ Use Hyphen to equip the dagger, Slash for staffs, and Zero for hammers. Use 4 to
 
 Scarlett starts with the Shattered Oath hilt. Equip it with O. The fifth shard restores the sword, and the game saves quest progress in the local Shattered Oath save slot.
 
-Call MarkOathBossDefeated on ScalebornPlayerController from the corresponding boss's defeat event. The gate remains sealed until that event. The placed shard actors expose their gate IDs in Blueprint.
+The gate stays sealed until its world boss is defeated. Each boss has at least 49 clips, with 52 each for the Abyssal Reaper, Vaelith, and the Infernal Dragon Demon. The bosses challenge Scarlett when she approaches, taunt after she evades their attacks, and gesture through new lines when they enrage. The Demonic Spider communicates through body language and captions.
 
-| Boss encounter location | Gate ID |
-| --- | --- |
-| Pirate Beach wreck | Oath.Wreck |
-| Dragon Cave | Oath.Cave |
-| Medieval Kingdom keep | Oath.Keep |
-| Desert pass | Oath.Desert |
-| VolcanoLand | Oath.Volcano |
+Four-hit combos have a separate ground warning for each hit. After enrage, each boss adds a phase-only strike and can unleash a two-stage super at low health. Long recoveries give Scarlett a chance to punish the combo or super. The Abyssal Reaper, Vaelith, and the Infernal Dragon Demon can also take off, dive into a marked landing zone, and recover on the ground if the arena gives them a clear flight path.
+
+| Boss | Encounter | Shattered Oath gate |
+| --- | --- | --- |
+| Abyssal Reaper | Pirate Beach wreck | Oath.Wreck |
+| Demonic Spider | Dragon Cave | Oath.Cave |
+| Bloodfrost Revenant | Medieval Kingdom keep | Oath.Keep |
+| Ammit’s Bloodline | Desert pass | Oath.Desert |
+| Infernal Dragon Demon | VolcanoLand | Oath.Volcano |
+| Abyssal Empress | Pirate Beach ridge | Optional encounter |
+| Vaelith, Celestial Sentinel | Village approach | Optional encounter |
+
+Run `Scripts/prepare_boss_animations.py` in Blender from the project directory with the seven original Fab packs in the local cache. Run `Scripts/import_boss_animations.py` in Unreal’s editor Python environment to create the boss meshes, materials, and animations.
+
+Set `SCALEBORN_BOSS_NEW_CLIPS_ONLY=1` for both scripts to update the latest animation set on already imported boss rigs. Set `SCALEBORN_BOSS_TEST_EXTENDED=1` when running `Scripts/test_world_bosses.py` to exercise the new encounter sequences in Play In Editor.

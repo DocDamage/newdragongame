@@ -27,6 +27,9 @@ public:
 
 	UPROPERTY(SaveGame)
 	TSet<FName> DefeatedGates;
+
+	UPROPERTY(SaveGame)
+	TSet<FName> DefeatedOptionalBosses;
 };
 
 UCLASS()

@@ -1,8 +1,10 @@
 #include "ScalebornHUD.h"
 
 #include "Engine/Canvas.h"
+#include "EngineUtils.h"
 #include "ScalebornFabGameplay.h"
 #include "ScalebornPlayerController.h"
+#include "ScalebornWorldBoss.h"
 
 void AScalebornHUD::DrawHUD()
 {
@@ -13,6 +15,48 @@ void AScalebornHUD::DrawHUD()
 		return;
 	}
 	Controller->GetFabGameplay()->DrawStats(*this);
+	if (const APawn* Pawn = Controller->GetPawn())
+	{
+		const AScalebornWorldBoss* ActiveBoss = nullptr;
+		double Closest = TNumericLimits<double>::Max();
+		for (TActorIterator<AScalebornWorldBoss> Boss(GetWorld()); Boss; ++Boss)
+		{
+			const double Distance = FVector::DistSquared(Boss->GetActorLocation(), Pawn->GetActorLocation());
+			if (Boss->IsEngaged() && Distance < Closest)
+			{
+				ActiveBoss = *Boss;
+				Closest = Distance;
+			}
+		}
+		if (ActiveBoss)
+		{
+			const float Width = FMath::Clamp(Canvas->SizeX * .34f, 176.f, 590.f);
+			const float X = (Canvas->SizeX - Width) * .5f;
+			const float Y = Canvas->SizeY * .072f;
+			const float Fraction = ActiveBoss->GetHealth() / ActiveBoss->GetMaximumHealth();
+			DrawRect(FLinearColor(.022f, .019f, .024f, .90f), X - 2.f, Y - 2.f, Width + 4.f, 12.f);
+			DrawRect(FLinearColor(.46f, .043f, .055f), X, Y, Width * Fraction, 8.f);
+			const FString Name = ActiveBoss->GetBossName();
+			const FString Attack = ActiveBoss->GetAttackName();
+			float TextWidth, TextHeight;
+			GetTextSize(Name, TextWidth, TextHeight);
+			DrawText(Name, FLinearColor::White, (Canvas->SizeX - TextWidth) * .5f, Y - TextHeight - 6.f);
+			if (!Attack.IsEmpty())
+			{
+				GetTextSize(Attack, TextWidth, TextHeight);
+				DrawText(Attack, FLinearColor(1.f, .75f, .45f), (Canvas->SizeX - TextWidth) * .5f, Y + 13.f);
+			}
+			const FString Line = ActiveBoss->GetEncounterLine().ToString();
+			if (!Line.IsEmpty())
+			{
+				GetTextSize(Line, TextWidth, TextHeight);
+				const float LineX = (Canvas->SizeX - TextWidth) * .5f;
+				const float LineY = Y + 29.f;
+				DrawRect(FLinearColor(.022f, .019f, .024f, .86f), LineX - 10.f, LineY - 4.f, TextWidth + 20.f, TextHeight + 8.f);
+				DrawText(Line, FLinearColor::White, LineX, LineY);
+			}
+		}
+	}
 	if (const FString Selection = Controller->GetWeaponPackPrompt(); !Selection.IsEmpty())
 	{
 		float Width, Height;

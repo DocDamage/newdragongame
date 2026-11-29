@@ -229,13 +229,17 @@ def run():
                 assert placed, f"No enemy ballista at {expected}"
                 regional_ballistas.append(expected)
             assert str(shard.get_gate_id()) == gate
-            for enemy in actors(unreal.ScalebornBeachSentry):
+            bosses = actors(unreal.ScalebornWorldBoss)
+            boss = next((enemy for enemy in bosses if str(enemy.get_encounter_id()) == gate), None)
+            assert boss and boss.get_health() > 0, f"No live boss for {gate}"
+            for enemy in actors(unreal.ScalebornBeachSentry) + bosses:
                 enemy.set_actor_tick_enabled(False)
             yield from approach(shard)
             yield from tap("E")
             assert player.get_oath_shard_count() == collected, f"Sealed shard could be collected at {gate}"
             assert not player.mark_oath_boss_defeated("Oath.Invalid")
-            assert player.mark_oath_boss_defeated(gate)
+            unreal.GameplayStatics.apply_damage(boss, boss.get_maximum_health() * 3, player, rider, None)
+            assert boss.get_health() == 0 and player.is_oath_boss_defeated(gate)
             yield from tap("E")
             yield from until(lambda: player.get_oath_shard_count() == collected + 1, f"Real interaction did not claim {gate}", 8)
             yield from frames(10)

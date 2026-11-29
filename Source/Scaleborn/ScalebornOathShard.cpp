@@ -130,6 +130,20 @@ bool AScalebornPlayerController::IsOathBossDefeated(FName GateId) const
 	return OathProgress && OathProgress->DefeatedGates.Contains(GateId);
 }
 
+bool AScalebornPlayerController::IsOptionalBossDefeated(FName BossId) const
+{
+	return OathProgress && OathProgress->DefeatedOptionalBosses.Contains(BossId);
+}
+
+void AScalebornPlayerController::MarkOptionalBossDefeated(FName BossId)
+{
+	if (OathProgress && !BossId.IsNone() && !OathProgress->DefeatedOptionalBosses.Contains(BossId))
+	{
+		OathProgress->DefeatedOptionalBosses.Add(BossId);
+		SaveOathProgress();
+	}
+}
+
 bool AScalebornPlayerController::HasOathShard(int32 Index) const
 {
 	return OathProgress && Index >= 0 && Index < ScalebornOath::ShardCount
