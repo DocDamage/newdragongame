@@ -494,9 +494,9 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 			const FBox Bounds = Model->GetBoundingBox();
 			const double Bottom = Bounds.Min.Z;
 			const bool bImportedChainKnife = Weapon == EScalebornRiderWeapon::ChainKnives && Model == ChainKnifeMesh;
-			const double GripHeight = bImportedChainKnife ? Bottom + Bounds.GetSize().Z * .219
+			const double WeaponGripZ = bImportedChainKnife ? Bottom + Bounds.GetSize().Z * .219
 				: (Weapon == EScalebornRiderWeapon::Knife || UsesDaggerMoveset()) ? Bottom + 8.0 : FMath::Max(25.0, Bottom + 35.0);
-			const FVector Grip(0.f, 0.f, GripHeight);
+			const FVector Grip(0.f, 0.f, WeaponGripZ);
 			HeldWeapon->SetRelativeTransform(FTransform(Rotation, RightGrip - Rotation.RotateVector(Grip)));
 		}
 	}

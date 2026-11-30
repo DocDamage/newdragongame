@@ -194,8 +194,8 @@ bool UScalebornRiderActionComponent::TickDualWieldLocomotion(const FVector& Inpu
 	const FVector Local = FRotator(0.f, LookYaw, 0.f).UnrotateVector(Input);
 	const int32 Octant = (FMath::RoundToInt(FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)) / 45.0) + 8) % 8;
 	const TCHAR* Gait = bAim ? (bSneakHeld ? TEXT("CrouchAim") : TEXT("Aim")) : bSneakHeld ? TEXT("Crouch") : bRun ? TEXT("Run") : TEXT("Walk");
-	const TCHAR* Idle = bAim ? (bSneakHeld ? TEXT("CrouchAimIdle") : TEXT("AimIdle")) : bSneakHeld ? TEXT("CrouchIdle") : TEXT("Idle");
-	const FName Clip = bMoving ? GetDualWieldClip(*FString::Printf(TEXT("%s%s"), Gait, Directions[Octant])) : GetDualWieldClip(Idle);
+	const TCHAR* IdlePose = bAim ? (bSneakHeld ? TEXT("CrouchAimIdle") : TEXT("AimIdle")) : bSneakHeld ? TEXT("CrouchIdle") : TEXT("Idle");
+	const FName Clip = bMoving ? GetDualWieldClip(*FString::Printf(TEXT("%s%s"), Gait, Directions[Octant])) : GetDualWieldClip(IdlePose);
 	if (Animation->GetActiveRiderAnimation() != Clip && !Animation->PlayRiderAnimation(Clip, true, 1.f, true, true))
 	{
 		return false;
