@@ -27,7 +27,7 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-	enum class ELocation : uint8 { Home, Temple, Citadel, Watchtower };
+	enum class ELocation : uint8 { Home, Temple, Citadel, Watchtower, HiddenTomb, CryptForge };
 	struct FSite;
 	static const FSite& GetSite(ELocation Location);
 	static void PlaceTemple(UWorld& World, ULevel& Region);

@@ -59,7 +59,11 @@ const AScalebornFabLocationDoor::FSite& AScalebornFabLocationDoor::GetSite(ELoca
 		{ TEXT("/Game/Scaleborn/World/Locations/LV_DwarvenCitadel"), TEXT("/Game/DwarvenCitadel/Meshes/SM_ST_MainGate_Arch_A_01.SM_ST_MainGate_Arch_A_01"),
 			TEXT("the Dwarven Citadel"), TEXT("Dragon Cave"), TEXT("ScalebornCitadelEntrance"), 31000.0 },
 		{ TEXT("/Game/Scaleborn/World/Locations/LV_ElvenWinterWatchtower"), TEXT("/Game/ElvenWatchtower/Meshes/SM_Wall_Gate.SM_Wall_Gate"),
-			TEXT("the Elven Winter Watchtower"), TEXT("the Medieval Kingdom"), TEXT("ScalebornWatchtowerEntrance"), 46000.0 }
+			TEXT("the Elven Winter Watchtower"), TEXT("the Medieval Kingdom"), TEXT("ScalebornWatchtowerEntrance"), 46000.0 },
+		{ TEXT("/Game/Scaleborn/World/Locations/LV_NortheastHiddenTomb"), nullptr,
+			TEXT("the Hidden Tomb"), TEXT("Northeast Reach"), TEXT("ScalebornHiddenTombEntrance"), 110000.0 },
+		{ TEXT("/Game/Scaleborn/World/Locations/LV_NortheastCryptForge"), nullptr,
+			TEXT("CryptForge"), TEXT("Northeast Reach"), TEXT("ScalebornCryptForgeEntrance"), 145000.0 }
 	};
 	return Sites[static_cast<uint8>(Location)];
 }
@@ -100,6 +104,28 @@ void AScalebornFabLocationDoor::PlaceRegional(UWorld& World, ULevel& Region, FNa
 	if (RegionName == TEXT("VolcanoLand"))
 	{
 		PlaceTemple(World, Region);
+		return;
+	}
+	if (RegionName == TEXT("NortheastReach"))
+	{
+		for (ELocation Site : { ELocation::HiddenTomb, ELocation::CryptForge })
+		{
+			const FSite& Details = GetSite(Site);
+			const AActor* Entrance = nullptr;
+			for (const AActor* Actor : Region.Actors)
+			{
+				if (IsValid(Actor) && Actor->ActorHasTag(Details.EntranceTag))
+				{
+					Entrance = Actor;
+					break;
+				}
+			}
+			if (!Entrance || !Place(World, &Region, Site, Entrance->GetActorLocation(),
+				Entrance->GetActorLocation() + Entrance->GetActorForwardVector() * 400.0))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("No walkable entrance site for %s"), Details.Name);
+			}
+		}
 		return;
 	}
 	const bool bCave = RegionName == TEXT("DragonCave");
@@ -148,7 +174,7 @@ bool AScalebornFabLocationDoor::Place(UWorld& World, ULevel* Level, ELocation Si
 	Door->Tags.Add(Details.EntranceTag);
 	Door->ExteriorArrival = FTransform(Facing, Landing);
 
-	if (auto* Mesh = LoadObject<UStaticMesh>(nullptr, Details.ArchMesh))
+	if (auto* Mesh = Details.ArchMesh ? LoadObject<UStaticMesh>(nullptr, Details.ArchMesh) : nullptr)
 	{
 		const FBox Bounds = Mesh->GetBoundingBox();
 		auto* Arch = NewObject<UStaticMeshComponent>(Door, TEXT("EntranceArch"));

@@ -1,4 +1,5 @@
 #include "ScalebornFabRegions.h"
+#include "ScalebornBeachSentry.h"
 #include "ScalebornFabLocationDoor.h"
 #include "ScalebornPopulation.h"
 #include "ScalebornSiegeSites.h"
@@ -15,6 +16,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Misc/PackageName.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "TimerManager.h"
@@ -74,6 +76,12 @@ void AScalebornFabRegions::BeginPlay()
 			  Map(TEXT("/Game/NativeAmericanVillage/Levels/SubLevels/SL_Props")),
 			  Map(TEXT("/Game/NativeAmericanVillage/Levels/SubLevels/SL_Foliage")) } },
 	};
+	const TCHAR* NortheastMap = TEXT("/Game/Scaleborn/World/Locations/LV_NortheastReach");
+	if (FPackageName::DoesPackageExist(NortheastMap))
+	{
+		Regions.Add({ TEXT("NortheastReach"), FVector::ZeroVector, FTransform(FVector(248000, 233000, 0)),
+			{ Map(NortheastMap) }, 135000.0 });
+	}
 	bool bAtlantisLoaded = false;
 	ULevelStreamingDynamic::LoadLevelInstanceBySoftObjectPtr(this,
 		Map(TEXT("/Game/Atlantis_Ruins/Levels/LV_PirateBay_Atlantis")), FTransform::Identity, bAtlantisLoaded);
@@ -121,10 +129,15 @@ FString AScalebornFabRegions::GetStreamingStatus(FName Name) const
 
 void AScalebornFabRegions::UpdateStreaming()
 {
+	const bool bNortheastAvailable = Regions.ContainsByPredicate([](const FRegion& Region)
+	{
+		return Region.Name == TEXT("NortheastReach");
+	});
 	for (FRegion& Region : Regions)
 	{
 		const bool bDragonCave = Region.Name == TEXT("DragonCave");
 		const bool bVolcano = Region.Name == TEXT("VolcanoLand");
+		const bool bSharesNortheastApproach = bDragonCave || bVolcano || Region.Name == TEXT("PostApocalypticDesert");
 
 		bool bNearby = false;
 		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -133,6 +146,25 @@ void AScalebornFabRegions::UpdateStreaming()
 			if (const APawn* Pawn = PC ? PC->GetPawn() : nullptr)
 			{
 				const FVector At = Pawn->GetActorLocation();
+				if (Region.LoadRadius > 0.0)
+				{
+					const double Radius = Region.LoadRadius + (Region.bRequested ? 23000.0 : 0.0);
+					if (FVector::DistSquared2D(At, Region.Placement.GetLocation()) < FMath::Square(Radius))
+					{
+						bNearby = true;
+						break;
+					}
+					continue;
+				}
+				// Cardinal regions overlap on the open-water diagonals.
+				// Keep their original approach rules closer to either mainland.
+				const double North = At.X;
+				const double East = At.Y;
+				if (bNortheastAvailable && bSharesNortheastApproach && North > 33500.0 && East > 33500.0
+					&& FMath::Abs(North - East) < 0.38 * FMath::Min(North, East))
+				{
+					continue;
+				}
 				const double Along = FVector::DotProduct(At, Region.Axis);
 				const double Across = (At - Region.Axis * Along).Size2D();
 				// The cave is the first northern destination. Queue the much larger volcano past its approach.
@@ -198,6 +230,21 @@ void AScalebornFabRegions::UpdateStreaming()
 				ULevel* Level = Region.Streams.IsEmpty() ? nullptr : Region.Streams[0]->GetLoadedLevel();
 				if (Level)
 				{
+					if (Region.LoadRadius > 0.0)
+					{
+						for (AActor* Actor : Level->Actors)
+						{
+							AScalebornBeachSentry* Guard = Cast<AScalebornBeachSentry>(Actor);
+							if (!Guard || !Guard->ActorHasTag(TEXT("ScalebornLocationGuard")))
+								continue;
+							if (Guard->ActorHasTag(TEXT("ScalebornLocationShield")))
+								Guard->SetRole(EScalebornBeachRole::Shield);
+							else if (Guard->ActorHasTag(TEXT("ScalebornLocationArcher")))
+								Guard->SetRole(EScalebornBeachRole::Archer);
+							else if (Guard->ActorHasTag(TEXT("ScalebornLocationCharger")))
+								Guard->SetRole(EScalebornBeachRole::Charger);
+						}
+					}
 					ScalebornSiegeSites::PlaceRegion(*GetWorld(), *Level, Region.Name, Region.Placement);
 					AScalebornFabLocationDoor::PlaceRegional(*GetWorld(), *Level, Region.Name, Region.Placement);
 					ScalebornPopulation::PlaceRegion(*GetWorld(), *Level, Region.Name, Region.Placement);

@@ -31,6 +31,7 @@ private:
 		FVector Axis;
 		FTransform Placement;
 		TArray<TSoftObjectPtr<UWorld>> Maps;
+		double LoadRadius = 0.0;
 		TArray<TWeakObjectPtr<ULevelStreamingDynamic>> Streams;
 		bool bRequested = false;
 		bool bSitesPlaced = false;
