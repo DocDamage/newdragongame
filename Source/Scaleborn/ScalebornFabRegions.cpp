@@ -76,6 +76,13 @@ void AScalebornFabRegions::BeginPlay()
 			  Map(TEXT("/Game/NativeAmericanVillage/Levels/SubLevels/SL_Props")),
 			  Map(TEXT("/Game/NativeAmericanVillage/Levels/SubLevels/SL_Foliage")) } },
 	};
+	// The southeast island is authored separately from the vendor showcase levels.
+	const TCHAR* SoutheastMap = TEXT("/Game/Scaleborn/World/Locations/LV_SoutheastCoast");
+	if (FPackageName::DoesPackageExist(SoutheastMap))
+	{
+		Regions.Add({ TEXT("SoutheastCoast"), FVector::ZeroVector, FTransform(FVector(-172000, 192000, 0)),
+			{ Map(SoutheastMap) }, 126000.0 });
+	}
 	const TCHAR* NortheastMap = TEXT("/Game/Scaleborn/World/Locations/LV_NortheastReach");
 	if (FPackageName::DoesPackageExist(NortheastMap))
 	{
@@ -129,6 +136,10 @@ FString AScalebornFabRegions::GetStreamingStatus(FName Name) const
 
 void AScalebornFabRegions::UpdateStreaming()
 {
+	const bool bSoutheastAvailable = Regions.ContainsByPredicate([](const FRegion& Region)
+	{
+		return Region.Name == TEXT("SoutheastCoast");
+	});
 	const bool bNortheastAvailable = Regions.ContainsByPredicate([](const FRegion& Region)
 	{
 		return Region.Name == TEXT("NortheastReach");
@@ -137,6 +148,8 @@ void AScalebornFabRegions::UpdateStreaming()
 	{
 		const bool bDragonCave = Region.Name == TEXT("DragonCave");
 		const bool bVolcano = Region.Name == TEXT("VolcanoLand");
+		const bool bSharesSoutheastApproach = Region.Name == TEXT("MedievalKingdom")
+			|| Region.Name == TEXT("PostApocalypticDesert");
 		const bool bSharesNortheastApproach = bDragonCave || bVolcano || Region.Name == TEXT("PostApocalypticDesert");
 
 		bool bNearby = false;
@@ -158,10 +171,12 @@ void AScalebornFabRegions::UpdateStreaming()
 				}
 				// Cardinal regions overlap on the open-water diagonals.
 				// Keep their original approach rules closer to either mainland.
-				const double North = At.X;
+				const double NorthSouth = FMath::Abs(At.X);
 				const double East = At.Y;
-				if (bNortheastAvailable && bSharesNortheastApproach && North > 33500.0 && East > 33500.0
-					&& FMath::Abs(North - East) < 0.38 * FMath::Min(North, East))
+				const bool bIslandApproach = At.X > 0.0 ? bNortheastAvailable && bSharesNortheastApproach
+					: bSoutheastAvailable && bSharesSoutheastApproach;
+				if (bIslandApproach && NorthSouth > 33500.0 && East > 33500.0
+					&& FMath::Abs(NorthSouth - East) < 0.38 * FMath::Min(NorthSouth, East))
 				{
 					continue;
 				}
@@ -235,7 +250,8 @@ void AScalebornFabRegions::UpdateStreaming()
 						for (AActor* Actor : Level->Actors)
 						{
 							AScalebornBeachSentry* Guard = Cast<AScalebornBeachSentry>(Actor);
-							if (!Guard || !Guard->ActorHasTag(TEXT("ScalebornLocationGuard")))
+							if (!Guard || (!Guard->ActorHasTag(TEXT("ScalebornSoutheastGuard"))
+								&& !Guard->ActorHasTag(TEXT("ScalebornLocationGuard"))))
 								continue;
 							if (Guard->ActorHasTag(TEXT("ScalebornLocationShield")))
 								Guard->SetRole(EScalebornBeachRole::Shield);

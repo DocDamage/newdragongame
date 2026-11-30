@@ -10,6 +10,8 @@ Pirate Beach is the starting area. A wreck and a ridge each hold a boss, Atlanti
 
 Beyond the coast, the world opens into Dragon Cave, a medieval keep, a desert pass, a village approach, and the volcanic region of VolcanoLand. The Roman Volcanic Temple is an authored dungeon off VolcanoLand. Its guards defend the route to a locked inner sanctum. Dragon Cave leads to the Dwarven Citadel, and the Medieval Kingdom leads to the Elven Winter Watchtower.
 
+Far southeast of Pirate Bay, the Southeast Coast begins with a harbor landing and castle town. The Gladiator Arena sits outside town. The inland road crosses a guarded fortress and climbs to the Messenger Shrine before descending into the cursed village and cemetery. [Southeast Region plan and setup](Docs/Southeast%20Region%20Plan.md)
+
 Far northeast of Pirate Bay, Northeast Reach has a Viking harbor, a churchyard, the Bone Temple, and the Castle of Eternal Mist. Scarlett can enter two guarded dungeons, the Hidden Tomb and CryptForge. [Northeast Reach route and setup](Docs/Northeast%20Region.md)
 
 Scarlett begins with the hilt of Shattered Oath. Five shards lie behind boss encounters across the world. Collect all five to restore the sword. The [boss table](#siege-equipment-and-shattered-oath) shows which encounters guard a shard.
@@ -123,7 +125,7 @@ The catalog covers packs identified in the project, the local import pipeline, a
 | [Pirate Island](https://www.fab.com/listings/3074f764-da0c-4b18-8687-1c246fe361f4) | Pirate Beach and Pirate Bay environment assets |
 | [Atlantis Ruins](https://www.fab.com/listings/7daaf336-d19a-4510-8151-92818bb48cf6) | Ruins off Pirate Bay |
 | [Dragon Cave](https://www.fab.com/listings/a7000a7c-c5fe-45f3-b8df-3e85c576b6c1) | Cave dungeon and Demonic Spider arena |
-| [Medieval Kingdom](https://www.fab.com/listings/42d4a792-2b66-423d-9b20-84d6b2c578d8) | Existing castle town and keep, with planned reuse in the southeast |
+| [Medieval Kingdom](https://www.fab.com/listings/42d4a792-2b66-423d-9b20-84d6b2c578d8) | Existing castle town and keep, plus the Southeast Coast harbor |
 | [Native American Village](https://www.fab.com/listings/1f2589eb-6279-4991-a3c3-b593b77598f8) | Village region and Vaelith approach |
 | [Modular Post Apocalyptic Desert Environment](https://www.fab.com/listings/be5ed72e-f542-41f4-b747-bdb343eef609) | Desert region and pass |
 | [Volcano Land](https://www.fab.com/listings/16d3e88d-6e0c-44e1-9d5d-b421d3ff1ca1) | Volcanic region, temple approach, and Infernal Dragon Demon arena |
@@ -131,7 +133,7 @@ The catalog covers packs identified in the project, the local import pipeline, a
 | [Roman Volcanic Temple](https://www.fab.com/listings/5607bf58-41c0-4363-9ba2-676a4f86727c) | Playable temple dungeon |
 | [Dwarven Citadel Megapack](https://www.fab.com/listings/836bcc0d-025f-437c-bc0c-42c8b644b0eb) | Playable dungeon off Dragon Cave |
 | [Elven Winter Watchtower Environment](https://www.fab.com/listings/e93a90d1-9e74-4ca1-b757-1c08afc9469f) | Playable outpost off the Medieval Kingdom |
-| [Ancient Mountain](https://www.fab.com/listings/05571320-3950-409f-a77f-e3ee4b36b5b5), [Demonic Village](https://www.fab.com/listings/04e7146d-05a9-4be4-8b83-958f0af36b7a), [Modular Castle](https://www.fab.com/listings/826f1b55-01e2-4272-993d-ea142a264f9f), [Modular Gladiator Arena](https://www.fab.com/listings/13f7220f-0865-4cac-b80e-d1259c8a8683) | Draft [Southeast Region](Docs/Southeast%20Region%20Plan.md) |
+| [Ancient Mountain](https://www.fab.com/listings/05571320-3950-409f-a77f-e3ee4b36b5b5), [Demonic Village](https://www.fab.com/listings/04e7146d-05a9-4be4-8b83-958f0af36b7a), [Modular Castle](https://www.fab.com/listings/826f1b55-01e2-4272-993d-ea142a264f9f), [Modular Gladiator Arena](https://www.fab.com/listings/13f7220f-0865-4cac-b80e-d1259c8a8683) | Southeast Coast shrine, village, fortress, and arena |
 | [Modular Viking Village](https://www.fab.com/listings/a72879ea-577a-4125-bde8-25fdd51060cf), [The Bone Temple](https://www.fab.com/listings/6e0f1619-2a1f-4184-b61a-4b35985dc8d7), [Graveyard, Cemetery](https://www.fab.com/listings/a91e07d8-8535-4afd-9125-e8ba9ffdc71a) | Northeast Reach’s fjord village, temple terrace, and churchyard |
 | [Modular Castle & Dungeon](https://www.fab.com/listings/580d5f13-5e27-4f99-8b6b-a2223874d7cc), [Modular Cave](https://www.fab.com/listings/59d4daf0-4424-4ad0-a4b5-47e95ff840aa), [CryptForge](https://www.fab.com/listings/c298771f-fb40-4a3f-9d41-57c930e91677) | Northeast Reach’s keep, Hidden Tomb, and crypt dungeon |
 | [Modular Medieval Town, Docks](https://www.fab.com/listings/9bec871e-2d9b-4261-aa26-868d4300f81a) | Local environment asset library |
@@ -257,4 +259,4 @@ The guards and townsfolk use retargeted Bitpart fidgets, and suitable villagers 
 
 ## What’s left
 
-The [development status](Docs/Development%20Status.md) records implemented features, the scope of existing playtests, local work, and open items. The [fatal executions plan](Docs/Fatal%20Executions%20Plan.md) covers new paired finishers and their camera. The [Southeast Region plan](Docs/Southeast%20Region%20Plan.md) covers the five Fab packs for the region far southeast of Pirate Bay and is awaiting the go-ahead to build.
+The [development status](Docs/Development%20Status.md) records implemented features, the scope of existing playtests, local work, and open items. The [fatal executions plan](Docs/Fatal%20Executions%20Plan.md) covers new paired finishers and their camera. The [Southeast Region plan](Docs/Southeast%20Region%20Plan.md) records the first coast build and its remaining work.
