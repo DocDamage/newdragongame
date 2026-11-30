@@ -6,6 +6,7 @@
 #include "ScalebornFabLocationDoor.h"
 #include "ScalebornFabGameplay.h"
 #include "ScalebornHyperSite.h"
+#include "ScalebornPopulationCharacter.h"
 #include "ScalebornRiderAnimationComponent.h"
 #include "ScalebornRiderInteractable.h"
 #include "ScalebornOathShard.h"
@@ -71,6 +72,8 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 	{
 		if (const auto* Site = AScalebornHyperSite::FindNearby(*Rider)) return Site->GetUsePrompt();
 		if (const auto* Door = AScalebornFabLocationDoor::FindNearby(*Rider)) return Door->GetUsePrompt();
+		if (const auto* Resident = AScalebornPopulationCharacter::FindResident(*Rider))
+			return FString::Printf(TEXT("E / Y Interact with %s"), *Resident->GetPopulationName());
 	}
 	if (const FString Paired = GetPairedActionPrompt(); !Paired.IsEmpty()) return Paired;
 	FHitResult Wall;
@@ -133,6 +136,11 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 				return true;
 			}
 			if (auto* Door = AScalebornFabLocationDoor::FindNearby(*Rider)) return Door->Use(*Rider);
+			if (auto* Resident = AScalebornPopulationCharacter::FindResident(*Rider))
+			{
+				ShowMessage(Resident->Talk(*Rider));
+				return true;
+			}
 		}
 		return TechniqueAction == ETechniqueAction::WorldUse || TryPairedAction() || TryCover();
 	}

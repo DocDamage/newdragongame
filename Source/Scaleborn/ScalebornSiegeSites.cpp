@@ -91,9 +91,9 @@ namespace
 			int32 Exits = 0;
 			for (const FVector& Offset : {FVector(240,0,0), FVector(0,240,0), FVector(-240,0,0), FVector(0,-240,0)})
 			{
-				FVector Exit;
-				if (FindSiegeFloor(World, Floor + Offset, 100.f, Exit) && FMath::Abs(Exit.Z - Floor.Z) < 70.f
-					&& !World.OverlapBlockingTestByChannel(Exit + FVector::UpVector * (Capsule.Y + 16.f), FQuat::Identity, ECC_Pawn, Fit, Query)) ++Exits;
+				FVector ExitFloor;
+				if (FindSiegeFloor(World, Floor + Offset, 100.f, ExitFloor) && FMath::Abs(ExitFloor.Z - Floor.Z) < 70.f
+					&& !World.OverlapBlockingTestByChannel(ExitFloor + FVector::UpVector * (Capsule.Y + 16.f), FQuat::Identity, ECC_Pawn, Fit, Query)) ++Exits;
 			}
 			if (Exits < 2) continue;
 			FActorSpawnParameters Spawn;

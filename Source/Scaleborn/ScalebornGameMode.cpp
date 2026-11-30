@@ -9,6 +9,7 @@
 #include "ScalebornBeachSentry.h"
 #include "ScalebornFabLocationDoor.h"
 #include "ScalebornFabRegions.h"
+#include "ScalebornPopulation.h"
 #include "ScalebornHUD.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornPracticeTarget.h"
@@ -128,6 +129,7 @@ void AScalebornGameMode::StartPlay()
 	{
 		GetWorld()->SpawnActor<AScalebornFabRegions>();
 		ScalebornSiegeSites::PlaceBeach(*GetWorld());
+		ScalebornPopulation::PlaceRegion(*GetWorld(), *GetWorld()->PersistentLevel, TEXT("PirateBeach"));
 	}
 }
 

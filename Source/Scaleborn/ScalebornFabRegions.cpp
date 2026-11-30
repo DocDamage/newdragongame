@@ -1,5 +1,6 @@
 #include "ScalebornFabRegions.h"
 #include "ScalebornFabLocationDoor.h"
+#include "ScalebornPopulation.h"
 #include "ScalebornSiegeSites.h"
 
 #include "Algo/AllOf.h"
@@ -199,6 +200,7 @@ void AScalebornFabRegions::UpdateStreaming()
 				{
 					ScalebornSiegeSites::PlaceRegion(*GetWorld(), *Level, Region.Name, Region.Placement);
 					if (Region.Name == TEXT("VolcanoLand")) AScalebornFabLocationDoor::PlaceTemple(*GetWorld(), *Level);
+					ScalebornPopulation::PlaceRegion(*GetWorld(), *Level, Region.Name, Region.Placement);
 					Region.bSitesPlaced = true;
 				}
 			}

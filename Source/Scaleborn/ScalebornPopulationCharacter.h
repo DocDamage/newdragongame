@@ -1,0 +1,121 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "ScalebornPopulationCharacter.generated.h"
+
+class UAnimSequence;
+class UStaticMeshComponent;
+
+enum class EScalebornPopulationRole : uint8 { Resident, Animal, Quick, Heavy, Mystic };
+
+UCLASS()
+class AScalebornPopulationCharacter : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	AScalebornPopulationCharacter();
+	bool Configure(FName Id, FName Region, EScalebornPopulationRole Role, float Height, float VisualYaw,
+		const FString& Dialogue, UObject& VisualAsset);
+	static FVector2D CapsuleSize(float Height, EScalebornPopulationRole Role);
+	static void AppendAnimationDependencies(const FString& Folder, TArray<FSoftObjectPath>& Dependencies);
+	static AScalebornPopulationCharacter* FindResident(const ACharacter& Rider);
+	FString Talk(const ACharacter& Rider);
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
+	FName GetPopulationId() const { return PopulationId; }
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
+	FName GetPopulationRegion() const { return PopulationRegion; }
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
+	FString GetPopulationName() const { return DisplayName; }
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
+	float GetPopulationHealth() const { return Health; }
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
+	FName GetPopulationAction() const;
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
+	FName GetPopulationClip() const;
+
+	virtual float TakeDamage(float Damage, const FDamageEvent& Event, AController* InstigatorController, AActor* Causer) override;
+
+protected:
+	virtual void Tick(float DeltaSeconds) override;
+
+private:
+	enum class EAction : uint8
+	{
+		Idle, Walk, Run, Observe, Routine, Talk, Explain, Listen, Alert, Strike, AltStrike, FollowUp,
+		Recover, Stagger, StaggerSide, Defeated, Notice, Signal, Farewell, Startled, Stretch,
+		Guard, Threaten, PowerStrike, EvadeLeft, EvadeRight, StaggerLeft, FallBack,
+		BitpartShift, BitpartYawn, BitpartWipeBrow, BitpartScratch, BitpartStretch, BitpartWeed, BitpartDance, Count
+	};
+
+	bool IsFriendly() const;
+	bool IsStriking() const;
+	bool IsEvading() const;
+	bool IsFallingOnDefeat() const;
+	bool CanSee(const ACharacter& Target) const;
+	static const TCHAR* AnimationName(EAction State);
+	UAnimSequence* GetClip(EAction State) const;
+	float ClipDuration(EAction State, float Fallback) const;
+	void SetAction(EAction Next);
+	bool CanStep(const FVector& Direction) const;
+	void StepToward(const FVector& Point, float Speed, bool bRun = false);
+	bool StartEvade();
+	void Face(const FVector& Point, float DeltaSeconds);
+	void TickResident(ACharacter& Target, float DeltaSeconds);
+	void TickEnemy(ACharacter* Target, float DeltaSeconds);
+	void TickPose();
+	void StartStrike(EAction Strike, const ACharacter& Target);
+	void ShowStrikeMarker();
+	void ResolveStrike(ACharacter* Target);
+
+	UPROPERTY()
+	TObjectPtr<USceneComponent> VisualPivot;
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> StaticVisual;
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> StrikeMarker;
+	UPROPERTY()
+	TArray<TObjectPtr<UAnimSequence>> Clips;
+	UPROPERTY()
+	TObjectPtr<UAnimSequence> ActiveClip;
+
+	FName PopulationId;
+	FName PopulationRegion;
+	FString DisplayName;
+	FString Greeting;
+	FVector Home = FVector::ZeroVector;
+	FVector StrikePoint = FVector::ZeroVector;
+	FVector EvadeDirection = FVector::ZeroVector;
+	TArray<EAction> AmbientActions;
+	EScalebornPopulationRole Role = EScalebornPopulationRole::Resident;
+	EAction Action = EAction::Idle;
+	float Elapsed = 0.f;
+	float Phase = 0.f;
+	float Health = 0.f;
+	float AggroTime = 0.f;
+	float Radius = 0.f;
+	float Reach = 0.f;
+	float Windup = 0.f;
+	float Power = 0.f;
+	float StrikeRadius = 0.f;
+	float StrikePower = 0.f;
+	float AmbientDelay = 0.f;
+	float StartleCooldown = 0.f;
+	float TauntCooldown = 0.f;
+	int32 AttackCount = 0;
+	int32 AmbientIndex = 0;
+	uint8 ConversationStep = 0;
+	bool bResidentNoticed = false;
+	bool bPowerPrepared = false;
+	bool bEvadeNextRight = false;
+	bool bRepositionAfterRecovery = false;
+	bool bStrikeLanded = false;
+	bool bStrikeResolved = false;
+};
