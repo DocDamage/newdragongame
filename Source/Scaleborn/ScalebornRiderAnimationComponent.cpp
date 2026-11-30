@@ -120,6 +120,8 @@ UScalebornRiderAnimationComponent::UScalebornRiderAnimationComponent()
 		TEXT("/Game/Scaleborn/Rider/Fab/DA_ScarlettFabAnimations.DA_ScarlettFabAnimations")));
 	WeaponLibrary = TSoftObjectPtr<UScalebornRiderAnimationLibrary>(FSoftObjectPath(
 		TEXT("/Game/Scaleborn/Rider/Weapons/DA_ScarlettWeaponAnimations.DA_ScarlettWeaponAnimations")));
+	DualWieldLibrary = TSoftObjectPtr<UScalebornRiderAnimationLibrary>(FSoftObjectPath(
+		TEXT("/Game/Scaleborn/Rider/DualWield/DA_ScarlettDualWieldAnimations.DA_ScarlettDualWieldAnimations")));
 	ParagonLibrary = TSoftObjectPtr<UScalebornRiderAnimationLibrary>(FSoftObjectPath(
 		TEXT("/Game/Scaleborn/Rider/Fab/DA_ScarlettParagonAnimations.DA_ScarlettParagonAnimations")));
 	AcrobaticsLibrary = TSoftObjectPtr<UScalebornRiderAnimationLibrary>(FSoftObjectPath(
@@ -143,7 +145,8 @@ void UScalebornRiderAnimationComponent::BeginPlay()
 	}
 	CatalogClips = LoadedLibrary->Clips;
 	for (const UScalebornRiderAnimationLibrary* Extra : { ParagonLibrary.LoadSynchronous(), FabLibrary.LoadSynchronous(),
-		WeaponLibrary.LoadSynchronous(), AcrobaticsLibrary.LoadSynchronous(), MixamoLibrary.LoadSynchronous(), TraversalLibrary.LoadSynchronous() })
+		WeaponLibrary.LoadSynchronous(), AcrobaticsLibrary.LoadSynchronous(), MixamoLibrary.LoadSynchronous(), TraversalLibrary.LoadSynchronous(),
+		DualWieldLibrary.LoadSynchronous() })
 	{
 		if (!Extra)
 		{
@@ -298,9 +301,9 @@ void UScalebornRiderAnimationComponent::PlayTakeoffBrace(float Duration)
 	}
 }
 
-bool UScalebornRiderAnimationComponent::PlayCombatAnimation(FName ClipId, float PlayRate, bool bHoldUntilEnd)
+bool UScalebornRiderAnimationComponent::PlayCombatAnimation(FName ClipId, float PlayRate, bool bHoldUntilEnd, bool bDisableRootMotion)
 {
-	if (IsRideTransitionActive() || !PlayClip(ClipId, false, PlayRate, true, bHoldUntilEnd))
+	if (IsRideTransitionActive() || !PlayClip(ClipId, false, PlayRate, true, bHoldUntilEnd, -1.f, false, bDisableRootMotion))
 	{
 		return false;
 	}
@@ -1063,7 +1066,7 @@ FName UScalebornRiderAnimationComponent::GetAutomaticClip(float DeltaTime)
 	if (bJumping && !GroundJumpClip.IsNone() && ActiveClip == GroundJumpClip) return GroundJumpClip;
 	if (!Movement->IsFalling()) GroundJumpClip = NAME_None;
 	if (Movement->IsFalling() && (IsPlayingFallLoop() || -Movement->GetGravitySpaceZ(Movement->Velocity) >= RiderClips::FallLoopSpeed
-		|| (!bJumping && Actions && Actions->HasFirearm())))
+		|| (!bJumping && Actions && (Actions->HasFirearm() || Actions->IsDualWielding()))))
 	{
 		return Actions ? Actions->GetRiderFallAnimation() : RiderClips::FallLoop;
 	}

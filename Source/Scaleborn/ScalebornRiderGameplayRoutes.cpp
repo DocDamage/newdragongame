@@ -353,6 +353,7 @@ const TCHAR* UScalebornRiderActionComponent::GetGameplayEquipment() const
 	case EScalebornRiderWeapon::Knife: return TEXT("Knife");
 	case EScalebornRiderWeapon::Torch: return TEXT("Torch");
 	case EScalebornRiderWeapon::Pistol: return TEXT("Pistol");
+	case EScalebornRiderWeapon::ChainKnives: return TEXT("Chain knives");
 	case EScalebornRiderWeapon::Rifle: return TEXT("Rifle");
 	case EScalebornRiderWeapon::ShatteredOath: return HasRestoredOath() ? TEXT("Single blade") : TEXT("Knife");
 	case EScalebornRiderWeapon::GreatSword: return TEXT("Greatsword");
@@ -473,6 +474,7 @@ FName UScalebornRiderActionComponent::GetGameplayDodge(double Side, bool bBack) 
 {
 	using namespace ScalebornRiderRoutes;
 	const TCHAR* Key = FMath::Abs(Side) > 0.65 ? Directions[Side > 0.0 ? 2 : 6] : Directions[bBack ? 4 : 0];
+	if (IsDualWielding()) return GetDualWieldClip(*FString::Printf(TEXT("Dodge%s"), Key));
 	return GetAssignedGameplayAnimation(Role(GetGameplayEquipment(), TEXT("dodge"), Key));
 }
 
@@ -495,6 +497,7 @@ FName UScalebornRiderActionComponent::GetRiderJumpAnimation() const
 	using namespace ScalebornRiderRoutes;
 	const TCHAR* GearName = GetGameplayEquipment();
 	const bool bUnarmed = FCString::Stricmp(GearName, TEXT("Unarmed")) == 0;
+	if (IsDualWielding()) return GetDualWieldClip(Rider->GetVelocity().SizeSquared2D() > FMath::Square(250.0) ? TEXT("JumpRun") : TEXT("Jump"));
 	if (HasFirearm())
 	{
 		return GetAssignedGameplayAnimation(Role(GearName, TEXT("jump")), SelectFirearmJump(Rider->GetVelocity()));
@@ -520,6 +523,7 @@ FName UScalebornRiderActionComponent::GetRiderJumpAnimation() const
 FName UScalebornRiderActionComponent::GetRiderFallAnimation() const
 {
 	using namespace ScalebornRiderRoutes;
+	if (IsDualWielding()) return GetDualWieldClip(TEXT("Fall"));
 	const FName FirearmFall = HasFirearm() ? GetFirearmMotion(TEXT("FallLoop")) : NAME_None;
 	const FName Default = HasFirearm() ? (Animation->GetClipLength(FirearmFall) > 0.f ? FirearmFall : GetFirearmClip(TEXT("Jump_Fall_Loop"))) : EquippedWeapon == EScalebornRiderWeapon::Bow ? FName(TEXT("Mixamo/Pro_Longbow/Fall_A_Loop"))
 		: BladeStyle == EScalebornBladeStyle::Dual ? FName(TEXT("Combat/DualSword/Anim_Jump_Loop"))
@@ -531,6 +535,8 @@ FName UScalebornRiderActionComponent::GetRiderLandingAnimation(FName DefaultClip
 {
 	using namespace ScalebornRiderRoutes;
 	const TCHAR* GearName = GetGameplayEquipment();
+	if (IsDualWielding()) return GetDualWieldClip(bHardLanding ? TEXT("LandHard")
+		: (ImpactVelocity ? *ImpactVelocity : Rider->GetVelocity()).SizeSquared2D() > FMath::Square(250.0) ? TEXT("LandRun") : TEXT("Land"));
 	if (HasFirearm())
 	{
 		const FName Land = SelectFirearmJump(ImpactVelocity ? *ImpactVelocity : Rider->GetVelocity(), true, bHardLanding);
@@ -555,7 +561,7 @@ FName UScalebornRiderActionComponent::GetRiderLandingAnimation(FName DefaultClip
 
 bool UScalebornRiderActionComponent::HasGameplayGuard() const
 {
-	return HasDrawnBlades() || UsesSwordLoadout() || EquippedWeapon == EScalebornRiderWeapon::Hammer
+	return HasDrawnBlades() || UsesSwordLoadout() || UsesDaggerMoveset() || EquippedWeapon == EScalebornRiderWeapon::Hammer
 		|| EquippedWeapon == EScalebornRiderWeapon::Polearm
 		|| (EquippedWeapon == EScalebornRiderWeapon::None && !PreferRiderClip(TEXT("Mixamo/Field_Combat/Block")).IsNone());
 }
@@ -565,6 +571,13 @@ FName UScalebornRiderActionComponent::GetGameplayGuard(const TCHAR* Phase, FName
 	using namespace ScalebornRiderRoutes;
 	const bool bStart = FCString::Stricmp(Phase, TEXT("guard start")) == 0;
 	const bool bHit = FCString::Stricmp(Phase, TEXT("guard hit")) == 0;
+	if (UsesDaggerMoveset())
+	{
+		if (bStart) return GetDualWieldClip(TEXT("GuardStart"));
+		if (!bHit) return GetDualWieldClip(TEXT("GuardLoop"));
+		return GetDualWieldClip(FMath::Abs(Side) > FMath::Abs(Forward)
+			? (Side > 0.0 ? TEXT("GuardHitRight") : TEXT("GuardHitLeft")) : TEXT("GuardHit"));
+	}
 	if (EquippedWeapon == EScalebornRiderWeapon::GreatSword)
 	{
 		DefaultClip = bStart ? FName(TEXT("Mixamo/Great_Sword/Great_Sword_Blocking")) : bHit
@@ -592,12 +605,14 @@ FName UScalebornRiderActionComponent::GetGameplayGuard(const TCHAR* Phase, FName
 float UScalebornRiderActionComponent::ModifyIncomingDamage(float Damage, const AActor* Source) const
 {
 	const bool bUnarmed = EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades();
-	if ((!UsesSwordLoadout() && !bUnarmed) || !bGuardHeld || !Source || !IsOnFoot())
+	if ((!UsesSwordLoadout() && !bUnarmed && !UsesDaggerMoveset()) || !bGuardHeld || !Source || !IsOnFoot())
 	{
 		return Damage;
 	}
 	const bool bGuarding = CombatAction == ECombatAction::Guard || CombatAction == ECombatAction::GuardIntro
-		|| (CombatAction == ECombatAction::React && ActionClip == GetGameplayGuard(TEXT("guard hit"), NAME_None));
+		|| (CombatAction == ECombatAction::React && (ActionClip == GetGameplayGuard(TEXT("guard hit"), NAME_None)
+			|| (UsesDaggerMoveset() && (ActionClip == GetDualWieldClip(TEXT("GuardHitLeft"))
+				|| ActionClip == GetDualWieldClip(TEXT("GuardHitRight"))))));
 	const FVector Direction = (Source->GetActorLocation() - Rider->GetActorLocation()).GetSafeNormal2D();
 	return bGuarding && FVector::DotProduct(Direction, Rider->GetActorForwardVector()) >= 0.4
 		? Damage * (bUnarmed ? 0.68f : EquippedWeapon == EScalebornRiderWeapon::SwordShield ? 0.2f : 0.5f) : Damage;

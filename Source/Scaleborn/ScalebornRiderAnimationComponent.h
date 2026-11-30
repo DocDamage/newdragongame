@@ -56,6 +56,8 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Rider Animation")
 	TSoftObjectPtr<UScalebornRiderAnimationLibrary> WeaponLibrary;
+	UPROPERTY(EditDefaultsOnly, Category = "Scarlett|Animation")
+	TSoftObjectPtr<UScalebornRiderAnimationLibrary> DualWieldLibrary;
 
 	UPROPERTY(EditAnywhere, Category = "Scarlett|Animation")
 	TSoftObjectPtr<UScalebornRiderAnimationLibrary> AcrobaticsLibrary;
@@ -88,7 +90,7 @@ public:
 	void StopRiderAnimation();
 
 	bool TryBlendToLocomotion(float MinNormalizedTime);
-	bool PlayCombatAnimation(FName ClipId, float PlayRate, bool bHoldUntilEnd = false);
+	bool PlayCombatAnimation(FName ClipId, float PlayRate, bool bHoldUntilEnd = false, bool bDisableRootMotion = false);
 
 	UFUNCTION(BlueprintPure, Category = "Rider Animation")
 	FName GetActiveRiderAnimation() const { return ActiveClip; }

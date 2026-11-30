@@ -28,6 +28,7 @@ namespace
 		{TEXT("Mixamo/Paired_Actions/Strangling"), TEXT("Mixamo/Paired_Actions/Being_Strangled"), TEXT("E / Y Subdue sentry"), 4.2f, 92.f, false},
 		{TEXT("Mixamo/Field_Combat/Grab_And_Slam"), TEXT("Mixamo/Hit_Reactions/Sweep_Fall"), TEXT("E / Y Slam sentry"), 2.3f, 57.f, true},
 		{TEXT("Mixamo/Paired_Actions/Taken_Hostage_Villain"), TEXT("Mixamo/Paired_Actions/Taken_Hostage_Victim"), TEXT("E / Y Restrain sentry"), 1.65f, 0.f, false},
+		{TEXT("Mixamo/Paired_Actions/Flying_Shoulder_Throw"), TEXT("Mixamo/Paired_Actions/Shoulder_Throw_Victim"), TEXT("E / Y Flying throw"), 2.9f, 52.f, true},
 	};
 	const FName HoldRider(TEXT("Mixamo/Paired_Actions/Hostage_Situation_Idle_Villain"));
 	const FName HoldPartner(TEXT("Mixamo/Paired_Actions/Hostage_Situation_Idle_Hostage"));
@@ -54,10 +55,15 @@ AScalebornBeachSentry* UScalebornRiderActionComponent::FindPairedTarget(EPairedM
 			|| FVector::DotProduct(Facing, Toward) < .62) continue;
 		const bool bBehind = FVector::DotProduct(Sentry->GetActorForwardVector(), Toward) > .55;
 		if ((HasFirearm() || EquippedWeapon == EScalebornRiderWeapon::Knife) && !bBehind) continue;
-		const EPairedMove Choice = HasFirearm() ? EPairedMove::Restrain
+		EPairedMove Choice = HasFirearm() ? EPairedMove::Restrain
 			: EquippedWeapon == EScalebornRiderWeapon::Knife ? (bSneakHeld ? EPairedMove::Stealth : EPairedMove::Brutal)
 			: bBehind ? EPairedMove::Subdue : bSneakHeld ? EPairedMove::Throw
 			: Sentry->GetBeachRole() == EScalebornBeachRole::Shield ? EPairedMove::Slam : EPairedMove::Takedown;
+		if (Choice == EPairedMove::Throw && UnarmedStyle == EUnarmedStyle::Capoeira
+			&& !PreferRiderClip(PairedMoveSpecs[static_cast<int32>(EPairedMove::FlyingThrow)].ActorClip).IsNone())
+		{
+			Choice = EPairedMove::FlyingThrow;
+		}
 		const FPairedMove& Spec = PairedMoveSpecs[static_cast<int32>(Choice)];
 		if (PreferRiderClip(Spec.ActorClip).IsNone() || PreferRiderClip(Spec.PartnerClip).IsNone()) continue;
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornPairedTarget), false, Rider);

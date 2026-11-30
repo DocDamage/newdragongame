@@ -51,6 +51,7 @@ AScalebornRiderInteractable* UScalebornRiderActionComponent::FindWorldInteractio
 
 FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 {
+	if (TechniqueAction == ETechniqueAction::ChainGrapple) return GetChainGrapplePrompt();
 	if (TechniqueAction == ETechniqueAction::Cover) return TEXT("A / D Slide along cover   W Peek   E / Q Leave cover");
 	if (PushedBarrow.IsValid() && CombatAction == ECombatAction::None)
 	{
@@ -76,6 +77,7 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 			return FString::Printf(TEXT("E / Y Interact with %s"), *Resident->GetPopulationName());
 	}
 	if (const FString Paired = GetPairedActionPrompt(); !Paired.IsEmpty()) return Paired;
+	if (const FString Chain = GetChainGrapplePrompt(); !Chain.IsEmpty()) return Chain;
 	FHitResult Wall;
 	return FindCoverSurface(Wall) ? TEXT("E / Y Take cover") : FString();
 }
@@ -84,6 +86,7 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 {
 	if (TechniqueAction == ETechniqueAction::Cover) return TryCover();
 	if (TechniqueAction == ETechniqueAction::PairedAction) return TryPairedAction();
+	if (TechniqueAction == ETechniqueAction::ChainGrapple) return TryChainGrapple();
 	if (PushedBarrow.IsValid())
 	{
 		if (CombatAction == ECombatAction::None) ReleaseWheelbarrow();
@@ -142,7 +145,7 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 				return true;
 			}
 		}
-		return TechniqueAction == ETechniqueAction::WorldUse || TryPairedAction() || TryCover();
+		return TechniqueAction == ETechniqueAction::WorldUse || TryPairedAction() || TryChainGrapple() || TryCover();
 	}
 	if (Target->IsWheelbarrow()) return BeginWheelbarrow(*Target);
 	if (Target->IsCrate())

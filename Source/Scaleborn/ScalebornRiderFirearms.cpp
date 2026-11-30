@@ -7,6 +7,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/PackageName.h"
 #include "ScalebornRiderAnimationComponent.h"
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
@@ -44,6 +45,11 @@ void UScalebornRiderActionComponent::LoadAdditionalLoadoutMeshes()
 		TEXT("ObsidianFang"), TEXT("KageRyu")});
 	AddModels(GreatswordMeshes, {TEXT("AshenOath"), TEXT("Blackthorn"), TEXT("CursedGreatsword"), TEXT("VioletShadow")});
 	AddModels(ShieldMeshes, {TEXT("KrakenShield"), TEXT("KnightShield"), TEXT("RoyalShield"), TEXT("EclipseShield")});
+	ChainLinkMesh = FindLoadout(TEXT("ScarlettChainLink"));
+	if (FPackageName::DoesPackageExist(TEXT("/Game/Scaleborn/Rider/Weapons/Loadouts/ChainKnife/SM_ChainKnife")))
+	{
+		ChainKnifeMesh = FindLoadout(TEXT("ChainKnife"));
+	}
 	AddModels(KnifeModels, {TEXT("CurvedDagger")});
 	if (KnifeMesh) KnifeModels.Add(KnifeMesh);
 	AddModels(HammerModels, {TEXT("RuinbreakerHammer"), TEXT("ForgedDiscMaul")});

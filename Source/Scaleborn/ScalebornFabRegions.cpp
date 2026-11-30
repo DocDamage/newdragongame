@@ -124,9 +124,7 @@ void AScalebornFabRegions::UpdateStreaming()
 	for (FRegion& Region : Regions)
 	{
 		const bool bDragonCave = Region.Name == TEXT("DragonCave");
-		// Avoid starting two full environment loads when arriving directly at the volcano.
-		if (bDragonCave && !Region.bRequested && !IsRegionVisible(TEXT("VolcanoLand")))
-			continue;
+		const bool bVolcano = Region.Name == TEXT("VolcanoLand");
 
 		bool bNearby = false;
 		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -137,10 +135,12 @@ void AScalebornFabRegions::UpdateStreaming()
 				const FVector At = Pawn->GetActorLocation();
 				const double Along = FVector::DotProduct(At, Region.Axis);
 				const double Across = (At - Region.Axis * Along).Size2D();
-				const double Preload = bDragonCave
-					? (Region.bRequested ? 96000.0 : 114000.0)
+				// The cave is the first northern destination. Queue the much larger volcano past its approach.
+				const double Preload = bDragonCave ? (Region.bRequested ? 96000.0 : 114000.0)
+					: bVolcano ? (Region.bRequested ? 180000.0 : 202000.0)
 					: (Region.bRequested ? 17000.0 : 29000.0);
-				if (Along > Preload && Across < Along + 18000.0)
+				const bool bBeyondCave = bDragonCave && Along > (Region.bRequested ? 228000.0 : 206000.0);
+				if (Along > Preload && !bBeyondCave && Across < Along + 18000.0)
 				{
 					bNearby = true;
 					break;
@@ -199,7 +199,7 @@ void AScalebornFabRegions::UpdateStreaming()
 				if (Level)
 				{
 					ScalebornSiegeSites::PlaceRegion(*GetWorld(), *Level, Region.Name, Region.Placement);
-					if (Region.Name == TEXT("VolcanoLand")) AScalebornFabLocationDoor::PlaceTemple(*GetWorld(), *Level);
+					AScalebornFabLocationDoor::PlaceRegional(*GetWorld(), *Level, Region.Name, Region.Placement);
 					ScalebornPopulation::PlaceRegion(*GetWorld(), *Level, Region.Name, Region.Placement);
 					Region.bSitesPlaced = true;
 				}

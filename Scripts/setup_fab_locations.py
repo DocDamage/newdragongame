@@ -195,18 +195,19 @@ def temple():
     assert LEVELS.save_current_level(), "Roman Volcanic Temple"
 
 
-status = PROJECT / "Saved" / "setup_fab_locations.txt"
-try:
-    selection = os.environ.get("SCALEBORN_FAB_LOCATION", "both")
-    assert selection in {"home", "temple", "both"}, selection
-    if selection in {"home", "both"}:
-        home()
-    if selection in {"temple", "both"}:
-        temple()
-    status.write_text("PASS\n", encoding="utf-8")
-    unreal.log("SCALEBORN FAB LOCATIONS GENERATED")
-except Exception:
-    failure = traceback.format_exc()
-    status.write_text(failure, encoding="utf-8")
-    unreal.log_error(failure)
-    raise
+if __name__ == "__main__":
+    status = PROJECT / "Saved" / "setup_fab_locations.txt"
+    try:
+        selection = os.environ.get("SCALEBORN_FAB_LOCATION", "both")
+        assert selection in {"home", "temple", "both"}, selection
+        if selection in {"home", "both"}:
+            home()
+        if selection in {"temple", "both"}:
+            temple()
+        status.write_text("PASS\n", encoding="utf-8")
+        unreal.log("SCALEBORN FAB LOCATIONS GENERATED")
+    except Exception:
+        failure = traceback.format_exc()
+        status.write_text(failure, encoding="utf-8")
+        unreal.log_error(failure)
+        raise

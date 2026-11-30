@@ -203,7 +203,14 @@ void UScalebornRiderActionComponent::ToggleWeapon(EScalebornRiderWeapon Weapon)
 	{
 		return;
 	}
-	if ((Weapon == EScalebornRiderWeapon::Pistol || Weapon == EScalebornRiderWeapon::Rifle) && !IsOnFoot()) return;
+	const bool bDualWield = Weapon == EScalebornRiderWeapon::ChainKnives;
+	if ((bDualWield || Weapon == EScalebornRiderWeapon::Pistol || Weapon == EScalebornRiderWeapon::Rifle) && !IsOnFoot()) return;
+	if (bDualWield && (CombatAction != ECombatAction::None || !ChainLinkMesh)) return;
+	if (bDualWield && Animation->GetClipLength(TEXT("DualWield/ChainKnives/Equip")) <= 0.f)
+	{
+		ShowMessage(TEXT("Scarlett's chain-knife animations need to be baked."));
+		return;
+	}
 	if (Weapon == EScalebornRiderWeapon::Torch && CombatAction != ECombatAction::None)
 	{
 		if (EquippedWeapon != Weapon || (CombatAction != ECombatAction::EquipmentDraw && CombatAction != ECombatAction::React)) return;
@@ -227,13 +234,18 @@ void UScalebornRiderActionComponent::ToggleWeapon(EScalebornRiderWeapon Weapon)
 		}
 	}
 	if ((Weapon == EScalebornRiderWeapon::Pistol || Weapon == EScalebornRiderWeapon::Rifle) && CombatAction != ECombatAction::None) return;
-	if (QueueWeaponCombo(Next))
+	if (!bDualWield && QueueWeaponCombo(Next))
 	{
 		return;
 	}
 	EndBowAction();
 	if (CombatAction == ECombatAction::None)
 	{
+		if (bDualWield && Weapon == EquippedWeapon)
+		{
+			const FName Stow = GetDualWieldClip(TEXT("Stow"));
+			if (BeginCombat(ECombatAction::EquipmentStow, Stow, false, 1.f, true)) return;
+		}
 		if (IsOnFoot() && Weapon == EScalebornRiderWeapon::Hammer && EquippedWeapon == Weapon
 			&& BeginCombat(ECombatAction::Stow, HammerHolsterClip, false, 2.6f))
 		{
@@ -252,6 +264,12 @@ void UScalebornRiderActionComponent::ToggleWeapon(EScalebornRiderWeapon Weapon)
 			return;
 		}
 		SetEquippedWeapon(Weapon == EquippedWeapon ? EScalebornRiderWeapon::None : Weapon);
+		if (bDualWield && EquippedWeapon == Weapon)
+		{
+			const FName Draw = GetDualWieldClip(TEXT("Equip"));
+			BeginCombat(ECombatAction::EquipmentDraw, Draw, false, 1.f, true);
+			return;
+		}
 		if (HasFirearm() && IsOnFoot())
 		{
 			const FName Default = GetFirearmClip(TEXT("Equip"));
@@ -306,7 +324,8 @@ void UScalebornRiderActionComponent::CycleWeaponModel(bool bReverse)
 		BowModel = (BowModel + 1) % BowMeshes.Num();
 		SetEquippedWeapon(EquippedWeapon);
 	}
-	else if (EquippedWeapon == EScalebornRiderWeapon::Knife && !KnifeModels.IsEmpty())
+	else if ((EquippedWeapon == EScalebornRiderWeapon::Knife
+		|| (EquippedWeapon == EScalebornRiderWeapon::ChainKnives && !ChainKnifeMesh)) && !KnifeModels.IsEmpty())
 	{
 		KnifeModelIndex = (KnifeModelIndex + (bReverse ? KnifeModels.Num() - 1 : 1)) % KnifeModels.Num();
 		SetEquippedWeapon(EquippedWeapon);
@@ -351,6 +370,13 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 	case EScalebornRiderWeapon::Bow: Model = BowMeshes[BowModel]; break;
 	case EScalebornRiderWeapon::Polearm: Model = PolearmMeshes[PolearmModel]; break;
 	case EScalebornRiderWeapon::Hammer: Model = HammerModels.IsValidIndex(HammerModelIndex) ? HammerModels[HammerModelIndex].Get() : HammerMesh.Get(); break;
+	case EScalebornRiderWeapon::ChainKnives:
+		if (ChainKnifeMesh)
+		{
+			Model = ChainKnifeMesh;
+			break;
+		}
+		[[fallthrough]];
 	case EScalebornRiderWeapon::Knife: Model = KnifeModels.IsValidIndex(KnifeModelIndex) ? KnifeModels[KnifeModelIndex].Get() : KnifeMesh.Get(); break;
 	case EScalebornRiderWeapon::ShatteredOath: Model = HasRestoredOath() && RestoredOathMesh ? RestoredOathMesh.Get() : OathHiltMesh.Get(); break;
 	case EScalebornRiderWeapon::Torch: Model = TorchMesh; break;
@@ -439,8 +465,12 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 			HeldWeapon->SetCustomPrimitiveDataVector4(BowLimbFlexDataIndex, FVector4(0, 0, 0, 0));
 			const FVector Shaft(0.075f, -0.057f, 0.996f);
 			const FQuat Rotation = FRotationMatrix::MakeFromZX(Shaft, FVector(-0.689f, 0.189f, -0.700f)).ToQuat();
-			const double Bottom = Model->GetBoundingBox().Min.Z;
-			const FVector Grip(0.f, 0.f, Weapon == EScalebornRiderWeapon::Knife ? Bottom + 8.0 : FMath::Max(25.0, Bottom + 35.0));
+			const FBox Bounds = Model->GetBoundingBox();
+			const double Bottom = Bounds.Min.Z;
+			const bool bImportedChainKnife = Weapon == EScalebornRiderWeapon::ChainKnives && Model == ChainKnifeMesh;
+			const double GripHeight = bImportedChainKnife ? Bottom + Bounds.GetSize().Z * .219
+				: (Weapon == EScalebornRiderWeapon::Knife || UsesDaggerMoveset()) ? Bottom + 8.0 : FMath::Max(25.0, Bottom + 35.0);
+			const FVector Grip(0.f, 0.f, GripHeight);
 			HeldWeapon->SetRelativeTransform(FTransform(Rotation, RightGrip - Rotation.RotateVector(Grip)));
 		}
 	}
@@ -448,6 +478,7 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 	{
 		HeldWeapon->SetVisibility(Model != nullptr);
 	}
+	UpdateOffHandWeapon();
 	SetTorchLit(Weapon == EScalebornRiderWeapon::Torch);
 	if (EquippedShield)
 	{

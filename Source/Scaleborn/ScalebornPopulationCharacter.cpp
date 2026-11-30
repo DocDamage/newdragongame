@@ -20,6 +20,11 @@ namespace
 {
 	using ERole = EScalebornPopulationRole;
 	const FName Damageable(TEXT("ScalebornDamageable"));
+	const TCHAR* const ChainReactionNames[] = {
+		TEXT("A_GatherChainPull"), TEXT("A_GatherChainHold"), TEXT("A_GatherChainSlam"),
+		TEXT("A_GatherChainThrow"), TEXT("A_GatherChainRelease")
+	};
+	static_assert(UE_ARRAY_COUNT(ChainReactionNames) == static_cast<int32>(EScalebornChainReaction::Count));
 
 	UAnimSequence* LoadPopulationClip(const FString& Folder, const TCHAR* Name, const USkeletalMesh& Mesh)
 	{
@@ -106,6 +111,40 @@ void AScalebornPopulationCharacter::AppendAnimationDependencies(const FString& F
 		Add(AnimationName(static_cast<EAction>(Index)));
 	Add(TEXT("A_Walking"));
 	Add(TEXT("A_GatherTalk"));
+	for (const TCHAR* Name : ChainReactionNames) Add(Name);
+}
+
+bool AScalebornPopulationCharacter::CanJoinChainGrapple() const
+{
+	return !IsFriendly() && CanBeDamaged() && Health > 0.f && !ChainRider.IsValid()
+		&& ChainClips.Num() == UE_ARRAY_COUNT(ChainReactionNames)
+		&& !ChainClips.ContainsByPredicate([](const auto& Clip) { return !Clip; })
+		&& GetCharacterMovement()->IsMovingOnGround();
+}
+
+bool AScalebornPopulationCharacter::PlayChainReaction(ACharacter& Rider, EScalebornChainReaction Reaction, float Duration, bool bLoop)
+{
+	const int32 Index = static_cast<int32>(Reaction);
+	if ((!IsChainGrappledBy(Rider) && !CanJoinChainGrapple()) || !ChainClips.IsValidIndex(Index)
+		|| !ChainClips[Index] || Duration <= 0.f) return false;
+	ChainRider = &Rider;
+	if (StrikeMarker) StrikeMarker->SetVisibility(false);
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+	VisualPivot->SetRelativeLocationAndRotation(FVector(0, 0, -GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), FRotator::ZeroRotator);
+	ActiveClip = ChainClips[Index];
+	GetMesh()->PlayAnimation(ActiveClip, bLoop);
+	GetMesh()->SetPlayRate(ActiveClip->GetPlayLength() / Duration);
+	return true;
+}
+
+void AScalebornPopulationCharacter::EndChainReaction()
+{
+	if (!ChainRider.IsValid() && !ChainRider.IsStale()) return;
+	ChainRider.Reset();
+	if (Health <= 0.f) return;
+	GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	SetAction(EAction::Recover);
 }
 
 UAnimSequence* AScalebornPopulationCharacter::GetClip(EAction State) const
@@ -156,6 +195,9 @@ bool AScalebornPopulationCharacter::Configure(FName Id, FName Region, ERole NewR
 		Clips.SetNum(static_cast<int32>(EAction::Count));
 		for (int32 Index = 0; Index < Clips.Num(); ++Index)
 			Clips[Index] = LoadPopulationClip(Folder, AnimationName(static_cast<EAction>(Index)), *SkeletalAsset);
+		ChainClips.Reset();
+		if (!IsFriendly() && Height <= 245.f)
+			for (const TCHAR* Name : ChainReactionNames) ChainClips.Add(LoadPopulationClip(Folder, Name, *SkeletalAsset));
 		if (UAnimSequence* VendorWalk = LoadPopulationClip(Folder, TEXT("A_Walking"), *SkeletalAsset))
 			Clips[static_cast<int32>(EAction::Walk)] = VendorWalk;
 		if (!GetClip(EAction::Talk))
@@ -582,6 +624,8 @@ void AScalebornPopulationCharacter::TickPose()
 void AScalebornPopulationCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (ChainRider.IsValid()) return;
+	if (ChainRider.IsStale()) EndChainReaction();
 	Elapsed += DeltaSeconds;
 	Phase += DeltaSeconds;
 	AggroTime = FMath::Max(0.f, AggroTime - DeltaSeconds);
@@ -610,6 +654,7 @@ float AScalebornPopulationCharacter::TakeDamage(float Damage, const FDamageEvent
 	if (IsFriendly() || Health <= 0.f || Damage <= 0.f) return 0.f;
 	const float Taken = Super::TakeDamage(Damage, Event, InstigatorController, Causer);
 	if (Taken <= 0.f) return 0.f;
+	EndChainReaction();
 	Health = FMath::Max(0.f, Health - Taken);
 	AggroTime = 3.5f;
 	bPowerPrepared = false;

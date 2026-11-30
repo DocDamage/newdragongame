@@ -18,7 +18,7 @@ class AScalebornFabLocationDoor : public AActor
 public:
 	AScalebornFabLocationDoor();
 	static void PlaceHome(UWorld& World, const ACharacter& Rider);
-	static void PlaceTemple(UWorld& World, ULevel& Region);
+	static void PlaceRegional(UWorld& World, ULevel& Region, FName RegionName, const FTransform& Placement);
 	static AScalebornFabLocationDoor* FindNearby(const ACharacter& Rider);
 	FString GetUsePrompt() const;
 	bool Use(ACharacter& Rider);
@@ -27,7 +27,10 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-	enum class ELocation : uint8 { Home, Temple };
+	enum class ELocation : uint8 { Home, Temple, Citadel, Watchtower };
+	struct FSite;
+	static const FSite& GetSite(ELocation Location);
+	static void PlaceTemple(UWorld& World, ULevel& Region);
 	static bool Place(UWorld& World, ULevel* Level, ELocation Location, FVector Near, const FVector& Toward);
 	bool CanUse(const ACharacter& Rider) const;
 	bool GoInside(ACharacter& Rider) const;
@@ -36,18 +39,18 @@ private:
 	UFUNCTION()
 	void OnInteriorShown();
 	void OnInteriorTimeout();
-	void UpdateTempleSeal();
+	void UpdateEncounterGate();
 
 	TWeakObjectPtr<ULevelStreamingDynamic> Interior;
 	TWeakObjectPtr<ACharacter> WaitingRider;
 	TWeakObjectPtr<AScalebornFabLocationDoor> ExteriorDoor;
 	TWeakObjectPtr<AActor> InteriorArrival;
-	TWeakObjectPtr<AActor> TempleSeal;
+	TWeakObjectPtr<AActor> EncounterGate;
 	TWeakObjectPtr<AScalebornHyperSite> TempleLock;
-	TArray<TWeakObjectPtr<AScalebornBeachSentry>> TempleGuards;
+	TArray<TWeakObjectPtr<AScalebornBeachSentry>> EncounterGuards;
 	FTransform ExteriorArrival;
 	FTimerHandle LoadTimeout;
-	FTimerHandle TempleGuardWatch;
+	FTimerHandle EncounterWatch;
 	ELocation Location = ELocation::Home;
 	bool bExit = false;
 };

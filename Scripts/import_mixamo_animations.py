@@ -34,9 +34,11 @@ def slug(name):
 
 def loose_group(stem):
     name = stem.lower()
+    if "stairs" in name:
+        return "Stairs"
     if "torch" in name:
         return "Torch"
-    if any(word in name for word in ("hang", "braced", "shimmy", "ledge")):
+    if any(word in name for word in ("hang", "braced", "shimmy", "ledge")) or name == "climbing down":
         return "Climbing"
     if any(word in name for word in ("swing", "wall crash")):
         return "Swinging"
@@ -50,12 +52,15 @@ def loose_group(stem):
         return "Paired Actions"
     if any(word in name for word in ("pick fruit", "picking up", "lifting object", "placement", "reaching down")):
         return "Field Work"
-    if name.startswith("dodging") or name in ("pivot", "front flip", "jump over", "jumping over into combat", "vault over box", "flying"):
+    if name.startswith("dodging") or name.endswith("side step") or name in (
+        "pivot", "front flip", "jump over", "jumping over into combat", "vault over box", "flying"
+    ):
         return "Field Movement"
     if name in ("being electrocuted", "taking punch", "big body blow", "getting thrown", "sweep fall", "getting up", "stand up", "wobbling"):
         return "Hit Reactions"
     if name in ("block", "cross punch", "hook punch", "kicking", "leg sweep", "double dagger stab",
-                "stable sword inward slash", "grab and slam", "fireball", "grab and put back rifle", "unarmed equip over shoulder"):
+                "stable sword inward slash", "grab and slam", "fireball", "casting spell", "boxing walking",
+                "grab and put back rifle", "unarmed equip over shoulder"):
         return "Field Combat"
     return "Actions"
 

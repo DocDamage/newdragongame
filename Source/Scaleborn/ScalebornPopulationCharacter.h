@@ -8,6 +8,7 @@ class UAnimSequence;
 class UStaticMeshComponent;
 
 enum class EScalebornPopulationRole : uint8 { Resident, Animal, Quick, Heavy, Mystic };
+enum class EScalebornChainReaction : uint8 { Pull, Hold, Slam, Throw, Release, Count };
 
 UCLASS()
 class AScalebornPopulationCharacter : public ACharacter
@@ -22,6 +23,10 @@ public:
 	static void AppendAnimationDependencies(const FString& Folder, TArray<FSoftObjectPath>& Dependencies);
 	static AScalebornPopulationCharacter* FindResident(const ACharacter& Rider);
 	FString Talk(const ACharacter& Rider);
+	bool CanJoinChainGrapple() const;
+	bool IsChainGrappledBy(const ACharacter& Rider) const { return ChainRider.Get() == &Rider; }
+	bool PlayChainReaction(ACharacter& Rider, EScalebornChainReaction Reaction, float Duration, bool bLoop);
+	void EndChainReaction();
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
 	FName GetPopulationId() const { return PopulationId; }
@@ -84,7 +89,10 @@ private:
 	UPROPERTY()
 	TArray<TObjectPtr<UAnimSequence>> Clips;
 	UPROPERTY()
+	TArray<TObjectPtr<UAnimSequence>> ChainClips;
+	UPROPERTY()
 	TObjectPtr<UAnimSequence> ActiveClip;
+	TWeakObjectPtr<ACharacter> ChainRider;
 
 	FName PopulationId;
 	FName PopulationRegion;

@@ -52,6 +52,7 @@ void AScalebornPlayerController::BeginPlay()
 			     "1 Spear / staff   0 Hammer   - Knife   = Greatsword   ] Sword and shield   L Torch\n"
 			     "Caps Lock Change spear grip   Hammer 4 selects move   Shift+4 changes hammer\n"
 			     ", Pistol   . Rifle   R Reload   4 Change sword   Shift+4 Change shield\n"
+			     "Shift+Backslash Chain knives   E Chain grab\n"
 			     "/ Staff   - Dagger/knife   O Shattered Oath\n"
 			     "Spear / blades: F8 animation group   F9 animation   Shift reverses   LMB play\n"
 			     "Ctrl+F8 Mixamo group   Ctrl+F9 Mixamo animation   Shift reverses   F10 play / stop\n"
@@ -131,6 +132,11 @@ void AScalebornPlayerController::SetupInputComponent()
 	BindHeld(EKeys::Slash, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleStaff(); }, false);
 	BindHeld(EKeys::O, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::ShatteredOath); }, false);
 	BindHeld(EKeys::Comma, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Pistol); }, false);
+	BindHeld(EKeys::Backslash, [this](UScalebornRiderActionComponent& Actions, bool)
+	{
+		if (IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift))
+			Actions.ToggleWeapon(EScalebornRiderWeapon::ChainKnives);
+	}, false);
 	BindHeld(EKeys::Period, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Rifle); }, false);
 	BindHeld(EKeys::CapsLock, [this](UScalebornRiderActionComponent& Actions, bool)
 	{
@@ -155,9 +161,14 @@ void AScalebornPlayerController::SetupInputComponent()
 	BindHeld(EKeys::LeftControl, &UScalebornRiderActionComponent::SetSneaking, true);
 	BindHeld(EKeys::LeftShift, &UScalebornRiderActionComponent::SetSprinting, true);
 	BindHeld(EKeys::RightShift, &UScalebornRiderActionComponent::SetSkipping, true);
+	BindHeld(EKeys::M, [](UScalebornRiderActionComponent& Actions, bool) { Actions.CycleUnarmedStyle(); }, false);
 	BindHeld(EKeys::X, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleCrawl(); }, false);
 	const auto Traverse = [](UScalebornRiderActionComponent& Actions, bool) { Actions.TryTraversal(); };
-	BindHeld(EKeys::Z, Traverse, false);
+	BindHeld(EKeys::Z, [this, Traverse](UScalebornRiderActionComponent& Actions, bool bHeld)
+	{
+		if (IsInputKeyDown(EKeys::LeftControl) && Actions.TryClimbDown()) return;
+		Traverse(Actions, bHeld);
+	}, false);
 	BindHeld(EKeys::Gamepad_LeftThumbstick, Traverse, false);
 	const auto BindTechnique = [&BindHeld](FKey Key, EScalebornRiderTechnique Technique, bool bBindRelease = false)
 	{

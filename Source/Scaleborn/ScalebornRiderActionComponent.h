@@ -17,6 +17,7 @@ class USkeletalMesh;
 class USkeletalMeshComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
+class UInstancedStaticMeshComponent;
 class UScalebornRiderAnimationComponent;
 class UScalebornDragonActionComponent;
 struct FScalebornCombatMove
@@ -46,7 +47,7 @@ enum class EScalebornBladeStyle : uint8
 UENUM(BlueprintType)
 enum class EScalebornRiderWeapon : uint8
 {
-	None, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, Torch, Pistol, Rifle, ShatteredOath
+	None, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, Torch, Pistol, Rifle, ShatteredOath, DualPistols, DualDaggers, Shuriken, ChainKnives
 };
 
 UENUM(BlueprintType)
@@ -117,6 +118,7 @@ public:
 	FName ResolveGameplayAnimation(FName DefaultClip) const;
 	FName GetAssignedGameplayAnimation(FName GameplayRole, FName DefaultClip = NAME_None) const;
 	bool HasFirearm() const;
+	bool IsDualWielding() const;
 	FName GetRiderJumpAnimation() const;
 	FName GetRiderFallAnimation() const;
 	FName GetRiderLandingAnimation(FName DefaultClip = NAME_None, const FVector* ImpactVelocity = nullptr, bool bHardLanding = false) const;
@@ -141,9 +143,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Scarlett|Traversal")
 	void SetSprinting(bool bHeld);
 	void SetSkipping(bool bHeld) { bSkipHeld = bHeld; }
+	void CycleUnarmedStyle();
 
 	UFUNCTION(BlueprintCallable, Category = "Scarlett|Traversal")
 	bool TryTraversal();
+	bool TryClimbDown();
 	bool TryTraversalJump();
 	bool TryTraversalDrop();
 	FString GetTraversalPrompt() const;
@@ -204,7 +208,7 @@ private:
 	{
 		None, BackEvade, Stagger, Dive, GroundCast, HoverCast, Sword, Grapple, Recall, Emote, ShieldDive, Traversal,
 		Portal, Ward, Distraction, PlantSword, Shadowstrike, AirBrake, Knockdown, RopeSwing, WorldUse,
-		Cover, PairedAction
+		Cover, PairedAction, ChainGrapple
 	};
 	enum class EAttackDirection : uint8 { Neutral, Forward, Side, Back };
 	enum class EComboWeapon : uint8 { Unarmed, Blades, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, ShatteredOath };
@@ -217,6 +221,7 @@ private:
 		bool bHeavy = false;
 		EAttackDirection Direction = EAttackDirection::Neutral;
 		FVector Facing = FVector::ZeroVector;
+		bool bLeft = false;
 	};
 
 	bool IsOnFoot() const;
@@ -226,7 +231,28 @@ private:
 	bool IsAirborne() const;
 	bool CanUseActions() const;
 	bool BeginAttack(const FAttackRequest& Request, bool bContinue);
-	bool BeginStrike(const FScalebornCombatMove& Move, int32 Index, const FVector& Facing);
+	bool UsesDaggerMoveset() const;
+	bool CanDaggerRiposte() const;
+	void UpdateThrownWeaponProps();
+	FTransform GetChainKnifeTransform(bool bLeft, float Progress) const;
+	bool BeginChainKnifeStrike(const FAttackRequest& Request, int32 Index, const FVector& Facing);
+	enum class EChainGrapple : uint8 { Cast, Miss, Pull, Hold, Slam, Throw, Release };
+	ACharacter* FindChainGrappleTarget() const;
+	bool CanReachChainTarget(const ACharacter& Target) const;
+	bool TryChainGrapple();
+	FString GetChainGrapplePrompt() const;
+	bool StartChainGrappleStage(EChainGrapple Stage, float ThrowSide = 0.f);
+	void QueueChainGrappleFinisher(bool bThrow, float ThrowSide);
+	void TickChainGrapple(float Progress);
+	void FinishChainGrapple(float Damage);
+	void ClearChainGrapple();
+	TOptional<FVector> GetChainGrappleBladeGoal(float Progress) const;
+	bool BeginDualDaggerStrike(const FAttackRequest& Request, int32 Index);
+	void TickDualDaggerStrike(float Progress);
+	bool TickDualWieldLocomotion(const FVector& Input, float LookYaw, float DeltaTime);
+	FName GetDualWieldClip(const TCHAR* Name) const;
+	void UpdateOffHandWeapon();
+	bool BeginStrike(const FScalebornCombatMove& Move, int32 Index, const FVector& Facing, bool bDisableRootMotion = false);
 	bool BeginAssignedStrike(bool bKick, const FVector& Facing);
 	bool IsMovingBladeStrike() const;
 	bool BeginCombat(ECombatAction Action, FName Clip, bool bLoop = false, float PlayRate = 1.f, bool bDisableRootMotion = false);
@@ -235,6 +261,11 @@ private:
 	bool BeginWeaponCombo(EComboWeapon Weapon);
 	bool BeginEvade(const FVector& Input);
 	bool BeginAcrobaticEvade(const FVector2D& Stick, bool bAcrobatics, bool bSideSkip);
+	bool BeginUnarmedStyleEvade(const FVector2D& Stick, bool bAcrobatics, bool bSideSkip);
+	bool BeginCapoeiraStrike(const FAttackRequest& Request, int32 Index);
+	bool PlayCapoeiraRoutine();
+	bool TickUnarmedStyleLocomotion(const FVector& Input, float LookYaw, float DeltaTime);
+	bool HasUnarmedStyle() const;
 	FName PreferRiderClip(FName Preferred, FName Fallback = NAME_None) const;
 	void ClearCombo();
 	void TickCombat(float DeltaTime);
@@ -258,7 +289,7 @@ private:
 	bool FindCoverSurface(FHitResult& Hit) const;
 	bool TryCover();
 	void TickFieldCover(float DeltaTime, float Progress);
-	enum class EPairedMove : uint8 { Takedown, Throw, Stealth, Brutal, Subdue, Slam, Restrain, Count };
+	enum class EPairedMove : uint8 { Takedown, Throw, Stealth, Brutal, Subdue, Slam, Restrain, FlyingThrow, Count };
 	AScalebornBeachSentry* FindPairedTarget(EPairedMove& Move) const;
 	FString GetPairedActionPrompt() const;
 	bool TryPairedAction();
@@ -289,6 +320,10 @@ private:
 	void CaptureRoost();
 	void ApplyAreaImpact(const FVector& Center, float Radius, float Damage);
 	bool TickParagonLocomotion(float DeltaTime);
+	bool TickStairLocomotion(const FVector& Input, float LookYaw, float DeltaTime);
+	TOptional<FVector> PreviousStairPosition;
+	FVector PreviousStairInput = FVector::ZeroVector;
+	int32 StairDirection = 0;
 	bool TickGameplayLocomotion(const FVector& Input, float LookYaw, float DeltaTime);
 	FName GetGameplayBowAim() const;
 	bool IsPlayingNonLocomotion() const;
@@ -304,7 +339,7 @@ private:
 	void SetParagonMovement(float Speed, bool bFaceCamera, float LookYaw, float DeltaTime);
 	void StopParagonLocomotion(bool bRestoreMovement = true);
 	bool BeginDiveLanding(const FHitResult& Hit);
-	bool ApplyAttackImpact(bool bMounted);
+	bool ApplyAttackImpact(bool bMounted, const UStaticMeshComponent* Blade = nullptr, bool bDownward = false, float Progress = 0.f);
 	void SetBladeStyle(EScalebornBladeStyle Style);
 	void LoadWeaponMeshes();
 	void LoadAdditionalLoadoutMeshes();
@@ -425,6 +460,16 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> HeldWeapon;
 	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> OffHandWeapon;
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> ChainLinks;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> ChainLinkMesh;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> ChainKnifeMesh;
+	FTransform RightChainGrip;
+	FTransform LeftChainGrip;
+	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> UpperBowstring;
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> LowerBowstring;
@@ -482,6 +527,20 @@ private:
 	int32 GreatswordModel = 0;
 	int32 ShieldModel = 0;
 	int32 PistolRounds = 6;
+	uint8 DaggerHands = 0;
+	uint8 DaggerHits = 0;
+	float DaggerFollowImpact = .58f;
+	struct FChainKnifeTrajectory
+	{
+		float WindupYaw = -68.f;
+		float FollowYaw = 64.f;
+		float Pitch = -4.f;
+		float PitchTravel = 0.f;
+	};
+	FChainKnifeTrajectory ChainKnifeTrajectory;
+	bool bDaggerLeadLeft = false;
+	bool bDaggerDownward = false;
+	FVector EvadeTravel = FVector::ZeroVector;
 	int32 RifleRounds = 5;
 	int32 PistolReserve = 30;
 	int32 RifleReserve = 25;
@@ -556,6 +615,9 @@ private:
 	bool bSneakHeld = false;
 	bool bSprintHeld = false;
 	bool bSkipHeld = false;
+	enum class EUnarmedStyle : uint8 { Default, Boxing, Capoeira };
+	EUnarmedStyle UnarmedStyle = EUnarmedStyle::Default;
+	int32 CapoeiraRoutine = 0;
 	bool bRunLikeHellHeld = false;
 	double LastSprintPressTime = -10.0;
 	ETechniqueAction TechniqueAction = ETechniqueAction::None;
@@ -580,6 +642,12 @@ private:
 	TWeakObjectPtr<UPrimitiveComponent> CoverWall;
 	FVector CoverNormal = FVector::ZeroVector;
 	TWeakObjectPtr<AScalebornBeachSentry> PairedTarget;
+	TWeakObjectPtr<ACharacter> ChainGrappleTarget;
+	EChainGrapple ChainGrappleStage = EChainGrapple::Cast;
+	TOptional<EChainGrapple> QueuedChainFinisher;
+	FVector ChainTravelOrigin = FVector::ZeroVector;
+	FVector ChainTravelEnd = FVector::ZeroVector;
+	float ChainThrowSide = 0.f;
 	EPairedMove PairedMove = EPairedMove::Takedown;
 	TWeakObjectPtr<AScalebornRiderInteractable> PushedBarrow;
 	FVector PreviousBarrowPusherSpot = FVector::ZeroVector;

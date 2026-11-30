@@ -237,17 +237,115 @@ def run():
         source.destroy_actor()
         return {"frontal_reaction": True, "knockdown_and_get_up": True}
 
+    def new_motions():
+        yield from reset()
+        yield from tap("M")
+        player.simulate_key("W", True)
+        try:
+            yield from watch("Boxing_Walking")
+        finally:
+            player.simulate_key("W", False)
+        steps = []
+        for key, side in (("A", "Left"), ("D", "Right")):
+            for modifier, length in (("LeftControl", "Short"), (None, "Medium"), ("LeftShift", "Long")):
+                motion = f"{length}_{side}_Side_Step"
+                player.simulate_key(key, True)
+                if modifier:
+                    player.simulate_key(modifier, True)
+                try:
+                    yield from frames(4)
+                    yield from tap("Q")
+                    yield from watch(motion)
+                finally:
+                    player.simulate_key(key, False)
+                    if modifier:
+                        player.simulate_key(modifier, False)
+                yield from finished(motion)
+                yield from frames(7)
+                steps.append(motion)
+
+        yield from reset()
+        yield from tap("M")
+        yield from watch("Ginga_Variation_1")
+        target = spawn(unreal.ScalebornPracticeTarget, rider.get_actor_location() + unreal.Vector(107, 0, -half))
+        yield from tap("LeftMouseButton")
+        yield from watch("Martelo_2")
+        yield from until(lambda: target.hits > 0, "Capoeira kick did not damage the target")
+        yield from finished("Martelo_2")
+        target.destroy_actor()
+        yield from tap("Nine")
+        yield from watch("Capoeira")
+        yield from tap("Q")
+        yield from finished("Capoeira")
+        yield from reset()
+        sentry = spawn(unreal.ScalebornBeachSentry, rider.get_actor_location() + unreal.Vector(153, 0, 2))
+        sentry.set_actor_tick_enabled(False)
+        sentry_move = sentry.get_component_by_class(unreal.CharacterMovementComponent)
+        yield from until(sentry_move.is_moving_on_ground, "Throw partner missed the platform")
+        sentry.set_actor_rotation(unreal.Rotator(yaw=180), True)
+        before = sentry.get_health()
+        player.simulate_key("LeftControl", True)
+        try:
+            yield from until(lambda: "Flying throw" in player.get_traversal_prompt(), player.get_traversal_prompt(), 5)
+            yield from tap("E")
+            yield from watch("Flying_Shoulder_Throw")
+            assert str(sentry.get_active_animation()).endswith("/Shoulder_Throw_Victim")
+        finally:
+            player.simulate_key("LeftControl", False)
+        yield from until(lambda: sentry.get_health() < before, "Flying throw ended without damage")
+        throw_damage = round(before - sentry.get_health())
+        sentry.destroy_actor()
+        yield from frames(14)
+        yield from tap("M")
+
+        yield from reset()
+        player.simulate_key("LeftControl", True)
+        try:
+            yield from frames(4)
+            yield from tap("G")
+            yield from watch("Casting_Spell")
+        finally:
+            player.simulate_key("LeftControl", False)
+        yield from tap("Q")
+        yield from finished("Casting_Spell")
+
+        yield from reset()
+        at = rider.get_actor_location()
+        ledge = spawn(unreal.StaticMeshActor, at + unreal.Vector(-103, 0, 86 - half))
+        part = ledge.static_mesh_component
+        part.set_mobility(unreal.ComponentMobility.MOVABLE)
+        part.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Cube"))
+        part.set_collision_profile_name("BlockAll")
+        ledge.set_actor_scale3d(unreal.Vector(3.6, 4, 1.72))
+        rider.set_actor_location(at + unreal.Vector(0, 0, 179), False, True)
+        movement.set_movement_mode(unreal.MovementMode.MOVE_FALLING)
+        yield from until(movement.is_moving_on_ground, "Scarlett missed the upper ledge")
+        yield from frames(14)
+        player.simulate_key("LeftControl", True)
+        try:
+            yield from frames(4)
+            yield from tap("Z")
+            yield from watch("Climbing_Down")
+        finally:
+            player.simulate_key("LeftControl", False)
+        yield from finished("Climbing_Down")
+        yield from until(movement.is_moving_on_ground, "Scarlett did not land below the ledge")
+        assert (rider.get_actor_location() - at).x > 100 and abs(rider.get_actor_location().z - at.z) < 15
+        ledge.destroy_actor()
+        return {"boxing_steps": steps, "capoeira_attack_and_routine": True, "flying_throw_damage": throw_damage,
+                "casting_spell": True, "climbed_down": True}
+
     available = set(map(str, anim.get_rider_animation_ids()))
     expected = json.loads((PROJECT / "Saved/mixamo_animations.json").read_text())["entries"]
     assert set(expected).issubset(available), f"Missing Mixamo entries: {set(expected) - available}"
     results["imported_catalog"] = {"passed": True, "clips": len(expected)}
     for name, test in (("combat", combat), ("evades", evades), ("cover", cover), ("paired_and_rifle", paired_and_rifle),
-                       ("field_work", field_work), ("reactions", reactions)):
+                       ("field_work", field_work), ("new_motions", new_motions), ("reactions", reactions)):
         try:
             results[name] = {"passed": True, **(yield from test())}
         except Exception:
             results[name] = {"passed": False, "error": traceback.format_exc()}
-            for key in ("A", "D", "W", "S", "E", "Q", "V", "RightMouseButton", "LeftMouseButton", "LeftShift"):
+            for key in ("A", "D", "W", "S", "E", "Q", "V", "RightMouseButton", "LeftMouseButton", "LeftShift", "LeftControl"):
                 player.simulate_key(key, False)
             left = player.get_traversal_prompt()
             if "Leave cover" in left or "Q Cancel" in left:
@@ -286,4 +384,5 @@ def tick(_):
     unreal.SystemLibrary.quit_editor()
 
 
+unreal.EditorPythonScripting.set_keep_python_script_alive(True)
 handle = unreal.register_slate_post_tick_callback(tick)

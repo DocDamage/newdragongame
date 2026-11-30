@@ -29,6 +29,57 @@ namespace
 	constexpr int32 Hanging = 1;
 	constexpr int32 Climbing = 2;
 	constexpr int32 Hopping = 3;
+	constexpr int32 Descending = 4;
+}
+
+bool UScalebornRiderActionComponent::TryClimbDown()
+{
+	if (!CanUseActions() || !IsOnFoot() || IsCrawling() || CombatAction != ECombatAction::None
+		|| FishingPhase != EScalebornFishingPhase::Idle || IsPushingWheelbarrow() || CarriedCrate.IsValid()) return false;
+	const FName Clip = PreferRiderClip(TEXT("Mixamo/Climbing/Climbing_Down"));
+	if (Clip.IsNone()) return false;
+
+	const UCapsuleComponent* Capsule = Rider->GetCapsuleComponent();
+	const double Radius = Capsule->GetScaledCapsuleRadius();
+	const double HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	const FVector Origin = Rider->GetActorLocation();
+	const FVector Feet = Origin - FVector::UpVector * HalfHeight;
+	const FVector Out = FRotator(0.f, Rider->GetControlRotation().Yaw, 0.f).Vector();
+	const FCollisionObjectQueryParams StaticObjects(ECC_WorldStatic);
+	const FCollisionQueryParams Query(SCENE_QUERY_STAT(ScarlettLedgeDown), false, Rider);
+	UCharacterMovementComponent* Movement = Rider->GetCharacterMovement();
+	const FVector Near = Feet - FVector::UpVector * 61.0;
+	const FVector Beyond = Near + Out * (Radius + 105.0);
+	FHitResult Wall;
+	if (!GetWorld()->LineTraceSingleByObjectType(Wall, Beyond, Near, StaticObjects, Query)
+		|| FMath::Abs(Wall.ImpactNormal.Z) > .35 || FVector::DotProduct(Out, Wall.ImpactNormal) < .72) return false;
+
+	const FVector Lip = Wall.ImpactPoint + Wall.ImpactNormal.GetSafeNormal2D() * (Radius + 10.0);
+	const FVector Top(Lip.X, Lip.Y, Feet.Z);
+	FHitResult Lower;
+	if (!GetWorld()->LineTraceSingleByObjectType(Lower, Top + FVector::UpVector * 12.0,
+		Top - FVector::UpVector * 325.0, StaticObjects, Query) || !Movement->IsWalkable(Lower)) return false;
+	const double Height = Feet.Z - Lower.ImpactPoint.Z;
+	if (Height < 110.0 || Height > 315.0) return false;
+	const FVector Across(Lip.X, Lip.Y, Origin.Z + 8.0);
+	const FVector Destination = Lower.ImpactPoint + FVector::UpVector * (HalfHeight + 4.0);
+	if (!TraversalCapsuleFits(Destination) || !TraversalPathClear(Origin, Across)
+		|| !TraversalPathClear(Across, Destination)) return false;
+	const float Rate = Animation->GetClipLength(Clip) / 1.55f;
+	if (!BeginCombat(ECombatAction::Technique, Clip, false, Rate, true)) return false;
+
+	TechniqueAction = ETechniqueAction::Traversal;
+	TechniqueStage = Descending;
+	TechniqueOrigin = Origin;
+	TechniqueAnchor = Across;
+	TechniqueTarget = Destination;
+	LedgeWall = Wall.GetComponent();
+	Rider->SetActorRotation((-Wall.ImpactNormal.GetSafeNormal2D()).Rotation());
+	Movement->StopMovementImmediately();
+	Movement->SetMovementMode(MOVE_Flying);
+	bTechniqueFlying = true;
+	LockMovement();
+	return true;
 }
 
 bool UScalebornRiderActionComponent::TryTraversal()
@@ -370,6 +421,16 @@ void UScalebornRiderActionComponent::TickTraversal(float DeltaTime, float Progre
 	if (!LedgeWall.IsValid())
 	{
 		FinishTechnique();
+		return;
+	}
+	if (TechniqueStage == Descending)
+	{
+		const FVector Desired = Progress < .41f
+			? FMath::Lerp(TechniqueOrigin, TechniqueAnchor, FMath::SmoothStep(0.f, .41f, Progress))
+			: FMath::Lerp(TechniqueAnchor, TechniqueTarget, FMath::SmoothStep(.41f, 1.f, Progress));
+		FHitResult Block;
+		Rider->SetActorLocation(Desired, true, &Block);
+		if (Block.IsValidBlockingHit() || Block.bStartPenetrating || Progress >= 1.f) FinishTechnique();
 		return;
 	}
 	if (TechniqueStage == Hopping)

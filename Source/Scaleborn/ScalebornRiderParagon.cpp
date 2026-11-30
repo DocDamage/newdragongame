@@ -130,6 +130,7 @@ void UScalebornRiderActionComponent::FinishTechnique(bool bStopAnimation, bool b
 	ClearSwingRope();
 	ClearAdvancedTechnique();
 	ClearPairedAction();
+	ClearChainGrapple();
 	CoverWall.Reset();
 	if (DiveShield)
 	{
@@ -368,7 +369,11 @@ void UScalebornRiderActionComponent::UseTechnique(EScalebornRiderTechnique Techn
 	switch (Technique)
 	{
 	case EScalebornRiderTechnique::GroundCast:
-		StartTechnique(ETechniqueAction::GroundCast, TEXT("GroundCastStart"));
+		if ((!IsStaffEquipped() && !bSneakHeld)
+			|| !StartTechnique(ETechniqueAction::GroundCast, TEXT("Mixamo/Field_Combat/Casting_Spell"), 1.65f))
+		{
+			StartTechnique(ETechniqueAction::GroundCast, TEXT("GroundCastStart"));
+		}
 		break;
 	case EScalebornRiderTechnique::HoverCast:
 		StartTechnique(ETechniqueAction::HoverCast, TEXT("HoverStart"), 1.65f);
@@ -418,7 +423,7 @@ void UScalebornRiderActionComponent::UseTechnique(EScalebornRiderTechnique Techn
 		StartTechnique(ETechniqueAction::Emote, TEXT("Salute"), 1.f, false);
 		break;
 	case EScalebornRiderTechnique::Celebrate:
-		StartTechnique(ETechniqueAction::Emote, TEXT("Celebrate"), 1.f, false);
+		if (!PlayCapoeiraRoutine()) StartTechnique(ETechniqueAction::Emote, TEXT("Celebrate"), 1.f, false);
 		break;
 	default:
 		break;
@@ -458,6 +463,9 @@ void UScalebornRiderActionComponent::TickTechnique(float DeltaTime)
 		break;
 	case ETechniqueAction::PairedAction:
 		TickPairedAction(DeltaTime, Progress);
+		break;
+	case ETechniqueAction::ChainGrapple:
+		TickChainGrapple(Progress);
 		break;
 	case ETechniqueAction::Traversal:
 		TickTraversal(DeltaTime, Progress);
@@ -816,6 +824,9 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 {
 	if (!IsOnFoot())
 	{
+		PreviousStairPosition.Reset();
+		PreviousStairInput = FVector::ZeroVector;
+		StairDirection = 0;
 		StopParagonLocomotion();
 		bIdleTurnInitialized = false;
 		return false;
@@ -828,7 +839,10 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 		|| LocomotionClip == RunLikeHell;
 	const float LookYaw = Rider->GetController()->GetControlRotation().Yaw;
 	const FRotator Look(0.f, LookYaw, 0.f);
-	if (HasFirearm() && TickFirearmLocomotion(Input, LookYaw, DeltaTime)) return true;
+	if (TickStairLocomotion(Input, LookYaw, DeltaTime)) return true;
+	if (TickUnarmedStyleLocomotion(Input, LookYaw, DeltaTime)) return true;
+	if (IsDualWielding() && TickDualWieldLocomotion(Input, LookYaw, DeltaTime)) return true;
+	if (!IsDualWielding() && HasFirearm() && TickFirearmLocomotion(Input, LookYaw, DeltaTime)) return true;
 	if (!IsPushingWheelbarrow() && bRunLikeHellHeld && !bSneakHeld && bMoving && FVector::DotProduct(Input, Look.Vector()) > 0.35
 		&& (Animation->GetActiveRiderAnimation() == RunLikeHell || Animation->PlayRiderAnimation(RunLikeHell, true)))
 	{

@@ -187,7 +187,7 @@ void UScalebornRiderActionComponent::ShowAnimationProp(bool bLeftSlot, UStaticMe
 
 void UScalebornRiderActionComponent::HideWeaponsForAnimation()
 {
-	for (UStaticMeshComponent* Weapon : { HeldWeapon.Get(), RightBlade.Get(), LeftBlade.Get(),
+	for (UStaticMeshComponent* Weapon : { HeldWeapon.Get(), OffHandWeapon.Get(), RightBlade.Get(), LeftBlade.Get(),
 		UpperBowstring.Get(), LowerBowstring.Get(), NockedArrow.Get() })
 	{
 		if (Weapon && Weapon->IsVisible())

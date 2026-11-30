@@ -6,7 +6,7 @@ Scaleborn is a third-person fantasy action adventure about Scarlett and her drag
 
 Pirate Beach is the starting area. A wreck and a ridge each hold a boss, Atlantis ruins lie off Pirate Bay, and a timber doorway near the start leads to Scarlett’s alchemist house. The house has a hearth for resting and resupply, berry planters, and two construction bays.
 
-Beyond the coast, the world opens into Dragon Cave, a medieval keep, a desert pass, a village approach, and the volcanic region of VolcanoLand. The Roman Volcanic Temple is an authored dungeon off VolcanoLand. Its guards defend the route to a locked inner sanctum.
+Beyond the coast, the world opens into Dragon Cave, a medieval keep, a desert pass, a village approach, and the volcanic region of VolcanoLand. The Roman Volcanic Temple is an authored dungeon off VolcanoLand. Its guards defend the route to a locked inner sanctum. Dragon Cave leads to the Dwarven Citadel, and the Medieval Kingdom leads to the Elven Winter Watchtower.
 
 Scarlett begins with the hilt of Shattered Oath. Five shards lie behind boss encounters across the world. Collect all five to restore the sword. The [boss table](#siege-equipment-and-shattered-oath) shows which encounters guard a shard.
 
@@ -39,8 +39,8 @@ The catalog covers packs identified in the project, the local import pipeline, a
 | [Volcano Land](https://www.fab.com/listings/16d3e88d-6e0c-44e1-9d5d-b421d3ff1ca1) | Volcanic region, temple approach, and Infernal Dragon Demon arena |
 | [Fantasy Alchemist House Environment](https://www.fab.com/listings/19260bce-0be4-4aec-b011-a2e842ccc9a0) | Scarlett’s playable home |
 | [Roman Volcanic Temple](https://www.fab.com/listings/5607bf58-41c0-4363-9ba2-676a4f86727c) | Playable temple dungeon |
-| [Dwarven Citadel Megapack](https://www.fab.com/listings/836bcc0d-025f-437c-bc0c-42c8b644b0eb) | Planned location |
-| [Elven Winter Watchtower Environment](https://www.fab.com/listings/e93a90d1-9e74-4ca1-b757-1c08afc9469f) | Planned location |
+| [Dwarven Citadel Megapack](https://www.fab.com/listings/836bcc0d-025f-437c-bc0c-42c8b644b0eb) | Playable dungeon off Dragon Cave |
+| [Elven Winter Watchtower Environment](https://www.fab.com/listings/e93a90d1-9e74-4ca1-b757-1c08afc9469f) | Playable outpost off the Medieval Kingdom |
 | [Modular Medieval Town, Docks](https://www.fab.com/listings/9bec871e-2d9b-4261-aa26-868d4300f81a) | Local environment asset library |
 | [Nanite Foliage Vol1](https://www.fab.com/listings/166f44e3-a98e-499d-8e2e-99ca905a9798) | Vegetation |
 | [Heat Haze Post Process](https://www.fab.com/listings/f8892564-3a68-4030-aea9-03e7aaaf5c10) | Heat distortion |
@@ -107,6 +107,18 @@ Run `Scripts/import_mixamo_animations.py` to import the supplied Mixamo packs an
 
 Use **E** near a wall to take cover, **A/D** to slide along it, **W** to peek, and **E/Q** to leave. Hold **Ctrl** for low cover. **E** also offers context-specific paired actions against hostile sentries in reach. Use **Q** to disengage, or **E** to release a restrained sentry. With weapons stowed, **Shift+Q** from a standstill plays the short flip evade.
 
+Press **M** with weapons stowed to cycle the default style, Boxing, and Capoeira. In Boxing, **A/D+Q** performs a medium sidestep. Hold **Left Ctrl** for a short step or **Left Shift** for a long step. In Capoeira, movement uses ginga footwork, left click chains directional kicks, **V** performs a finisher, **Q** evades, and **9** cycles celebration routines. Crouch in front of a sentry and press **E** to use the flying shoulder throw.
+
+Face out from a ledge and press **Left Ctrl+Z** to climb down to a reachable lower surface. Hold a staff or **Left Ctrl** when pressing **G** to use the new casting startup for the ground spell.
+
+### Chain knives
+
+Press **Shift+Backslash** to equip chain knives. Left click starts an eight-move neutral combo or a directional combo with movement input. **Left Alt** performs a heavy attack or a spiral finisher late in a combo. Use **V** for a rising or low paired strike, **Q** to dodge, and right click to guard or parry. Sprint into an attack to cast both chains forward. Attack in the air for aerial swings or press **V** for a diving strike. The chains extend at each hand's contact point, stop at solid cover, and retract on recovery.
+
+Aim at an eligible enemy within 4.8 meters and press **E** to catch and pull them in. During the pull or hold, left click to slam or press **V** to throw. Hold **A** or **D** with **V** for a side throw. Press **E** again to release, or **Q** to cancel. Sentries and supported regional humanoids have their own pull, hold, slam, throw, and release reactions.
+
+Run `Scripts/prepare_throwing_weapons.py` and `Scripts/prepare_chain_knife.py` in Blender from the Unreal project directory. The blade script takes `obj_fbx.zip` and its `texturas_extracted` folder from the local chain-knife pack. Run `Scripts/import_rider_loadout.py` in Unreal Editor to import both the blade and the chain links. Run `Scripts/import_mixamo_animations.py` before `Scripts/build_chain_knives.py` to bake Scarlett's chain-knife animations and the matching reactions for installed regional enemy rigs.
+
 ## Siege equipment and Shattered Oath
 
 Run Scripts/prepare_siege_equipment.py in Blender from the project directory, then rerun Scripts/import_rider_loadout.py and Scripts/import_firearm_locomotion.py in Unreal. Use the downloaded weapon, ballista, and firearm-motion packs from the local Fab cache.
@@ -142,6 +154,14 @@ The two construction bays in the yard use Hyper Building. Use **Shift+E** to sel
 Use **E** at the Roman stone doorway in VolcanoLand to enter the temple. Defeat the shield guard and archer, then press **E** at the sanctum seal to start Hyper Lockpicking. Move the mouse to position the pick, hold **Left Mouse Button** to turn the lock, or press **Esc** to cancel. Return to VolcanoLand through the vestibule.
 
 Run `python Scripts/import_hyper_locations.py` with the three Hyper packs in the local VaultCache. After building the Scaleborn editor target, run `Scripts/setup_hyper_location_data.py` followed by `Scripts/setup_fab_locations.py` in Unreal’s editor Python environment. The original `Alchemy_Hut` and `Volcanic_temple` directories must be in `Content/`. Run `Scripts/test_fab_locations.py` in a dedicated UnrealEditor-Cmd session to exercise the two locations.
+
+## Dwarven Citadel and Elven Winter Watchtower
+
+Use **E** at the Dwarven Citadel arch in Dragon Cave. Cross the chasm bridge and defeat the shield guard, bridgehead archer, and treasury charger to open the treasury. The arrival hall has the return to Dragon Cave.
+
+Use **E** at the Elven Winter Watchtower arch in the Medieval Kingdom. The approach leads into the tower and up both spiral stair flights. Scarlett switches between ascending and descending animations automatically. Hold **Left Shift** for the faster stair animations. Clear the courtyard and tower guards to open the outlook balcony. The courtyard has the return to the Medieval Kingdom. Both sites have a resupply hearth beyond the encounter gate.
+
+With both packs downloaded through Fab, run `Scripts/install_fab_outposts.ps1` with the VaultCache folder, then run `Scripts/setup_fab_outposts.py` in Unreal Editor to build the two gameplay levels. The installer preserves the original content paths and external actor packages. Run `Scripts/test_fab_outposts.py` in UnrealEditor-Cmd to exercise both routes in PIE.
 
 ## Villagers and regional enemies
 
