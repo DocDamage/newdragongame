@@ -1,4 +1,4 @@
-"""Playtest Scarlett's chain-knife strikes and grapples in PIE."""
+"""Playtest Scarlett's new thrown weapons and enumerate equipable weapon models in PIE."""
 import ast
 import json
 from pathlib import Path
@@ -92,6 +92,38 @@ def run():
         assert part.set_static_mesh(cube), f"Failed to set collision mesh on {actor.get_name()}"
         actor.set_actor_scale3d(scale)
         return actor
+
+    def shuriken():
+        yield from at_start()
+        yield from equip("Backslash", weapon.SHURIKEN)
+        held = component("HeldWeapon")
+        target = spawn(unreal.ScalebornPracticeTarget, unreal.Vector(640, 0, 16), unreal.Vector(.48, 2.2, 2.9))
+        camera = unreal.GameplayStatics.get_player_camera_manager(world, 0)
+        try:
+            for _ in range(7):
+                look = unreal.MathLibrary.find_look_at_rotation(camera.get_camera_location(), target.get_actor_location())
+                player.set_control_rotation(look)
+                yield from frames(3)
+            for expected, hits in (("SM_LeafShuriken", 1), ("SM_SerratedShuriken", 2)):
+                assert held.static_mesh.get_name() == expected and held.is_visible(), (
+                    expected, held.static_mesh.get_name(), held.is_visible(), clip(), target.hits)
+                yield from tap("LeftMouseButton")
+                yield from until(lambda: clip() == "Fab/Paragon/SwordThrow", "The shuriken throw animation did not play", 5)
+                yield from until(lambda: bool(unreal.GameplayStatics.get_all_actors_with_tag(world, "ScalebornShuriken")),
+                                 "The throw never launched a projectile", 5)
+                assert not held.is_visible(), "The star stayed in Scarlett's hand during flight"
+                yield from until(lambda: target.hits == hits, f"{expected} never hit the practice target", 5)
+                yield from until(lambda: clip() != "Fab/Paragon/SwordThrow" and held.is_visible(), "The next star never became ready", 5)
+                if hits == 1:
+                    yield from tap("Four")
+                    yield from until(lambda: held.static_mesh.get_name() == "SM_SerratedShuriken",
+                                     f"Model switch stayed on {held.static_mesh.get_name()}, active {clip()}", 5)
+        finally:
+            target.destroy_actor()
+        yield from equip("Backslash", weapon.NONE)
+        return {"models": 2, "animated_projectile_hits": 2}
+
+    yield from record("shuriken", shuriken())
 
     def chain_knives():
         yield from at_start()
@@ -281,6 +313,63 @@ def run():
                 "miss_recovered": True, "safe_release_and_cancel": True, "regional_enemy_reaction": "Crouching_Goblin"}
 
     yield from record("chain_grapples", chain_grapples())
+
+    def models(key, expected, count):
+        yield from equip(key, expected)
+        held = component("HeldWeapon")
+        names = []
+        for _ in range(count):
+            name = held.static_mesh.get_name()
+            assert name not in names, (expected, name, names)
+            names.append(name)
+            yield from tap("Four")
+        assert held.static_mesh.get_name() == names[0], (expected, names)
+        return names
+
+    def inventory():
+        yield from at_start()
+        axes = yield from models("Two", weapon.AXE, 8)
+        royal_guard = "SM_RoyalGuardGoldenAxe"
+        assert royal_guard in axes, axes
+        for _ in range(axes.index(royal_guard)):
+            yield from tap("Four")
+        held = component("HeldWeapon")
+        assert held.static_mesh.get_name() == royal_guard and held.is_visible()
+        assert str(held.get_attach_socket_name()) == "hand_r"
+        target = spawn(unreal.ScalebornPracticeTarget, unreal.Vector(155, 0, 16), unreal.Vector(.48, 1.55, 1.1))
+        try:
+            yield from tap("LeftMouseButton")
+            chop = "Fab/Warrax/Chop"
+            yield from until(lambda: clip() == chop, "Royal Guard axe did not play the first axe strike")
+            yield from until(lambda: target.hits == 1, "Royal Guard axe did not damage the target")
+            yield from until(lambda: clip() != chop, "Royal Guard axe did not recover from the strike")
+        finally:
+            target.destroy_actor()
+        yield from equip("Two", weapon.NONE)
+        poles = yield from models("Slash", weapon.POLEARM, 26)
+        staves = [name for name in poles if "Staff" in name or "Arcanexus" in name]
+        assert len(staves) == 24, staves
+        yield from equip("Slash", weapon.NONE)
+        swords = yield from models("RightBracket", weapon.SWORD_SHIELD, 6)
+        shield = component("EquippedShield")
+        shields = []
+        player.simulate_key("LeftShift", True)
+        try:
+            yield
+            for _ in range(4):
+                shields.append(shield.static_mesh.get_name())
+                yield from tap("Four")
+        finally:
+            player.simulate_key("LeftShift", False)
+        assert len(set(shields)) == 4 and shield.static_mesh.get_name() == shields[0], shields
+        yield from equip("RightBracket", weapon.NONE)
+        greatswords = yield from models("Equals", weapon.GREAT_SWORD, 4)
+        yield from equip("Equals", weapon.NONE)
+        return {"axes": axes, "royal_guard_axe_hits": 1, "staves": staves, "swords": swords,
+                "shields": shields, "greatswords": greatswords}
+
+    yield from record("inventory", inventory())
+
 
 sequence = run()
 last = None

@@ -384,6 +384,7 @@ void UScalebornRiderActionComponent::ClearCombo()
 	ActiveMove = nullptr;
 	DaggerHands = 0;
 	DaggerHits = 0;
+	QueuedPistolVolley.Reset();
 	EvadeTravel = FVector::ZeroVector;
 	bComboHasKick = false;
 }
@@ -795,6 +796,11 @@ void UScalebornRiderActionComponent::Attack(bool bKick, const FVector2D& Stick)
 		if (!bKick) RequestFirearmShot();
 		return;
 	}
+	if (EquippedWeapon == EScalebornRiderWeapon::Shuriken)
+	{
+		if (!bKick) RequestShurikenThrow();
+		return;
+	}
 	if (IsPushingWheelbarrow())
 	{
 		if (!bKick) BeginWheelbarrowDump();
@@ -943,6 +949,11 @@ void UScalebornRiderActionComponent::HeavyAttack(bool bPressed)
 	if (EquippedWeapon == EScalebornRiderWeapon::Bow)
 	{
 		SetChargedBow(bPressed);
+		return;
+	}
+	if (EquippedWeapon == EScalebornRiderWeapon::DualPistols)
+	{
+		if (bPressed) RequestFirearmShot(true);
 		return;
 	}
 	if (UsesDaggerMoveset())
@@ -1531,9 +1542,14 @@ void UScalebornRiderActionComponent::TickCombat(float DeltaTime)
 			Rider->AddActorWorldOffset(Rider->GetActorRightVector() * (bStepLeft ? -Distance : Distance), true);
 		}
 	}
+	if (CombatAction == ECombatAction::ShurikenThrow)
+	{
+		TickShurikenThrow(Progress);
+		return;
+	}
 	if (CombatAction == ECombatAction::GunFire || CombatAction == ECombatAction::GunReload || CombatAction == ECombatAction::GunDryFire)
 	{
-		TickFirearmAction(Progress);
+		TickFirearmAction(Progress, DeltaTime);
 		return;
 	}
 	if (CombatAction == ECombatAction::SpearGripChange && Progress >= 0.72f)

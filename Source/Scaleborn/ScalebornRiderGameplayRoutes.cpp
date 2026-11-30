@@ -353,7 +353,10 @@ const TCHAR* UScalebornRiderActionComponent::GetGameplayEquipment() const
 	case EScalebornRiderWeapon::Knife: return TEXT("Knife");
 	case EScalebornRiderWeapon::Torch: return TEXT("Torch");
 	case EScalebornRiderWeapon::Pistol: return TEXT("Pistol");
+	case EScalebornRiderWeapon::DualPistols: return TEXT("Twin handguns");
+	case EScalebornRiderWeapon::DualDaggers: return TEXT("Twin daggers");
 	case EScalebornRiderWeapon::ChainKnives: return TEXT("Chain knives");
+	case EScalebornRiderWeapon::Shuriken: return TEXT("Shuriken");
 	case EScalebornRiderWeapon::Rifle: return TEXT("Rifle");
 	case EScalebornRiderWeapon::ShatteredOath: return HasRestoredOath() ? TEXT("Single blade") : TEXT("Knife");
 	case EScalebornRiderWeapon::GreatSword: return TEXT("Greatsword");

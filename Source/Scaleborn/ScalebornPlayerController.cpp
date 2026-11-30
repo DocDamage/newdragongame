@@ -52,7 +52,8 @@ void AScalebornPlayerController::BeginPlay()
 			     "1 Spear / staff   0 Hammer   - Knife   = Greatsword   ] Sword and shield   L Torch\n"
 			     "Caps Lock Change spear grip   Hammer 4 selects move   Shift+4 changes hammer\n"
 			     ", Pistol   . Rifle   R Reload   4 Change sword   Shift+4 Change shield\n"
-			     "Shift+Backslash Chain knives   E Chain grab\n"
+			     "Shift+, Twin handguns   Shift+- Twin daggers   Alt Volley or heavy strike\n"
+			     "Backslash Shuriken   Shift+Backslash Chain knives   4 Swap model\n"
 			     "/ Staff   - Dagger/knife   O Shattered Oath\n"
 			     "Spear / blades: F8 animation group   F9 animation   Shift reverses   LMB play\n"
 			     "Ctrl+F8 Mixamo group   Ctrl+F9 Mixamo animation   Shift reverses   F10 play / stop\n"
@@ -125,17 +126,25 @@ void AScalebornPlayerController::SetupInputComponent()
 		}
 	};
 	BindHeld(EKeys::Zero, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Hammer); }, false);
-	BindHeld(EKeys::Hyphen, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Knife); }, false);
+	BindHeld(EKeys::Hyphen, [this](UScalebornRiderActionComponent& Actions, bool)
+	{
+		const bool bPair = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+		Actions.ToggleWeapon(bPair ? EScalebornRiderWeapon::DualDaggers : EScalebornRiderWeapon::Knife);
+	}, false);
 	BindHeld(EKeys::Equals, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::GreatSword); }, false);
 	BindHeld(EKeys::RightBracket, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::SwordShield); }, false);
 	BindHeld(EKeys::L, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Torch); }, false);
 	BindHeld(EKeys::Slash, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleStaff(); }, false);
 	BindHeld(EKeys::O, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::ShatteredOath); }, false);
-	BindHeld(EKeys::Comma, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Pistol); }, false);
+	BindHeld(EKeys::Comma, [this](UScalebornRiderActionComponent& Actions, bool)
+	{
+		const bool bPair = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+		Actions.ToggleWeapon(bPair ? EScalebornRiderWeapon::DualPistols : EScalebornRiderWeapon::Pistol);
+	}, false);
 	BindHeld(EKeys::Backslash, [this](UScalebornRiderActionComponent& Actions, bool)
 	{
-		if (IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift))
-			Actions.ToggleWeapon(EScalebornRiderWeapon::ChainKnives);
+		const bool bChain = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+		Actions.ToggleWeapon(bChain ? EScalebornRiderWeapon::ChainKnives : EScalebornRiderWeapon::Shuriken);
 	}, false);
 	BindHeld(EKeys::Period, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Rifle); }, false);
 	BindHeld(EKeys::CapsLock, [this](UScalebornRiderActionComponent& Actions, bool)

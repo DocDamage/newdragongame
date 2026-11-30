@@ -135,18 +135,23 @@ namespace ScalebornDualWield
 
 bool UScalebornRiderActionComponent::IsDualWielding() const
 {
-	return UsesDaggerMoveset();
+	return EquippedWeapon == EScalebornRiderWeapon::DualPistols || UsesDaggerMoveset();
 }
 
 bool UScalebornRiderActionComponent::UsesDaggerMoveset() const
 {
-	return EquippedWeapon == EScalebornRiderWeapon::ChainKnives;
+	return EquippedWeapon == EScalebornRiderWeapon::DualDaggers || EquippedWeapon == EScalebornRiderWeapon::ChainKnives;
 }
 
 FName UScalebornRiderActionComponent::GetDualWieldClip(const TCHAR* Name) const
 {
 	const FName Daggers(FString::Printf(TEXT("DualWield/Daggers/%s"), Name));
-	return PreferRiderClip(FName(FString::Printf(TEXT("DualWield/ChainKnives/%s"), Name)), Daggers);
+	if (EquippedWeapon == EScalebornRiderWeapon::ChainKnives)
+	{
+		return PreferRiderClip(FName(FString::Printf(TEXT("DualWield/ChainKnives/%s"), Name)), Daggers);
+	}
+	if (EquippedWeapon != EScalebornRiderWeapon::DualPistols) return Daggers;
+	return FName(FString::Printf(TEXT("DualWield/Pistols/%s"), Name));
 }
 
 void UScalebornRiderActionComponent::UpdateOffHandWeapon()
@@ -161,10 +166,21 @@ void UScalebornRiderActionComponent::UpdateOffHandWeapon()
 	if (!OffHandWeapon) OffHandWeapon = MakeProp(TEXT("OffHandWeapon"), Model);
 	OffHandWeapon->SetStaticMesh(Model);
 	OffHandWeapon->AttachToComponent(Rider->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("hand_l"));
-	RightChainGrip = HeldWeapon->GetRelativeTransform();
-	LeftChainGrip = RightChainGrip;
-	LeftChainGrip.Mirror(EAxis::X, EAxis::X);
-	OffHandWeapon->SetRelativeTransform(LeftChainGrip);
+	if (UsesDaggerMoveset())
+	{
+		FTransform Grip = HeldWeapon->GetRelativeTransform();
+		Grip.Mirror(EAxis::X, EAxis::X);
+		OffHandWeapon->SetRelativeTransform(Grip);
+		if (EquippedWeapon == EScalebornRiderWeapon::ChainKnives)
+		{
+			RightChainGrip = HeldWeapon->GetRelativeTransform();
+			LeftChainGrip = Grip;
+		}
+	}
+	else
+	{
+		UpdateFirearmGrip();
+	}
 	OffHandWeapon->SetVisibility(true);
 }
 
@@ -173,19 +189,20 @@ bool UScalebornRiderActionComponent::TickDualWieldLocomotion(const FVector& Inpu
 	using namespace ScalebornDualWield;
 	if (Animation->IsPlayingGroundLanding()) return true;
 	const bool bMoving = !Input.IsNearlyZero();
-	const bool bRun = bMoving && !bSneakHeld && (bSprintHeld || bRunLikeHellHeld);
+	const bool bAim = EquippedWeapon == EScalebornRiderWeapon::DualPistols && bFirearmAimHeld;
+	const bool bRun = bMoving && !bAim && !bSneakHeld && (bSprintHeld || bRunLikeHellHeld);
 	const FVector Local = FRotator(0.f, LookYaw, 0.f).UnrotateVector(Input);
 	const int32 Octant = (FMath::RoundToInt(FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)) / 45.0) + 8) % 8;
-	const TCHAR* Gait = bSneakHeld ? TEXT("Crouch") : bRun ? TEXT("Run") : TEXT("Walk");
-	const TCHAR* Idle = bSneakHeld ? TEXT("CrouchIdle") : TEXT("Idle");
+	const TCHAR* Gait = bAim ? (bSneakHeld ? TEXT("CrouchAim") : TEXT("Aim")) : bSneakHeld ? TEXT("Crouch") : bRun ? TEXT("Run") : TEXT("Walk");
+	const TCHAR* Idle = bAim ? (bSneakHeld ? TEXT("CrouchAimIdle") : TEXT("AimIdle")) : bSneakHeld ? TEXT("CrouchIdle") : TEXT("Idle");
 	const FName Clip = bMoving ? GetDualWieldClip(*FString::Printf(TEXT("%s%s"), Gait, Directions[Octant])) : GetDualWieldClip(Idle);
 	if (Animation->GetActiveRiderAnimation() != Clip && !Animation->PlayRiderAnimation(Clip, true, 1.f, true, true))
 	{
 		return false;
 	}
 
-	const float Speed = !bMoving ? 0.f : bSneakHeld ? 145.f : bRun ? 570.f : 255.f;
-	SetParagonMovement(Speed, bMoving, LookYaw, DeltaTime);
+	const float Speed = !bMoving ? 0.f : bSneakHeld ? (bAim ? 115.f : 145.f) : bAim ? 165.f : bRun ? 570.f : 255.f;
+	SetParagonMovement(Speed, bMoving || bAim, LookYaw, DeltaTime);
 	LocomotionClip = Clip;
 	BackJogPhase = EBackJogPhase::None;
 	bIdleTurnInitialized = false;

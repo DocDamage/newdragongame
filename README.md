@@ -46,7 +46,7 @@ Press **E / gamepad Y** near a suitable wall for cover. **A/D** slides along it,
 
 With chain knives equipped, aim at an eligible enemy within **4.8 m** and press **E** to catch and pull them in. Left click slams them, **V** throws them forward, **A/D+V** throws them sideways, **E** releases them, and **Q** cancels. Sentries and supported regional humanoids play their own synced reactions.
 
-The current local checkout also contains the following weapon work.
+### Twin weapons and shuriken
 
 | Loadout | Equip or stow | In play |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ The current local checkout also contains the following weapon work.
 | Twin daggers | **Shift+-** | Left click chains strikes, movement changes the chain, **Left Alt** uses heavy attacks, and **V** performs the double stab and flourish. Right click guards or parries, **Q** dodges, and **4** cycles models. |
 | Shuriken | **Backslash** | Aim with the camera and left click to throw. Press **4** to switch between Leaf Blade and Serrated shuriken. |
 
-The Royal Guard’s Golden Axe is also in the local axe model cycle. See the [development status](Docs/Development%20Status.md) for playtest and GitHub coverage.
+The Royal Guard’s Golden Axe is in the axe model cycle. See the [development status](Docs/Development%20Status.md) for weapon playtest coverage.
 
 ### Magic, exploration, and everyday actions
 
@@ -197,7 +197,7 @@ Run `Scripts/import_mixamo_animations.py` to import the supplied Mixamo packs an
 
 Run `Scripts/prepare_throwing_weapons.py` and `Scripts/prepare_chain_knife.py` in Blender from the Unreal project directory. The blade script takes `obj_fbx.zip` and the `texturas_extracted` folder. The same blade equips in both hands with base color, normal, metallic, roughness, and emissive maps. Run `Scripts/import_rider_loadout.py` in Unreal Editor to import the blades and chain links. Run `Scripts/build_chain_knives.py` after importing Mixamo and the world population to build Scarlett’s chain-knife animations and supported enemies’ reactions.
 
-For the local twin-weapon work, keep the three ActorCore dual-gun ZIPs under `new animations/Human Animations`, run `Scripts/import_actorcore_dual_wield.py`, then run `Scripts/build_dual_wield.py` in Unreal Editor after importing firearm locomotion and Mixamo. The local build registers the handgun, dagger, and chain-knife clips under `Content/Scaleborn/Rider/DualWield`. The local throwing-weapon preparation also includes both shuriken models and the Royal Guard’s Golden Axe.
+For the twin weapons, keep the three ActorCore dual-gun ZIPs under `new animations/Human Animations`, run `Scripts/import_actorcore_dual_wield.py`, then run `Scripts/build_dual_wield.py` in Unreal Editor after importing firearm locomotion and Mixamo. The build registers the handgun, dagger, and chain-knife clips under `Content/Scaleborn/Rider/DualWield`. The throwing-weapon preparation also builds both shuriken models and the Royal Guard’s Golden Axe from their downloads in the Fab cache.
 
 ## Siege equipment and Shattered Oath
 

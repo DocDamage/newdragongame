@@ -5,6 +5,60 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/PlayerController.h"
+#include "ScalebornArrow.h"
+#include "ScalebornRiderAnimationComponent.h"
+
+void UScalebornRiderActionComponent::RequestShurikenThrow()
+{
+	if (!CanUseActions() || !IsOnFoot() || CombatAction != ECombatAction::None || FishingPhase != EScalebornFishingPhase::Idle) return;
+	if (BeginCombat(ECombatAction::ShurikenThrow, TEXT("Fab/Paragon/SwordThrow"), false, 1.65f, true))
+	{
+		Rider->SetActorRotation(FRotator(0.f, Rider->GetControlRotation().Yaw, 0.f));
+	}
+}
+
+void UScalebornRiderActionComponent::TickShurikenThrow(float Progress)
+{
+	if (!bImpactApplied && Progress >= .35f)
+	{
+		bImpactApplied = true;
+		const APlayerController* Controller = Cast<APlayerController>(Rider->GetController());
+		if (Controller && HeldWeapon && HeldWeapon->GetStaticMesh())
+		{
+			FVector View;
+			FRotator Look;
+			Controller->GetPlayerViewPoint(View, Look);
+			FCollisionQueryParams Query(SCENE_QUERY_STAT(ScarlettShurikenAim), true, Rider);
+			TArray<AActor*> AttachedActors;
+			Rider->GetAttachedActors(AttachedActors);
+			Query.AddIgnoredActors(AttachedActors);
+			FHitResult Aim;
+			const FVector AimEnd = View + Look.Vector() * 3200.0;
+			const FVector Target = GetWorld()->LineTraceSingleByChannel(Aim, View, AimEnd, ECC_Visibility, Query)
+				? Aim.ImpactPoint : AimEnd;
+			const FVector Origin = HeldWeapon->GetComponentLocation();
+			const FVector Direction = (Target - Origin).GetSafeNormal();
+			if (!Direction.IsNearlyZero())
+			{
+				FActorSpawnParameters Spawn;
+				Spawn.Owner = Rider;
+				Spawn.Instigator = Rider;
+				Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				if (AScalebornArrow* Star = GetWorld()->SpawnActor<AScalebornArrow>(Origin, Direction.Rotation(), Spawn))
+				{
+					Star->LaunchShuriken(HeldWeapon->GetStaticMesh(), Direction);
+					for (AActor* Attached : AttachedActors) Star->IgnoreActor(Attached);
+				}
+			}
+		}
+	}
+	if (Progress >= 1.f || (bImpactApplied && Animation->GetActiveRiderAnimation() != ActionClip))
+	{
+		CombatAction = ECombatAction::None;
+		ClearCombo();
+	}
+}
 
 FTransform UScalebornRiderActionComponent::GetChainKnifeTransform(bool bLeft, float Progress) const
 {
@@ -70,6 +124,12 @@ FTransform UScalebornRiderActionComponent::GetChainKnifeTransform(bool bLeft, fl
 void UScalebornRiderActionComponent::UpdateThrownWeaponProps()
 {
 	const float Progress = Elapsed / FMath::Max(PhaseLength, .01f);
+	if (EquippedWeapon == EScalebornRiderWeapon::Shuriken && HeldWeapon
+		&& CombatAction != ECombatAction::MixamoMotion && CombatAction != ECombatAction::CatalogMotion)
+	{
+		HeldWeapon->SetVisibility(CombatAction != ECombatAction::ShurikenThrow || !bImpactApplied || Progress >= .87f);
+	}
+
 	const bool bVisible = EquippedWeapon == EScalebornRiderWeapon::ChainKnives && IsValid(ChainLinkMesh)
 		&& HeldWeapon && OffHandWeapon && HeldWeapon->IsVisible() && OffHandWeapon->IsVisible();
 	if (!bVisible)

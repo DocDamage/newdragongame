@@ -91,6 +91,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Firearms")
 	int32 GetLoadedRounds() const;
+
+	UFUNCTION(BlueprintPure, Category = "Scarlett|Combat")
+	int32 GetOffHandLoadedRounds() const { return EquippedWeapon == EScalebornRiderWeapon::DualPistols ? OffHandRounds : 0; }
 	void CycleWeaponModel(bool bReverse = false);
 	void ChangeSpearGrip(bool bReverse);
 	void ToggleStaff();
@@ -202,7 +205,7 @@ private:
 	enum class ECombatAction : uint8
 	{
 		None, Draw, Stow, DrawSlash, Attack, MountedAttack, GuardIntro, Guard, Evade, React, LandingRoll, LandingDraw,
-		BowDraw, BowAim, BowFire, MountedBowEquip, MountedBowStow, Technique, HeavyRecovery, WeaponPackMotion, MixamoMotion, CatalogMotion, EquipmentDraw, EquipmentStow, SpearGripChange, GunFire, GunDryFire, GunReload
+		BowDraw, BowAim, BowFire, MountedBowEquip, MountedBowStow, Technique, HeavyRecovery, WeaponPackMotion, MixamoMotion, CatalogMotion, EquipmentDraw, EquipmentStow, SpearGripChange, GunFire, GunDryFire, GunReload, ShurikenThrow
 	};
 	enum class ETechniqueAction : uint8
 	{
@@ -233,6 +236,8 @@ private:
 	bool BeginAttack(const FAttackRequest& Request, bool bContinue);
 	bool UsesDaggerMoveset() const;
 	bool CanDaggerRiposte() const;
+	void RequestShurikenThrow();
+	void TickShurikenThrow(float Progress);
 	void UpdateThrownWeaponProps();
 	FTransform GetChainKnifeTransform(bool bLeft, float Progress) const;
 	bool BeginChainKnifeStrike(const FAttackRequest& Request, int32 Index, const FVector& Facing);
@@ -349,9 +354,10 @@ private:
 	FName GetFirearmMotion(const FString& Motion) const;
 	FName SelectFirearmJump(const FVector& Velocity, bool bLanding = false, bool bHardLanding = false) const;
 	bool TickFirearmLocomotion(const FVector& Input, float LookYaw, float DeltaTime);
-	void RequestFirearmShot();
-	void TickFirearmAction(float Progress);
-	void FireRound();
+	void RequestFirearmShot(bool bVolley = false);
+	void TickDualPistolAction(float Progress, float DeltaTime);
+	void TickFirearmAction(float Progress, float DeltaTime);
+	void FireRound(bool bLeft = false);
 	void SetEquippedWeapon(EScalebornRiderWeapon Weapon);
 	void TickWeaponLocomotion();
 	void CycleHammerAnimation(bool bReverse);
@@ -467,6 +473,9 @@ private:
 	TObjectPtr<UStaticMesh> ChainLinkMesh;
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> ChainKnifeMesh;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> ShurikenMeshes;
+	int32 ShurikenModel = 0;
 	FTransform RightChainGrip;
 	FTransform LeftChainGrip;
 	UPROPERTY(Transient)
@@ -527,6 +536,10 @@ private:
 	int32 GreatswordModel = 0;
 	int32 ShieldModel = 0;
 	int32 PistolRounds = 6;
+	int32 OffHandRounds = 6;
+	uint8 PendingPistolHands = 0;
+	bool bUseLeftPistol = false;
+	TOptional<bool> QueuedPistolVolley;
 	uint8 DaggerHands = 0;
 	uint8 DaggerHits = 0;
 	float DaggerFollowImpact = .58f;

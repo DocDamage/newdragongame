@@ -16,7 +16,9 @@ class SCALEBORN_API AScalebornArrow : public AActor
 
 public:
 	AScalebornArrow();
+	virtual void Tick(float DeltaTime) override;
 	void Launch(UStaticMesh* Model, const FVector& Direction, AActor* Mount, float InDamage, float SpeedScale = 1.f, float SizeScale = 1.f);
+	void LaunchShuriken(UStaticMesh* Model, const FVector& Direction);
 	void IgnoreActor(AActor* Actor);
 	static constexpr float Speed = 7200.f;
 	static constexpr float GravityScale = 0.45f;
@@ -25,6 +27,7 @@ public:
 
 private:
 	float Damage = 32.f;
+	bool bSpinning = false;
 
 	UFUNCTION()
 	void OnArrowStopped(const FHitResult& Hit);

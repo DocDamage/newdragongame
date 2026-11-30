@@ -1,4 +1,4 @@
-"""Bake shared paired-blade poses and Scarlett's chain-knife animations in Unreal Editor."""
+"""Bake Scarlett's paired-handgun and paired-dagger animation sets in Unreal Editor."""
 import math
 import runpy
 from pathlib import Path
@@ -25,6 +25,12 @@ RIGHT = unreal.Vector(-1, 0, 0)
 
 # Per-hand poses are measured from each shoulder in centimeters. The last three values are
 # wrist yaw, pitch, and roll in degrees. Width is positive away from the center of the body.
+LOW = (21, 12, -34, 4, -35, -6)
+AIM = (51, 3, -4, 0, 0, 0)
+HIP = (42, 10, -17, 3, -5, -9)
+GUN_RUN = (13, 14, -32, 9, -48, 10)
+GUN_RELOAD = (23, 2, -18, -14, 42, 26)
+GUN_CHECK = (29, -6, -20, -26, 27, 38)
 HOLSTER = (6, 9, -45, 0, -65, -8)
 DAGGER = (25, 8, -19, 8, -18, 12)
 DAGGER_RUN = (14, 15, -31, 20, -31, 22)
@@ -48,6 +54,10 @@ def tween(keys, phase):
             alpha = max(0.0, (phase - start) / (end - start))
             return blend(first, last, alpha * alpha * (3.0 - 2.0 * alpha))
     return keys[-1][1]
+
+
+def fixed(right, left=None):
+    return lambda _: (right, left if left is not None else right)
 
 
 def motion(right, left):
@@ -143,7 +153,7 @@ class Bake:
         self.parents = {bone: component.get_parent_bone(bone) for bone in self.bones}
         self.reference = {}
         self.fingers = {}
-        for pack, pose in (("Daggers", stab),):
+        for pack, pose in (("Pistols", ready), ("Daggers", stab)):
             right = POSE.get_bone_pose(pose, "hand_r", WORLD).rotation
             rest_r = POSE.get_ref_bone_pose(ready, "hand_r", WORLD).rotation
             rest_l = POSE.get_ref_bone_pose(ready, "hand_l", WORLD).rotation
@@ -155,6 +165,8 @@ class Bake:
                     prefix, _, tail = str(bone).rpartition("_")
                     if tail == side and any(finger in prefix for finger in ("thumb", "index", "middle", "ring", "pinky")):
                         local_bone = POSE.get_bone_pose(pose, bone, LOCAL)
+                        if pack == "Pistols" and not (side == "r" and prefix.startswith("index")) and "_0" in prefix:
+                            local_bone = POSE.get_bone_pose(stab, bone, LOCAL)
                         self.fingers[pack, bone] = local_bone
         self.samples = {}
         self.clips = {}
@@ -268,20 +280,26 @@ class Bake:
         catalog.set_editor_property("clips", entries)
         if not ASSETS.save_loaded_asset(catalog, False):
             raise RuntimeError("Could not save Scarlett's dual-wield animation catalog")
-        for pack in ("Daggers", "ChainKnives"):
+        for pack in ("Daggers", "Pistols", "ChainKnives"):
             count = sum(key.startswith(f"DualWield/{pack}/") for key in self.clips)
             if count:
                 unreal.log(f"DUAL_WIELD {pack}: {count} clips registered")
 
 
-def add_movement(bake, pack, idle, run):
+def add_movement(bake, pack, idle, run, aim=None):
     for state, donor, ready in (("Walk", "Walk", idle), ("Run", "Run", run), ("Crouch", "Crouch", idle)):
         for index, direction in enumerate(DIRECTIONS):
             bake.add(pack, state + direction, GASP + donor + direction,
                      gait(ready, 8 if state == "Run" else 4, index))
     bake.add(pack, "Idle", GASP + "Idle", gait(idle, 1.5, 0), 2.0)
     bake.add(pack, "CrouchIdle", GASP + "CrouchIdle", gait(idle, 1, 0), 1.6)
-    air_ready = OUT
+    if aim:
+        for state, donor in (("Aim", "Walk"), ("CrouchAim", "Crouch")):
+            for index, direction in enumerate(DIRECTIONS):
+                bake.add(pack, state + direction, GASP + donor + direction, gait(aim, 1.5, index))
+        bake.add(pack, "AimIdle", GASP + "Idle", gait(aim, .8, 0), 1.7)
+        bake.add(pack, "CrouchAimIdle", GASP + "CrouchIdle", gait(aim, .8, 0), 1.7)
+    air_ready = (22, 21, -15, 24, -35, 18) if pack == "Pistols" else OUT
     for name, donor, duration in (
         ("Jump", "JumpStartStand", .43), ("JumpRun", "JumpStartRun", .40), ("Fall", "FallLoop", .77),
         ("Land", "LandStandLight", .45), ("LandRun", "LandRunLight", .42), ("LandHard", "LandStandHeavy", .75),
@@ -309,6 +327,36 @@ def add_equipment(bake, pack, ready):
         if name == "Stow":
             keys = tuple(tuple((1 - t, p) for t, p in reversed(hand)) for hand in keys)
         bake.add(pack, name, GASP + "Idle", motion(*keys), .7)
+
+
+def add_pistols(bake):
+    add_movement(bake, "Pistols", LOW, GUN_RUN, AIM)
+    add_equipment(bake, "Pistols", LOW)
+    for context, rest, shot, donor in (
+        ("", LOW, HIP, "Idle"), ("Aim", AIM, AIM, "Idle"),
+        ("Crouch", LOW, HIP, "CrouchIdle"), ("CrouchAim", AIM, AIM, "CrouchIdle"),
+    ):
+        for hands in ("Right", "Left", "Both"):
+            recoil = (shot[0] - 9, shot[1] + 2, shot[2] + 8, shot[3] + 5, shot[4] + 17, shot[5] + 5)
+            loaded = pulse(rest, shot, recoil, .24, .78)
+            dry = pulse(rest, shot, blend(shot, recoil, .15), .24, .72)
+            hold = ((0, rest), (1, rest))
+            for action, curve in (("Fire", loaded), ("Dry", dry)):
+                if action == "Dry" and hands == "Both":
+                    continue
+                bake.add("Pistols", action + hands + context, GASP + donor,
+                         motion(curve if hands != "Left" else hold, curve if hands != "Right" else hold),
+                         .46 if hands != "Both" else .58)
+    for suffix, donor in (("", "Idle"), ("Crouch", "CrouchIdle")):
+        for hands in ("Right", "Left", "Both"):
+            rest = ((0, LOW), (1, LOW))
+            right = ((0, LOW), (.24, GUN_RELOAD), (.43, GUN_CHECK), (.54, GUN_RELOAD), (.76, HIP), (1, LOW))
+            left = ((0, LOW), (.21, GUN_RELOAD), (.39, GUN_CHECK), (.55, GUN_RELOAD), (.8, HIP), (1, LOW))
+            if hands == "Both":
+                left = ((0, LOW), (.34, LOW), (.49, GUN_RELOAD), (.63, GUN_CHECK), (.78, GUN_RELOAD), (1, LOW))
+            bake.add("Pistols", "Reload" + hands + suffix, GASP + donor,
+                     motion(right if hands != "Left" else rest, left if hands != "Right" else rest),
+                     1.52 if hands == "Both" else 1.03)
 
 
 def add_daggers(bake):
@@ -355,9 +403,24 @@ def add_daggers(bake):
 
 
 
+def add_actorcore(bake):
+    importer = runpy.run_path(str(Path(__file__).with_name("import_actorcore_dual_wield.py")))
+    for name, source in importer["import_clips"](bake.mesh).items():
+        # The exported takes have a 30-second preview tail. Keep the actual draw, lower or shooting step.
+        first, last, duration = {
+            "DrawBehindBack": (23, 56, .92), "LowerGuns": (29, 48, .67), "FireAdvance": (100, 128, .93)
+        }[name]
+        frames = source.get_play_length() * 30
+        source_key = "ActorCore/" + name
+        bake.sources[source_key] = source
+        bake.add("Pistols", name, source_key, None, duration, clip_range=(first / frames, last / frames), preserve_arms=True)
+
+
 if __name__ == "__main__":
     chain_knives = runpy.run_path(str(Path(__file__).with_name("build_chain_knives.py")))
     baker = Bake()
     add_daggers(baker)
+    add_pistols(baker)
+    add_actorcore(baker)
     chain_knives["add_chain_knives"](baker)
     baker.register()
