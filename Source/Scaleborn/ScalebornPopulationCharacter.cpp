@@ -2,6 +2,7 @@
 
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimSingleNodeInstance.h"
+#include "Engine/DamageEvents.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -116,7 +117,7 @@ void AScalebornPopulationCharacter::AppendAnimationDependencies(const FString& F
 
 bool AScalebornPopulationCharacter::CanJoinChainGrapple() const
 {
-	return !IsFriendly() && CanBeDamaged() && Health > 0.f && !ChainRider.IsValid()
+	return !IsFriendly() && CanBeDamaged() && Health > 0.f && !ChainRider.IsValid() && !ExecutionRider.IsValid()
 		&& ChainClips.Num() == UE_ARRAY_COUNT(ChainReactionNames)
 		&& !ChainClips.ContainsByPredicate([](const auto& Clip) { return !Clip; })
 		&& GetCharacterMovement()->IsMovingOnGround();
@@ -145,6 +146,84 @@ void AScalebornPopulationCharacter::EndChainReaction()
 	if (Health <= 0.f) return;
 	GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 	SetAction(EAction::Recover);
+}
+
+bool AScalebornPopulationCharacter::CanBeExecuted(bool bPrompted) const
+{
+	return GetExecutionRole() != EScalebornExecutionEnemyRole::None && !GetExecutionSkeletonKey().IsNone()
+		&& !ExecutionRider.IsValid() && !ChainRider.IsValid() && GetCharacterMovement()->IsMovingOnGround()
+		&& (!bPrompted || Health <= MaximumHealth * .25f || Action == EAction::Stagger
+			|| Action == EAction::StaggerSide || Action == EAction::StaggerLeft);
+}
+
+EScalebornExecutionEnemyRole AScalebornPopulationCharacter::GetExecutionRole() const
+{
+	if (IsFriendly() || !CanBeDamaged() || Health <= 0.f) return EScalebornExecutionEnemyRole::None;
+	if (Role == ERole::Mystic) return EScalebornExecutionEnemyRole::Mystic;
+	return Role == ERole::Heavy ? EScalebornExecutionEnemyRole::Heavy : EScalebornExecutionEnemyRole::Quick;
+}
+
+bool AScalebornPopulationCharacter::WouldDieFrom(float Damage, const AActor&, bool) const
+{
+	return Health > 0.f && Damage >= Health;
+}
+
+bool AScalebornPopulationCharacter::BeginExecutionVictim(ACharacter& Attacker, UAnimSequence& Clip, float Duration)
+{
+	if (!CanBeExecuted(false) || Duration <= 0.f || Clip.GetSkeleton() != GetMesh()->GetSkeletalMeshAsset()->GetSkeleton())
+		return false;
+	ExecutionRider = &Attacker;
+	if (StrikeMarker) StrikeMarker->SetVisibility(false);
+	bPowerPrepared = false;
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+	VisualPivot->SetRelativeLocationAndRotation(FVector(0, 0, -GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), FRotator::ZeroRotator);
+	ExecutionPreviousTickOption = GetMesh()->VisibilityBasedAnimTickOption;
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	ActiveClip = &Clip;
+	GetMesh()->PlayAnimation(&Clip, false);
+	GetMesh()->SetPlayRate(Clip.GetPlayLength() / Duration);
+	return true;
+}
+
+bool AScalebornPopulationCharacter::IsExecutionVictim(const ACharacter& Attacker) const
+{
+	return ExecutionRider.Get() == &Attacker;
+}
+
+void AScalebornPopulationCharacter::OnExecutionImpact(int32 Index, bool bFatal, const FVector& Point)
+{
+	if (bFatal && Health <= 0.f) return;
+	if (ACharacter* Attacker = ExecutionRider.Get())
+	{
+		UScalebornFabGameplay::SpawnBlood(*this, Attacker, Point);
+		if (bFatal) ApplyFatalExecutionDamage(*this, *Attacker, Health);
+	}
+}
+
+void AScalebornPopulationCharacter::EndExecutionVictim(bool bRagdoll, FVector StrikeDirection)
+{
+	if (!ExecutionRider.IsValid() && !ExecutionRider.IsStale()) return;
+	ExecutionRider.Reset();
+	if (Health > 0.f)
+	{
+		GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+		SetAction(EAction::Recover);
+	}
+	else if (bRagdoll)
+	{
+		if (!RagdollExecutionVictim(*this, StrikeDirection))
+		{
+			SetAction(EAction::Defeated);
+			SetActorTickEnabled(true);
+		}
+	}
+	else if (GetMesh()->GetSingleNodeInstance())
+	{
+		GetMesh()->SetPosition(GetMesh()->GetSingleNodeInstance()->GetLength(), false);
+		GetMesh()->Stop();
+	}
+	GetMesh()->VisibilityBasedAnimTickOption = ExecutionPreviousTickOption;
 }
 
 UAnimSequence* AScalebornPopulationCharacter::GetClip(EAction State) const
@@ -178,7 +257,7 @@ bool AScalebornPopulationCharacter::Configure(FName Id, FName Region, ERole NewR
 		SetCanBeDamaged(true);
 		const bool bHeavy = Role == ERole::Heavy;
 		const bool bMystic = Role == ERole::Mystic;
-		Health = bHeavy ? 215.f : (bMystic ? 145.f : 88.f);
+		MaximumHealth = Health = bHeavy ? 215.f : (bMystic ? 145.f : 88.f);
 		Power = bHeavy ? 30.f : (bMystic ? 19.f : 12.f);
 		Radius = bHeavy ? 145.f : (bMystic ? 128.f : 86.f);
 		Reach = bHeavy ? 205.f : (bMystic ? 580.f : 148.f);
@@ -624,6 +703,8 @@ void AScalebornPopulationCharacter::TickPose()
 void AScalebornPopulationCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (ExecutionRider.IsValid()) return;
+	if (ExecutionRider.IsStale()) EndExecutionVictim();
 	if (ChainRider.IsValid()) return;
 	if (ChainRider.IsStale()) EndChainReaction();
 	Elapsed += DeltaSeconds;
@@ -652,6 +733,7 @@ void AScalebornPopulationCharacter::Tick(float DeltaSeconds)
 float AScalebornPopulationCharacter::TakeDamage(float Damage, const FDamageEvent& Event, AController* InstigatorController, AActor* Causer)
 {
 	if (IsFriendly() || Health <= 0.f || Damage <= 0.f) return 0.f;
+	const bool bExecutionDamage = IsFatalExecutionDamage(ExecutionRider, Event, Causer);
 	const float Taken = Super::TakeDamage(Damage, Event, InstigatorController, Causer);
 	if (Taken <= 0.f) return 0.f;
 	EndChainReaction();
@@ -668,11 +750,20 @@ float AScalebornPopulationCharacter::TakeDamage(float Damage, const FDamageEvent
 		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		GetCharacterMovement()->DisableMovement();
 		const bool bFromBehind = FVector::DotProduct(GetActorForwardVector(), From) < -.48f;
-		SetAction(bFromBehind && GetClip(EAction::FallBack) ? EAction::FallBack : EAction::Defeated);
+		if (bExecutionDamage)
+		{
+			Action = EAction::Defeated;
+			SetActorTickEnabled(false);
+		}
+		else
+		{
+			EndExecutionVictim();
+			SetAction(bFromBehind && GetClip(EAction::FallBack) ? EAction::FallBack : EAction::Defeated);
+		}
 		SetLifeSpan(18.f);
 		if (auto* Player = Cast<AScalebornPlayerController>(InstigatorController)) Player->GetFabGameplay()->AwardDefeat();
 	}
-	else
+	else if (!ExecutionRider.IsValid())
 	{
 		const double Side = FVector::DotProduct(GetActorRightVector(), From);
 		SetAction(Side < -.52f && GetClip(EAction::StaggerLeft) ? EAction::StaggerLeft

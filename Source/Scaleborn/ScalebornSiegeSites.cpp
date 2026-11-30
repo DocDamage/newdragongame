@@ -192,6 +192,12 @@ namespace
 		}
 		return Candidates;
 	}
+
+	void PlaceRegionalBoss(UWorld& World, ULevel& Level, const FTransform& Placement, EScalebornBoss Kind,
+		const FVector& Site, const FVector& Approach)
+	{
+		PlaceBoss(World, &Level, Kind, RegionCandidates(Level, Placement, Site), Placement.TransformPosition(Approach), 1200.0);
+	}
 }
 
 void ScalebornSiegeSites::PlaceBeach(UWorld& World)
@@ -245,5 +251,16 @@ void ScalebornSiegeSites::PlaceRegion(UWorld& World, ULevel& Level, FName Region
 	{
 		PlaceBoss(World, &Level, EScalebornBoss::Vaelith, RegionCandidates(Level, Placement, FVector(3500, 4600, 360)),
 			Placement.TransformPosition(FVector(800, 8200, 360)), 2950.0);
+	}
+	else if (Region == TEXT("NortheastReach"))
+	{
+		PlaceRegionalBoss(World, Level, Placement, EScalebornBoss::Tideback, FVector(-15850, -4550, 690), FVector(-15000, -7350, 660));
+		PlaceRegionalBoss(World, Level, Placement, EScalebornBoss::Tollkeeper, FVector(-800, 8400, 1570), FVector(-1600, 3970, 1430));
+		PlaceRegionalBoss(World, Level, Placement, EScalebornBoss::Ironhide, FVector(11530, 4970, 2390), FVector(10300, 2600, 2610));
+	}
+	else if (Region == TEXT("SoutheastCoast"))
+	{
+		PlaceRegionalBoss(World, Level, Placement, EScalebornBoss::Briarbreaker, FVector(1550, 1800, 1200), FVector(2150, -1820, 1280));
+		PlaceRegionalBoss(World, Level, Placement, EScalebornBoss::Marksman, FVector(-6200, 1860, 2020), FVector(-9050, 1900, 1800));
 	}
 }

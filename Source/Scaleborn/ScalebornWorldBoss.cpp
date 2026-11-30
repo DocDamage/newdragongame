@@ -98,6 +98,31 @@ namespace
 			{806.f, 245.f, 121.f, 958.f, TEXT("Wing charge"), .63f},
 			{155.f, 205.f, 131.f, 320.f, TEXT("Ashen reprisal"), .49f}, {185.f, 232.f, 157.f, 360.f, TEXT("False wingbeat"), .58f},
 			{0.f, 627.f, 249.f, 609.f, TEXT("Infernal cataclysm"), .69f}, ESpecial::Leap, FLinearColor(1.f, .10f, .02f)},
+		{TEXT("Briarbreaker"), TEXT("Briarbreaker"), 79.f, 126.f, 620.f, 320.f, 1480.f,
+			{136.f, 168.f, 84.f, 262.f, TEXT("Axe hook"), .44f}, {264.f, 280.f, 140.f, 510.f, TEXT("Thorn rush"), .63f},
+			{150.f, 186.f, 94.f, 280.f, TEXT("Cross cut"), .48f}, {417.f, 195.f, 103.f, 590.f, TEXT("Briar charge"), .60f},
+			{140.f, 175.f, 89.f, 270.f, TEXT("Axe reversal")}, {174.f, 191.f, 112.f, 304.f, TEXT("False retreat")},
+			{0.f, 390.f, 148.f, 378.f, TEXT("Riven ground")}, ESpecial::Leap, FLinearColor(.65f, .21f, .075f)},
+		{TEXT("Tollkeeper"), TEXT("The Hollow Tollkeeper"), 82.f, 137.f, 710.f, 225.f, 1480.f,
+			{166.f, 190.f, 94.f, 286.f, TEXT("Funeral sweep"), .51f}, {0.f, 330.f, 141.f, 880.f, TEXT("Grave seal"), .68f},
+			{174.f, 208.f, 102.f, 300.f, TEXT("Tolling return"), .53f}, {458.f, 215.f, 100.f, 653.f, TEXT("Graveward"), .62f},
+			{150.f, 182.f, 103.f, 285.f, TEXT("Iron toll")}, {184.f, 195.f, 108.f, 320.f, TEXT("Hushed step")},
+			{0.f, 452.f, 157.f, 442.f, TEXT("Last bell")}, ESpecial::Mark, FLinearColor(.26f, .45f, .64f)},
+		{TEXT("Marksman"), TEXT("The Ashbound Marksman"), 48.f, 105.f, 460.f, 305.f, 1750.f,
+			{276.f, 298.f, 70.f, 515.f, TEXT("Ash shot"), .55f}, {0.f, 220.f, 139.f, 1100.f, TEXT("Cinder volley"), .59f},
+			{270.f, 292.f, 76.f, 520.f, TEXT("Second chamber"), .47f}, {475.f, 238.f, 86.f, 680.f, TEXT("Running shot")},
+			{235.f, 245.f, 79.f, 430.f, TEXT("Snap shot")}, {305.f, 230.f, 99.f, 490.f, TEXT("False reload")},
+			{0.f, 265.f, 161.f, 1020.f, TEXT("Final round"), .69f}, ESpecial::Mark, FLinearColor(.9f, .35f, .13f)},
+		{TEXT("Ironhide"), TEXT("Ironhide of the Mist"), 84.f, 132.f, 760.f, 268.f, 1510.f,
+			{132.f, 187.f, 107.f, 266.f, TEXT("Iron claw"), .45f}, {0.f, 392.f, 157.f, 370.f, TEXT("Ridgebreaker"), .67f},
+			{151.f, 195.f, 102.f, 286.f, TEXT("Forepaw return")}, {428.f, 210.f, 119.f, 626.f, TEXT("Predator charge"), .61f},
+			{136.f, 183.f, 106.f, 265.f, TEXT("Claw reprisal")}, {166.f, 190.f, 122.f, 294.f, TEXT("False roar")},
+			{0.f, 538.f, 182.f, 512.f, TEXT("Iron convulsion")}, ESpecial::Ring, FLinearColor(.54f, .66f, .72f)},
+		{TEXT("Tideback"), TEXT("The Tideback"), 110.f, 145.f, 810.f, 249.f, 1610.f,
+			{171.f, 225.f, 113.f, 330.f, TEXT("Breakwater fist"), .50f}, {0.f, 450.f, 171.f, 423.f, TEXT("Undertow smash"), .64f},
+			{164.f, 228.f, 105.f, 320.f, TEXT("Returning surge")}, {447.f, 249.f, 111.f, 657.f, TEXT("Breakwater charge")},
+			{158.f, 230.f, 115.f, 320.f, TEXT("Rising tide")}, {190.f, 237.f, 120.f, 349.f, TEXT("False surge")},
+			{0.f, 560.f, 195.f, 530.f, TEXT("Fjordquake")}, ESpecial::Ring, FLinearColor(.14f, .66f, .61f)},
 	};
 	static_assert(UE_ARRAY_COUNT(BossProfiles) == static_cast<int32>(EScalebornBoss::Count));
 
@@ -116,7 +141,7 @@ namespace
 		FStrikeZone Zones[2];
 	};
 
-	const FSignature Signatures[] = {
+	const FSignature Signatures[UE_ARRAY_COUNT(BossProfiles)] = {
 		{TEXT("Twin abyssal seals"), 620.f, {{{270, -170}, {208, 208}, 0.f, 106.f}, {{410, 140}, {223, 223}, 0.f, 128.f}}},
 		{TEXT("Crossing reaps"), 650.f, {{{270, 0}, {420, 149}, -53.f, 123.f}, {{210, 0}, {447, 150}, 54.f, 143.f}}},
 		{TEXT("Graven claws"), 685.f, {{{335, -172}, {391, 146}, -7.f, 118.f}, {{423, 162}, {412, 152}, 8.f, 145.f}}},
@@ -141,7 +166,7 @@ namespace
 		FStrikeZone Super[2];
 	};
 
-	const FSequenceProfile Sequences[] = {
+	const FSequenceProfile Sequences[UE_ARRAY_COUNT(BossProfiles)] = {
 		{TEXT("Undertow procession"), TEXT("Drowning decree"), TEXT("Throne beneath the tide"), nullptr, .94f, 1.f, 0.f, 0.f,
 			{{260, 0}, {465, 133}, 0.f, 115.f}, {{{265, -100}, {330, 330}, 0.f, 132.f}, {{425, 110}, {465, 310}, 15.f, 182.f}}},
 		{TEXT("The four harvests"), TEXT("Reaper's crescent"), TEXT("The last harvest"), TEXT("Gravesky descent"), 1.05f, -1.f, 330.f, 124.f,
@@ -323,7 +348,8 @@ FVector2D AScalebornWorldBoss::GetCapsuleSize(EScalebornBoss Kind)
 FName AScalebornWorldBoss::GetDefeatId(EScalebornBoss Kind)
 {
 	const TCHAR* const Names[] = {TEXT("Boss.Empress"), TEXT("Oath.Wreck"), TEXT("Oath.Desert"), TEXT("Boss.Vaelith"),
-		TEXT("Oath.Keep"), TEXT("Oath.Cave"), TEXT("Oath.Volcano")};
+		TEXT("Oath.Keep"), TEXT("Oath.Cave"), TEXT("Oath.Volcano"), TEXT("Boss.Briarbreaker"), TEXT("Boss.HollowTollkeeper"),
+		TEXT("Boss.AshboundMarksman"), TEXT("Boss.Ironhide"), TEXT("Boss.Tideback")};
 	static_assert(UE_ARRAY_COUNT(Names) == UE_ARRAY_COUNT(BossProfiles));
 	return FName(Names[static_cast<int32>(Kind)]);
 }
@@ -401,7 +427,7 @@ FString AScalebornWorldBoss::GetAttackName() const
 FText AScalebornWorldBoss::GetEncounterLine() const
 {
 	if (Action != EAction::Challenge && Action != EAction::Taunt && Action != EAction::PhaseThreat) return FText::GetEmpty();
-	static const FText Lines[][3] = {
+	static const FText Lines[UE_ARRAY_COUNT(BossProfiles)][3] = {
 		{NSLOCTEXT("Boss", "EmpressChallenge", "Kneel, rider. Even the sea bows here."),
 		 NSLOCTEXT("Boss", "EmpressTaunt", "Keep running. The tide will catch you."),
 		 NSLOCTEXT("Boss", "EmpressPhase", "I will drag this shore beneath the waves.")},
@@ -423,6 +449,11 @@ FText AScalebornWorldBoss::GetEncounterLine() const
 		{NSLOCTEXT("Boss", "InfernalChallenge", "Come closer. Let the mountain see you burn."),
 		 NSLOCTEXT("Boss", "InfernalTaunt", "Fire has longer wings than you."),
 		 NSLOCTEXT("Boss", "InfernalPhase", "Feel the mountain wake.")},
+		{NSLOCTEXT("Boss", "BriarbreakerChallenge", "Your road ends at my briars.")},
+		{NSLOCTEXT("Boss", "TollkeeperChallenge", "One more name for the bell.")},
+		{NSLOCTEXT("Boss", "MarksmanChallenge", "I counted your steps from the ridge.")},
+		{NSLOCTEXT("Boss", "IronhideChallenge", "[Ironhide rakes its claws across the stone.]")},
+		{NSLOCTEXT("Boss", "TidebackChallenge", "[The Tideback lifts its head and lets out a low roar.]")},
 	};
 	static_assert(UE_ARRAY_COUNT(Lines) == UE_ARRAY_COUNT(BossProfiles));
 	return Lines[static_cast<int32>(Kind)][static_cast<int32>(Action) - static_cast<int32>(EAction::Challenge)];
@@ -1180,6 +1211,7 @@ void AScalebornWorldBoss::FinishDefeat(AScalebornPlayerController& Player, bool 
 	Play(bFromRear && HasClip(EAction::DeathForward) ? EAction::DeathForward : EAction::Death);
 	if (ShardIndex != INDEX_NONE) Player.MarkOathBossDefeated(ScalebornOath::GateForShard(ShardIndex));
 	else Player.MarkOptionalBossDefeated(DefeatId);
+	Player.PlayBossKillCam(*this, TEXT("spine_03"));
 	SetLifeSpan(9.f);
 	SetActorTickEnabled(false);
 }

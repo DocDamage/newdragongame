@@ -1,4 +1,5 @@
 #include "ScalebornRiderActionComponent.h"
+#include "ScalebornInventory.h"
 
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -189,6 +190,11 @@ void UScalebornRiderActionComponent::LoadWeaponMeshes()
 
 void UScalebornRiderActionComponent::ToggleWeapon(EScalebornRiderWeapon Weapon)
 {
+	if (Weapon == EScalebornRiderWeapon::ShatteredOath && !HasRestoredOath())
+	{
+		ShowMessage(TEXT("Collect all five Shattered Oath shards to equip the sword."));
+		return;
+	}
 	if (CarriedCrate.IsValid() || IsPushingWheelbarrow()) return;
 	if (!CanUseActions() || FishingPhase != EScalebornFishingPhase::Idle)
 	{
@@ -378,6 +384,7 @@ void UScalebornRiderActionComponent::CycleWeaponModel(bool bReverse)
 
 void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Weapon)
 {
+	if (Weapon == EScalebornRiderWeapon::ShatteredOath && !HasRestoredOath()) return;
 	const bool bBow = Weapon == EScalebornRiderWeapon::Bow;
 	UStaticMesh* Model = nullptr;
 	switch (Weapon)
@@ -395,7 +402,7 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 		[[fallthrough]];
 	case EScalebornRiderWeapon::DualDaggers:
 	case EScalebornRiderWeapon::Knife: Model = KnifeModels.IsValidIndex(KnifeModelIndex) ? KnifeModels[KnifeModelIndex].Get() : KnifeMesh.Get(); break;
-	case EScalebornRiderWeapon::ShatteredOath: Model = HasRestoredOath() && RestoredOathMesh ? RestoredOathMesh.Get() : OathHiltMesh.Get(); break;
+	case EScalebornRiderWeapon::ShatteredOath: Model = RestoredOathMesh; break;
 	case EScalebornRiderWeapon::Torch: Model = TorchMesh; break;
 	case EScalebornRiderWeapon::GreatSword: Model = GreatswordMeshes.IsValidIndex(GreatswordModel) ? GreatswordMeshes[GreatswordModel].Get() : SwordLoadoutMesh.Get(); break;
 	case EScalebornRiderWeapon::SwordShield: Model = LongswordMeshes.IsValidIndex(LongswordModel) ? LongswordMeshes[LongswordModel].Get() : SwordLoadoutMesh.Get(); break;
@@ -515,7 +522,8 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 		Quiver->SetVisibility(bBow);
 	}
 	TickBowstring(0.f);
-	UpdateOathHiltProp();
+	UpdateStowedOath();
+	OnEquipmentChanged.Broadcast();
 }
 
 void UScalebornRiderActionComponent::UpdateTwoHandedWeaponGrip()
@@ -1114,4 +1122,67 @@ void UScalebornRiderActionComponent::ToggleStaff()
 		PolearmModel = LastStaffIndex;
 		SetEquippedWeapon(EScalebornRiderWeapon::Polearm);
 	}
+}
+
+FScalebornEquipmentSave UScalebornRiderActionComponent::CaptureEquipment() const
+{
+	FScalebornEquipmentSave Save;
+	Save.ItemId = ScalebornArmory::EquippedItem(EquippedWeapon, HasDrawnBlades(), IsStaffEquipped());
+	Save.bSingleKatana = BladeStyle == EScalebornBladeStyle::Single;
+	if (EquippedWeapon != EScalebornRiderWeapon::None && HeldWeapon && HeldWeapon->GetStaticMesh())
+		Save.Model = HeldWeapon->GetStaticMesh()->GetFName();
+	if (EquippedWeapon == EScalebornRiderWeapon::SwordShield && EquippedShield && EquippedShield->GetStaticMesh())
+		Save.Shield = EquippedShield->GetStaticMesh()->GetFName();
+	return Save;
+}
+
+void UScalebornRiderActionComponent::RestoreEquipment(const FScalebornEquipmentSave& Saved)
+{
+	using EWeapon = EScalebornRiderWeapon;
+	ClearPlantedSword();
+	SetBladeStyle(EScalebornBladeStyle::None);
+	SetEquippedWeapon(EWeapon::None);
+
+	const auto* Item = ScalebornArmory::Items().FindByPredicate([&Saved](const FScalebornArmoryItem& Candidate)
+	{
+		return Saved.ItemId == Candidate.Id;
+	});
+	if (!Item) return;
+	if (Item->Weapon == EWeapon::None)
+	{
+		SetBladeStyle(Saved.bSingleKatana ? EScalebornBladeStyle::Single : EScalebornBladeStyle::Dual);
+		return;
+	}
+
+	const auto RestoreModel = [](const TArray<TObjectPtr<UStaticMesh>>& Models, FName Name, int32& Index)
+	{
+		const int32 Match = Models.IndexOfByPredicate([Name](const TObjectPtr<UStaticMesh>& Model)
+		{
+			return Model && Model->GetFName() == Name;
+		});
+		if (Match != INDEX_NONE) Index = Match;
+	};
+	switch (Item->Weapon)
+	{
+	case EWeapon::Axe: RestoreModel(AxeMeshes, Saved.Model, AxeModel); break;
+	case EWeapon::Bow: RestoreModel(BowMeshes, Saved.Model, BowModel); break;
+	case EWeapon::Hammer: RestoreModel(HammerModels, Saved.Model, HammerModelIndex); break;
+	case EWeapon::GreatSword: RestoreModel(GreatswordMeshes, Saved.Model, GreatswordModel); break;
+	case EWeapon::Shuriken: RestoreModel(ShurikenMeshes, Saved.Model, ShurikenModel); break;
+	case EWeapon::Knife:
+	case EWeapon::DualDaggers:
+	case EWeapon::ChainKnives: RestoreModel(KnifeModels, Saved.Model, KnifeModelIndex); break;
+	case EWeapon::SwordShield:
+		RestoreModel(LongswordMeshes, Saved.Model, LongswordModel);
+		RestoreModel(ShieldMeshes, Saved.Shield, ShieldModel);
+		break;
+	case EWeapon::Polearm:
+		PolearmModel = Item->bStaff ? LastStaffIndex : 0;
+		RestoreModel(PolearmMeshes, Saved.Model, PolearmModel);
+		if (Item->bStaff != (PolearmModel >= 2)) PolearmModel = Item->bStaff ? LastStaffIndex : 0;
+		if (Item->bStaff) LastStaffIndex = PolearmModel;
+		break;
+	default: break;
+	}
+	SetEquippedWeapon(Item->Weapon);
 }

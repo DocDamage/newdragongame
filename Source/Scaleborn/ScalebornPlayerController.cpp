@@ -12,9 +12,11 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputKeyEventArgs.h"
+#include "Misc/ConfigCacheIni.h"
 #include "ScalebornDragonActionComponent.h"
 #include "ScalebornFabGameplay.h"
 #include "ScalebornHyperSite.h"
+#include "ScalebornKillCamComponent.h"
 #include "ScalebornFlightAnimComponent.h"
 #include "ScalebornRiderActionComponent.h"
 #include "ScalebornRiderAnimationComponent.h"
@@ -38,6 +40,7 @@ AScalebornPlayerController::AScalebornPlayerController()
 void AScalebornPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+	if (GConfig) GConfig->GetBool(TEXT("Scaleborn.Executions"), TEXT("bKillCamEnabled"), bKillCamEnabled, GGameUserSettingsIni);
 	if (IsLocalController() && GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 9.f, FColor::White,
@@ -54,7 +57,7 @@ void AScalebornPlayerController::BeginPlay()
 			     ", Pistol   . Rifle   R Reload   4 Change sword   Shift+4 Change shield\n"
 			     "Shift+, Twin handguns   Shift+- Twin daggers   Alt Volley or heavy strike\n"
 			     "Backslash Shuriken   Shift+Backslash Chain knives   4 Swap model\n"
-			     "/ Staff   - Dagger/knife   O Shattered Oath\n"
+			     "/ Staff   - Dagger/knife   O Restored Shattered Oath   Esc / F4 / Menu Pause\n"
 			     "Spear / blades: F8 animation group   F9 animation   Shift reverses   LMB play\n"
 			     "Ctrl+F8 Mixamo group   Ctrl+F9 Mixamo animation   Shift reverses   F10 play / stop\n"
 			     "F2 Rider animations   F3 Replay selected animation\n"
@@ -67,10 +70,37 @@ void AScalebornPlayerController::BeginPlay()
 	}
 }
 
+void AScalebornPlayerController::ScalebornKillCam(bool bEnabled)
+{
+	bKillCamEnabled = bEnabled;
+	if (IsLocalController() && GConfig)
+	{
+		GConfig->SetBool(TEXT("Scaleborn.Executions"), TEXT("bKillCamEnabled"), bKillCamEnabled, GGameUserSettingsIni);
+		GConfig->Flush(false, GGameUserSettingsIni);
+	}
+}
+
+void AScalebornPlayerController::PlayBossKillCam(ACharacter& Boss, FName ImpactBone)
+{
+	if (APawn* Scarlett = Rider.Get())
+	{
+		if (auto* KillCam = Scarlett->FindComponentByClass<UScalebornKillCamComponent>())
+			KillCam->StartBossShot(*this, Boss, ImpactBone);
+	}
+}
+
 void AScalebornPlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
 	FabGameplay->BindInput(*InputComponent);
+	InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &AScalebornPlayerController::TogglePauseMenu);
+	InputComponent->BindKey(EKeys::F4, IE_Pressed, this, &AScalebornPlayerController::TogglePauseMenu);
+	InputComponent->BindKey(EKeys::Gamepad_Special_Right, IE_Pressed, this, &AScalebornPlayerController::TogglePauseMenu);
+	for (const FKey Key : {EKeys::E, EKeys::Gamepad_FaceButton_Top})
+	{
+		InputComponent->BindKey(Key, IE_Released, this, &AScalebornPlayerController::CancelFabInteraction).bConsumeInput = false;
+	}
+	InputComponent->BindKey(EKeys::Insert, IE_Pressed, this, &AScalebornPlayerController::ToggleDynamicRope);
 	InputComponent->BindKey(EKeys::F2, IE_Pressed, this, &AScalebornPlayerController::ToggleRiderAnimationBrowser);
 	InputComponent->BindKey(EKeys::F3, IE_Pressed, this, &AScalebornPlayerController::ReplayRiderCatalogAnimation);
 	InputComponent->BindKey(EKeys::E, IE_Pressed, this, &AScalebornPlayerController::ToggleDragon);
@@ -125,6 +155,7 @@ void AScalebornPlayerController::SetupInputComponent()
 			Bind(IE_Released, false);
 		}
 	};
+	BindHeld(EKeys::Delete, [this](UScalebornRiderActionComponent&, bool bPressed) { SetDynamicRopePull(bPressed); }, true);
 	BindHeld(EKeys::Zero, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Hammer); }, false);
 	BindHeld(EKeys::Hyphen, [this](UScalebornRiderActionComponent& Actions, bool)
 	{
@@ -261,6 +292,7 @@ FVector2D AScalebornPlayerController::GetRiderMovementInput() const
 void AScalebornPlayerController::OnPossess(APawn* InPawn)
 {
 	CloseRiderAnimationBrowser();
+	ClearFabRiderInput();
 	Super::OnPossess(InPawn);
 	if (!InPawn)
 	{
@@ -292,6 +324,7 @@ void AScalebornPlayerController::OnPossess(APawn* InPawn)
 		Rider = InPawn;
 		if (!OathProgress) LoadOathProgress();
 		FabGameplay->SetRider(InPawn);
+		InstallFabRiderSystems(*InPawn);
 	}
 	ApplyContexts(bDragon ? DragonContexts : RiderContexts);
 }
@@ -304,7 +337,13 @@ void AScalebornPlayerController::ApplyContexts(const TArray<TSoftObjectPtr<UInpu
 	{
 		return;
 	}
-	Input->ClearAllMappings();
+	for (const TArray<TSoftObjectPtr<UInputMappingContext>>* Previous : {&RiderContexts, &DragonContexts})
+	{
+		for (const auto& Context : *Previous)
+		{
+			if (UInputMappingContext* Loaded = Context.Get()) Input->RemoveMappingContext(Loaded);
+		}
+	}
 	for (const TSoftObjectPtr<UInputMappingContext>& Ctx : Contexts)
 	{
 		if (UInputMappingContext* Loaded = Ctx.LoadSynchronous())
@@ -349,7 +388,7 @@ void AScalebornPlayerController::SwitchTo(APawn* NewPawn)
 
 void AScalebornPlayerController::ToggleDragon()
 {
-	if (AScalebornHyperSite::IsPicking(*this)) return;
+	if (IsWeaponWheelOpen() || AScalebornHyperSite::IsPicking(*this)) return;
 	APawn* Current = GetPawn();
 	UScalebornRiderAnimationComponent* Animation = GetRiderAnimation();
 	UScalebornRiderActionComponent* Actions = GetRiderActions();
@@ -519,7 +558,7 @@ void AScalebornPlayerController::OnRiderAttack()
 	if (AScalebornHyperSite::IsPicking(*this)) return;
 	if (UScalebornRiderActionComponent* Actions = GetRiderActions())
 	{
-		Actions->Attack(false, GetRiderMovementInput());
+		if (!IsWeaponWheelOpen()) Actions->Attack(false, GetRiderMovementInput());
 	}
 }
 
@@ -529,6 +568,9 @@ void AScalebornPlayerController::OnRiderKick()
 	{
 		if (UScalebornRiderActionComponent* Actions = GetRiderActions())
 		{
+			if (IsWeaponWheelOpen()) return;
+			if ((IsInputKeyDown(EKeys::LeftAlt) || IsInputKeyDown(EKeys::Gamepad_LeftTrigger))
+				&& Actions->TryAuthoredPairedAction(true)) return;
 			Actions->Attack(true, GetRiderMovementInput());
 		}
 	}

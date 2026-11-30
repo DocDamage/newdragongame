@@ -178,6 +178,30 @@ def build_cemetery():
     sign("CryptForge", (CRYPT_ENTRY[0] + 255, CRYPT_ENTRY[1] + 355))
     ground_marker("CryptForge entrance marker", "ScalebornCryptForgeEntrance", CRYPT_ENTRY, 213)
     surface_guard("Cemetery sentry", (x - 770, y + 640), "Shield", "Cemetery")
+    place_vigil_monument()
+
+
+def place_vigil_monument():
+    tag = "ScalebornNortheastVigilMonument"
+    actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    if any(tag in [str(entry) for entry in actor.tags] for actor in actors.get_all_level_actors()):
+        return
+    folder = "/Game/TA_Sample_Statue/Models"
+    pieces = (("Pedestal", (0, 0, 0), 0), ("Statue", (0, 5.731, 30.205), 0),
+              ("Sword", (-48.544, 41.967, 167.071), -90))
+    assets = [unreal.load_asset(f"{folder}/SM_TA_Sample_{part}_01") for part, _, _ in pieces]
+    if not all(assets):
+        unreal.log_warning("The Fab stone statue pack is required to place the Vigil of Stone in Northeast Reach")
+        return
+    x, y = -5040, -680
+    scale = 1.2
+    anchor = unreal.Vector(x, y, ground(x, y) - assets[0].get_bounding_box().min.z * scale)
+    yaw = -90
+    sine, cosine = math.sin(math.radians(yaw)), math.cos(math.radians(yaw))
+    for (part, (dx, dy, dz), facing), asset in zip(pieces, assets):
+        at = anchor + unreal.Vector(dx * cosine - dy * sine, dx * sine + dy * cosine, dz) * scale
+        mesh_actor(asset, f"Vigil of Stone — {part}", at, unreal.Rotator(yaw=yaw + facing),
+                   scale=(scale, scale, scale), collision="BlockAll" if part == "Pedestal" else "NoCollision", tags=(tag,))
 
 
 def build_bone_temple():

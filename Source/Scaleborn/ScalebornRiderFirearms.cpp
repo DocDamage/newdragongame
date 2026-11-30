@@ -73,7 +73,6 @@ void UScalebornRiderActionComponent::LoadAdditionalLoadoutMeshes()
 		TEXT("Staff_Thornbound_Root_Staff"), TEXT("Staff_Twisted_Ironwood_Staff"), TEXT("Staff_Twisted_Root_Staff"),
 		TEXT("Staff_Undead_Husk_Staff"), TEXT("Staff_Winged_Golden_Staff"), TEXT("Staff_Wing_Spiral_Staff")});
 	if (!PolearmMeshes.IsValidIndex(LastStaffIndex)) LastStaffIndex = 2;
-	OathHiltMesh = FindLoadout(TEXT("ShatteredHilt"));
 	RestoredOathMesh = FindLoadout(TEXT("RestoredShatteredOath"));
 	if (!RestoredOathMesh) RestoredOathMesh = FindLoadout(TEXT("ShatteredOath"));
 }

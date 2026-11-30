@@ -358,7 +358,7 @@ const TCHAR* UScalebornRiderActionComponent::GetGameplayEquipment() const
 	case EScalebornRiderWeapon::ChainKnives: return TEXT("Chain knives");
 	case EScalebornRiderWeapon::Shuriken: return TEXT("Shuriken");
 	case EScalebornRiderWeapon::Rifle: return TEXT("Rifle");
-	case EScalebornRiderWeapon::ShatteredOath: return HasRestoredOath() ? TEXT("Single blade") : TEXT("Knife");
+	case EScalebornRiderWeapon::ShatteredOath: return TEXT("Single blade");
 	case EScalebornRiderWeapon::GreatSword: return TEXT("Greatsword");
 	case EScalebornRiderWeapon::SwordShield: return TEXT("Sword and shield");
 	default: return TEXT("");
@@ -607,6 +607,7 @@ FName UScalebornRiderActionComponent::GetGameplayGuard(const TCHAR* Phase, FName
 
 float UScalebornRiderActionComponent::ModifyIncomingDamage(float Damage, const AActor* Source) const
 {
+	if (IsPlayingExecution()) return 0.f;
 	const bool bUnarmed = EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades();
 	if ((!UsesSwordLoadout() && !bUnarmed && !UsesDaggerMoveset()) || !bGuardHeld || !Source || !IsOnFoot())
 	{

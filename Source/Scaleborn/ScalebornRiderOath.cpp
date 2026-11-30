@@ -26,41 +26,35 @@ void UScalebornRiderActionComponent::SetOathWeaponProp()
 	HeldWeapon->SetRelativeTransform(FTransform(Hand, Grip));
 }
 
-void UScalebornRiderActionComponent::UpdateOathHiltProp()
+void UScalebornRiderActionComponent::UpdateStowedOath()
 {
-	if (!OathHiltMesh || !Rider || !Rider->GetMesh()) return;
-	const bool bCreateProp = !StowedOath;
-	if (bCreateProp)
+	if (!HasRestoredOath())
 	{
-		StowedOath = MakeProp(TEXT("ShatteredOathHilt"), OathHiltMesh);
-		StowedOath->AttachToComponent(Rider->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("pelvis"));
+		if (StowedOath) StowedOath->SetVisibility(false);
+		return;
 	}
-	const bool bRestored = HasRestoredOath() && RestoredOathMesh;
-	UStaticMesh* Desired = bRestored ? RestoredOathMesh.Get() : OathHiltMesh.Get();
-	if (bCreateProp || StowedOath->GetStaticMesh() != Desired)
+	if (!RestoredOathMesh || !Rider || !Rider->GetMesh()) return;
+	if (!StowedOath)
 	{
-		StowedOath->SetStaticMesh(Desired);
-		StowedOath->SetRelativeTransform(bRestored ? FTransform(FRotator(135, 0, 55), FVector(-10, 10, -8))
-			: FTransform(FRotator(165, 22, -16), FVector(3, 19, -4)));
+		StowedOath = MakeProp(TEXT("StowedShatteredOath"), RestoredOathMesh);
+		StowedOath->AttachToComponent(Rider->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("pelvis"));
+		StowedOath->SetRelativeTransform(FTransform(FRotator(135, 0, 55), FVector(-10, 10, -8)));
 	}
 	StowedOath->SetVisibility(EquippedWeapon != EScalebornRiderWeapon::ShatteredOath);
 }
 
 void UScalebornRiderActionComponent::RefreshShatteredOath()
 {
-	if (EquippedWeapon == EScalebornRiderWeapon::ShatteredOath) SetEquippedWeapon(EquippedWeapon);
-	UpdateOathHiltProp();
+	UpdateStowedOath();
 }
 
 bool UScalebornRiderActionComponent::BeginOathStrike(const FAttackRequest& Request, int32 Index)
 {
-	const bool bRestored = HasRestoredOath() && RestoredOathMesh;
-	const FName BasicClips[] = {TEXT("Fab/CloseCombat/SabreAdvance"), TEXT("Fab/CloseCombat/SabreSweep"), TEXT("Fab/CloseCombat/SabreSlash")};
+	if (!HasRestoredOath()) return false;
 	const FName SwordClips[] = {TEXT("Fab/CloseCombat/SwordSlash"), TEXT("Fab/CloseCombat/SwordAdvance"), TEXT("Fab/CloseCombat/SwordSweep")};
 	const FName Clip = IsAirborne() ? FName(TEXT("Fab/AgileCombat/AirSabre"))
-		: bRestored ? SwordClips[Index % UE_ARRAY_COUNT(SwordClips)] : BasicClips[Index % UE_ARRAY_COUNT(BasicClips)];
-	WeaponPackStrike = {bRestored ? ResolveGameplayAnimation(Clip) : Clip, 1.35f, .42f, .78f,
-		bRestored ? 230.f : 112.f, bRestored ? 38.f : 9.f};
+		: SwordClips[Index % UE_ARRAY_COUNT(SwordClips)];
+	WeaponPackStrike = {ResolveGameplayAnimation(Clip), 1.35f, .42f, .78f, 230.f, 38.f};
 	return BeginStrike(WeaponPackStrike, Index, Request.Facing);
 }
 

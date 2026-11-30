@@ -9,6 +9,7 @@
 #include "Engine/SkeletalMeshSocket.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
+#include "Engine/OverlapResult.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
@@ -83,6 +84,8 @@ namespace
 	const FScalebornCombatMove AirAxe{ TEXT("Fab/AgileCombat/AirAxe"), 1.60f, 0.43f, 0.77f, 230.f, 34.f };
 	const FScalebornCombatMove AirBlade{ TEXT("Fab/AgileCombat/AirBlade"), 1.52f, 0.44f, 0.75f, 220.f, 28.f };
 	const FScalebornCombatMove AirSabre{ TEXT("Fab/AgileCombat/AirSabre"), 1.52f, 0.44f, 0.75f, 203.f, 26.f };
+	const FScalebornCombatMove KatanaAerialCombo{ TEXT("Combat/Sword/Air/AerialCombo"), 1.65f, .22f, .88f, 205.f, 16.f };
+	constexpr float KatanaAerialFollowImpact = .70f;
 	constexpr int32 BladeChainLength = 3;
 	const FScalebornCombatMove SabreStrikes[BladeChainLength] = {
 		{ CloseCombatClip(TEXT("SabreSlash")), 1.40f, 0.27f, 0.76f, 214.f, 23.f },
@@ -98,6 +101,9 @@ namespace
 	const FScalebornCombatMove DualLunge{ CloseCombatClip(TEXT("DualLunge")), 1.45f, 0.34f, 0.78f, 216.f, 28.f };
 	const FScalebornCombatMove DualRight{ BladeClip(TEXT("Anim_Attack_04")), 1.35f, 0.53f, 0.81f, 208.f, 26.f };
 	const FScalebornCombatMove DualLeft{ BladeClip(TEXT("Anim_Attack_06")), 1.45f, 0.49f, 0.80f, 208.f, 27.f };
+	const FScalebornCombatMove CrowdSpin{ TEXT("Fab/Paragon/CrowdSpin"), 1.12f, .44f, .82f, 205.f, 30.f, false, false, 360.f };
+	const FScalebornCombatMove SwordSweepHeavy{ TEXT("Fab/Paragon/SwordSweepHeavy"), 1.22f, .48f, .85f, 230.f, 42.f, true, false, 220.f };
+	const FScalebornCombatMove DashSlash{ TEXT("Fab/Paragon/DashSlash"), 1.12f, .52f, .80f, 178.f, 29.f, false, false, 0.f, 270.f };
 	const FScalebornCombatMove CountessQuick{ TEXT("Fab/Paragon/CountessQuick"), 1.20f, 0.25f, 0.78f, 208.f, 25.f };
 	const FScalebornCombatMove CountessBackhand{ TEXT("Fab/Paragon/CountessBackhand"), 1.25f, 0.22f, 0.79f, 212.f, 28.f };
 	const FScalebornCombatMove CountessAir{ TEXT("Fab/Paragon/CountessAir"), 1.30f, 0.28f, 0.75f, 217.f, 28.f };
@@ -226,6 +232,8 @@ UScalebornRiderActionComponent::UScalebornRiderActionComponent()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> FishModel(TEXT("/Game/PIrateIsland/VFX/Static_Meshes/SM_Fish_01"));
+	ExecutionSet = TSoftObjectPtr<UScalebornExecutionSet>(FSoftObjectPath(
+		TEXT("/Game/Scaleborn/Rider/Executions/DA_ScarlettExecutions.DA_ScarlettExecutions")));
 	BladeMesh = Katana.Object;
 	BladeSocketSkeleton = KatanaSockets.Object;
 	RodMesh = FishingRod.Object;
@@ -246,6 +254,7 @@ void UScalebornRiderActionComponent::BeginPlay()
 		Rider->OnTakeAnyDamage.AddDynamic(this, &UScalebornRiderActionComponent::OnOwnerDamaged);
 		Rider->LandedDelegate.AddDynamic(this, &UScalebornRiderActionComponent::OnOwnerLanded);
 		CaptureRoost();
+		LoadExecutions();
 	}
 	else
 	{
@@ -280,7 +289,7 @@ bool UScalebornRiderActionComponent::IsAirborne() const
 
 bool UScalebornRiderActionComponent::CanUseActions() const
 {
-	return Animation && !bDefeated && !Animation->IsRideTransitionActive() && !IsCrawling();
+	return Animation && !bDefeated && !Animation->IsRideTransitionActive() && !IsCrawling() && !IsPlayingExecution();
 }
 
 bool UScalebornRiderActionComponent::CanStartAerialTrick() const
@@ -306,6 +315,7 @@ UStaticMeshComponent* UScalebornRiderActionComponent::MakeProp(FName Name, UStat
 
 void UScalebornRiderActionComponent::SetBladeStyle(EScalebornBladeStyle Style)
 {
+	RightHandKatanaClip = NAME_None;
 	if (bSwordPlanted && Style == EScalebornBladeStyle::Dual)
 	{
 		Style = EScalebornBladeStyle::Single;
@@ -330,12 +340,14 @@ void UScalebornRiderActionComponent::SetBladeStyle(EScalebornBladeStyle Style)
 		FitBlade(RightBlade, TEXT("RightKatanaHandSocket"), TEXT("hand_r"));
 		FitBlade(LeftBlade, TEXT("LeftKatanaHandSocket"), TEXT("hand_l"));
 	}
+	const bool bChanged = BladeStyle != Style;
 	BladeStyle = Style;
 	if (RightBlade)
 	{
 		RightBlade->SetVisibility(Style == EScalebornBladeStyle::Dual);
 		LeftBlade->SetVisibility(HasDrawnBlades());
 	}
+	if (bChanged) OnEquipmentChanged.Broadcast();
 }
 
 void UScalebornRiderActionComponent::CycleHammerAnimation(bool bReverse)
@@ -389,7 +401,7 @@ void UScalebornRiderActionComponent::ClearCombo()
 	bComboHasKick = false;
 }
 
-bool UScalebornRiderActionComponent::BeginCombat(ECombatAction Action, FName Clip, bool bLoop, float PlayRate, bool bDisableRootMotion)
+bool UScalebornRiderActionComponent::BeginCombat(ECombatAction Action, FName Clip, bool bLoop, float PlayRate, bool bDisableRootMotion, float BlendIn)
 {
 	if (IsOnFoot() && !bChargedBow && (Action == ECombatAction::BowDraw || Action == ECombatAction::BowAim
 		|| Action == ECombatAction::BowFire))
@@ -404,7 +416,7 @@ bool UScalebornRiderActionComponent::BeginCombat(ECombatAction Action, FName Cli
 	const bool bBowPhase = !Animation->IsSeated() && (Action == ECombatAction::BowDraw || Action == ECombatAction::BowFire);
 	const bool bHoldCombatClip = bBowPhase || Action == ECombatAction::LandingDraw;
 	if (!(bStrike || bHoldCombatClip ? Animation->PlayCombatAnimation(Clip, PlayRate, bHoldCombatClip, bDisableRootMotion)
-		: Animation->PlayRiderAnimation(Clip, bLoop, PlayRate, false, bDisableRootMotion)))
+		: Animation->PlayRiderAnimation(Clip, bLoop, PlayRate, false, bDisableRootMotion, BlendIn)))
 	{
 		return false;
 	}
@@ -514,6 +526,18 @@ bool UScalebornRiderActionComponent::BeginAttack(const FAttackRequest& Request, 
 		return true;
 	}
 	const int32 Index = bContinue ? ComboIndex + 1 : 0;
+	if (IsOnFoot())
+	{
+		const FScalebornCombatMove* Technique = nullptr;
+		if (Request.bKick && Request.Direction == EAttackDirection::Neutral && BladeStyle == EScalebornBladeStyle::Dual)
+			Technique = &CrowdSpin;
+		else if (Request.bHeavy && (IsSingleKatanaEquipped() || EquippedWeapon == EScalebornRiderWeapon::GreatSword
+			|| EquippedWeapon == EScalebornRiderWeapon::ShatteredOath)) Technique = &SwordSweepHeavy;
+		else if (!Request.bKick && !bContinue && !Request.bHeavy && bSprintHeld && Request.Direction == EAttackDirection::Forward
+			&& BladeStyle == EScalebornBladeStyle::Dual) Technique = &DashSlash;
+		if (Technique && BeginStrike(*Technique, Index, Request.Facing.IsNearlyZero()
+			? FRotator(0.f, Rider->GetController()->GetControlRotation().Yaw, 0.f).Vector() : Request.Facing, true)) return true;
+	}
 	if (UsesSwordLoadout()) return BeginLoadoutStrike(Request, Index);
 	if (EquippedWeapon == EScalebornRiderWeapon::ShatteredOath) return BeginOathStrike(Request, Index);
 	const FScalebornCombatMove* Move = nullptr;
@@ -533,6 +557,7 @@ bool UScalebornRiderActionComponent::BeginAttack(const FAttackRequest& Request, 
 	if (Request.bHeavy)
 	{
 		const FRotator Look(0.f, Rider->GetController()->GetControlRotation().Yaw, 0.f);
+		if (IsSingleKatanaEquipped() && IsAirborne()) return BeginKatanaGroundPound(Look.Vector());
 		return BladeStyle == EScalebornBladeStyle::Dual && BeginStrike(
 			IsAirborne() ? GuardBreakFinisher : GuardBreak, 0, Look.Vector());
 	}
@@ -589,7 +614,12 @@ bool UScalebornRiderActionComponent::BeginAttack(const FAttackRequest& Request, 
 		else if (HasDrawnBlades())
 		{
 			Move = BladeStyle == EScalebornBladeStyle::Single ? &AirSabre : &AirBlade;
-			if (BladeStyle == EScalebornBladeStyle::Dual && !Request.bKick && Request.Direction == EAttackDirection::Forward)
+			if (IsSingleKatanaEquipped() && !Request.bKick)
+			{
+				Fallback = Move;
+				Move = &KatanaAerialCombo;
+			}
+			else if (BladeStyle == EScalebornBladeStyle::Dual && !Request.bKick && Request.Direction == EAttackDirection::Forward)
 			{
 				Fallback = Move;
 				Move = &CountessAir;
@@ -698,6 +728,7 @@ bool UScalebornRiderActionComponent::BeginAttack(const FAttackRequest& Request, 
 	{
 		return false;
 	}
+	if (ActiveMove == &KatanaAerialCombo) UseRightHandKatana();
 	bComboHasKick = EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades()
 		&& (Request.bKick || (bContinue && bComboHasKick));
 	return true;
@@ -932,8 +963,24 @@ bool UScalebornRiderActionComponent::TryParry(const AActor& Attacker)
 	{
 		return false;
 	}
+	const bool bSingleKatana = IsSingleKatanaEquipped();
+	const auto* Player = Cast<AScalebornPlayerController>(Rider->GetController());
+	const bool bRetreating = bSingleKatana && Player
+		&& (Player->GetRiderMovementInput().Y < -.30f || Player->IsInputKeyDown(EKeys::S));
+	const FVector Facing = bRetreating ? FRotator(0.f, Player->GetControlRotation().Yaw, 0.f).Vector() : Rider->GetActorForwardVector();
 	const FVector Source = (Attacker.GetActorLocation() - Rider->GetActorLocation()).GetSafeNormal2D();
-	if (FVector::DotProduct(Source, Rider->GetActorForwardVector()) < 0.5) return false;
+	if (FVector::DotProduct(Source, Facing) < 0.5) return false;
+	if (bSingleKatana)
+	{
+		const bool bLow = bSneakHeld || bRetreating;
+		const FName KatanaParry = bLow ? TEXT("Combat/Sword/Parries/LowParry") : TEXT("Combat/Sword/Parries/InwardParry");
+		if (BeginCombat(ECombatAction::React, KatanaParry, false, 1.7f))
+		{
+			if (bRetreating) Rider->SetActorRotation(Facing.Rotation());
+			UseRightHandKatana();
+			return true;
+		}
+	}
 	const bool bDaggers = UsesDaggerMoveset();
 	if (!BeginCombat(ECombatAction::React, bDaggers ? GetDualWieldClip(TEXT("Parry")) : FName(TEXT("Fab/Paragon/Parry")),
 		false, bDaggers ? 1.f : 1.8f)) return false;
@@ -986,7 +1033,7 @@ void UScalebornRiderActionComponent::HeavyAttack(bool bPressed)
 			FAttackRequest Request;
 			Request.bHeavy = true;
 			Request.Facing = FRotator(0.f, Rider->GetController()->GetControlRotation().Yaw, 0.f).Vector();
-			BeginLoadoutStrike(Request, 0);
+			BeginAttack(Request, false);
 		}
 		return;
 	}
@@ -1020,6 +1067,20 @@ void UScalebornRiderActionComponent::HeavyAttack(bool bPressed)
 		|| (!IsOnFoot() && !IsAirborne()) || FishingPhase != EScalebornFishingPhase::Idle)
 	{
 		return;
+	}
+	if (IsSingleKatanaEquipped() && IsAirborne())
+	{
+		FAttackRequest Request;
+		Request.bHeavy = true;
+		if (CombatAction == ECombatAction::Attack) QueuedAttack = Request;
+		else if (CombatAction == ECombatAction::None) BeginAttack(Request, false);
+		return;
+	}
+	if (IsOnFoot() && IsSingleKatanaEquipped()
+		&& (CombatAction == ECombatAction::None || CombatAction == ECombatAction::Guard || CombatAction == ECombatAction::GuardIntro))
+	{
+		const FRotator Facing(0.f, Rider->GetController()->GetControlRotation().Yaw, 0.f);
+		if (BeginStrike(SwordSweepHeavy, 0, Facing.Vector(), true)) return;
 	}
 	const FVector Input = Rider->GetCharacterMovement()->GetCurrentAcceleration().GetSafeNormal2D();
 	if (IsOnFoot() && !bSneakHeld && !Input.IsNearlyZero()
@@ -1056,7 +1117,7 @@ void UScalebornRiderActionComponent::EvadeOrCancel(const FVector2D& Stick, bool 
 		if (CombatAction == ECombatAction::None) ReleaseWheelbarrow();
 		return;
 	}
-	if (TryTraversalDrop() || CancelAdvancedTechnique())
+	if (IsPlayingExecution() || TryTraversalDrop() || CancelAdvancedTechnique())
 	{
 		return;
 	}
@@ -1316,6 +1377,11 @@ void UScalebornRiderActionComponent::OnOwnerLanded(const FHitResult& Hit)
 		return;
 	}
 	const UCharacterMovementComponent* Movement = Rider->GetCharacterMovement();
+	if (CombatAction == ECombatAction::Attack && ActiveMove == &KatanaAerialCombo && !bFromDragon
+		&& -Movement->GetGravitySpaceZ(Movement->Velocity) < HardLandingSpeed)
+	{
+		return;
+	}
 	if (Movement->IsInWater() || (!bFromDragon && !Animation->IsPlayingFallLoop() && GetRiderLandingAnimation().IsNone()
 		&& -Movement->GetGravitySpaceZ(Movement->Velocity) < HardLandingSpeed))
 	{
@@ -1395,6 +1461,35 @@ void UScalebornRiderActionComponent::StartLandingRecovery(const FVector& ImpactV
 	LockMovement();
 }
 
+bool UScalebornRiderActionComponent::ApplySweepingImpact()
+{
+	const FVector Origin = Rider->GetActorLocation() + FVector(0, 0, 16);
+	const float Reach = ActiveMove->Reach;
+	const double MinDot = FMath::Cos(FMath::DegreesToRadians(ActiveMove->HitArcDegrees * .5));
+	const FVector Facing = Rider->GetActorForwardVector();
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(ScarlettSweep), false, Rider);
+	FCollisionObjectQueryParams Targets(ECC_Pawn);
+	Targets.AddObjectTypesToQuery(ECC_WorldDynamic);
+	Targets.AddObjectTypesToQuery(ECC_PhysicsBody);
+	TArray<FOverlapResult> Hits;
+	GetWorld()->OverlapMultiByObjectType(Hits, Origin, FQuat::Identity, Targets, FCollisionShape::MakeSphere(Reach), Query);
+	TSet<AActor*> Visited;
+	for (const FOverlapResult& Hit : Hits)
+	{
+		AActor* Target = Hit.GetActor();
+		if (!Target || Visited.Contains(Target) || Target->IsAttachedTo(Rider) || !Target->CanBeDamaged()
+			|| (!Target->IsA<APawn>() && !Target->ActorHasTag(TEXT("ScalebornDamageable")))) continue;
+		Visited.Add(Target);
+		const FVector Delta = Target->GetActorLocation() - Origin;
+		if (FMath::Abs(Delta.Z) > 105.f || FVector::DotProduct(Facing, Delta.GetSafeNormal2D()) < MinDot) continue;
+		if (GetWorld()->LineTraceTestByObjectType(Origin, Target->GetActorLocation(), FCollisionObjectQueryParams(ECC_WorldStatic), Query)) continue;
+		const TSubclassOf<UDamageType> Type = ActiveMove->bBreaksGuard
+			? UScalebornGuardBreakDamage::StaticClass() : UDamageType::StaticClass();
+		UGameplayStatics::ApplyDamage(Target, ActiveMove->Damage, Rider->GetController(), Rider, Type);
+	}
+	return true;
+}
+
 bool UScalebornRiderActionComponent::ApplyAttackImpact(bool bMounted, const UStaticMeshComponent* Blade, bool bDownward, float Progress)
 {
 	APawn* Dragon = bMounted ? Cast<APawn>(Rider->GetAttachParentActor()) : nullptr;
@@ -1460,6 +1555,7 @@ bool UScalebornRiderActionComponent::ApplyAttackImpact(bool bMounted, const USta
 			const float Damage = bMounted ? 32.f : ActiveMove ? ActiveMove->Damage : 12.f;
 			const TSubclassOf<UDamageType> DamageType = ActiveMove && ActiveMove->bBreaksGuard
 				? UScalebornGuardBreakDamage::StaticClass() : UDamageType::StaticClass();
+			if (!bMounted && TryAutoExecution(*Target, Damage, ActiveMove && ActiveMove->bBreaksGuard)) return true;
 			UGameplayStatics::ApplyPointDamage(Target, Damage, (End - Start).GetSafeNormal(), Hit, PC, Rider, DamageType);
 			if (ActiveMove == &PolearmShove)
 			{
@@ -1525,6 +1621,12 @@ void UScalebornRiderActionComponent::TickCombat(float DeltaTime)
 	}
 
 	const float Progress = Elapsed / FMath::Max(PhaseLength, 0.01f);
+	if (CombatAction == ECombatAction::Attack && ActiveMove && ActiveMove->DashDistance > 0.f && IsOnFoot())
+	{
+		const float Previous = (Elapsed - DeltaTime) / FMath::Max(PhaseLength, .01f);
+		const float Step = FMath::SmoothStep(.08f, .53f, Progress) - FMath::SmoothStep(.08f, .53f, Previous);
+		Rider->AddActorWorldOffset(Rider->GetActorForwardVector() * (ActiveMove->DashDistance * Step), true);
+	}
 	if (CombatAction == ECombatAction::Evade && IsOnFoot())
 	{
 		const bool bStepLeft = ActionClip == TEXT("Mixamo/Field_Movement/Dodging_Left_Right_Dodge_Mirrored");
@@ -1605,11 +1707,24 @@ void UScalebornRiderActionComponent::TickCombat(float DeltaTime)
 	{
 		TickDualDaggerStrike(Progress);
 	}
+	else if (CombatAction == ECombatAction::Attack && ActiveMove == &KatanaAerialCombo)
+	{
+		const float Previous = (Elapsed - DeltaTime) / FMath::Max(PhaseLength, .01f);
+		const bool bFollowUp = Progress >= KatanaAerialFollowImpact;
+		if (bFollowUp && Previous < KatanaAerialFollowImpact) bImpactApplied = false;
+		const float Impact = bFollowUp ? KatanaAerialFollowImpact : KatanaAerialCombo.Impact;
+		if (!bImpactApplied && Progress >= Impact && (Previous < Impact || Progress < Impact + .12f))
+		{
+			bImpactApplied = ApplyAttackImpact(false, RightBlade.Get(), IsAirborne());
+			if (IsPlayingExecution()) return;
+		}
+	}
 	else if (CombatAction == ECombatAction::Attack && ActiveMove && !bImpactApplied
 		&& Progress >= ActiveMove->Impact && Progress < FMath::Min(ActiveMove->Link, ActiveMove->Impact + 0.26f))
 	{
 		// A lunge may carry Scarlett past a target before the end of the swing.
-		bImpactApplied = ApplyAttackImpact(false);
+		bImpactApplied = ActiveMove->HitArcDegrees > 0.f ? ApplySweepingImpact() : ApplyAttackImpact(false);
+		if (IsPlayingExecution()) return;
 	}
 	if (bQueuedGuardBreakFinisher && CombatAction == ECombatAction::Attack && ActiveMove == &GuardBreak && Progress >= GuardBreak.Link)
 	{
@@ -1950,6 +2065,11 @@ void UScalebornRiderActionComponent::TickComponent(float DeltaTime, ELevelTick T
 {
 	Super::TickComponent(DeltaTime, TickType, TickFunction);
 	if (bDefeated) return;
+	if (IsPlayingExecution())
+	{
+		TickExecution(DeltaTime);
+		return;
+	}
 	if (IsPushingWheelbarrow() && !IsOnFoot())
 	{
 		const UCharacterMovementComponent* Movement = Rider->GetCharacterMovement();
@@ -1973,7 +2093,7 @@ void UScalebornRiderActionComponent::TickComponent(float DeltaTime, ELevelTick T
 		UpdateTwoHandedWeaponGrip();
 		UpdateFirearmGrip();
 		UpdateThrownWeaponProps();
-		UpdateOathHiltProp();
+		UpdateStowedOath();
 	};
 	if (IsCrawling() && TickCrawl())
 	{

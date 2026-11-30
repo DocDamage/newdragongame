@@ -7,7 +7,7 @@
 
 namespace
 {
-	const FName Enter(TEXT("anim_Stand_To_Prone"));
+	const FName EnterCrawlClip(TEXT("anim_Stand_To_Prone"));
 	const FName Exit(TEXT("anim_Prone_To_Stand"));
 	const FName Idle(TEXT("anim_Prone_Idle"));
 	const FName CrawlStarts[] = { TEXT("anim_Prone_Fwd_Start_L"), TEXT("anim_Prone_Fwd_Start_R") };
@@ -54,7 +54,7 @@ void UScalebornRiderActionComponent::ToggleCrawl()
 	if (CombatAction != ECombatAction::None || FishingPhase != EScalebornFishingPhase::Idle || Rider->bIsCrouched)
 		return;
 	StopParagonLocomotion();
-	if (!PlayCrawl(ECrawlPhase::Entering, Enter))
+	if (!PlayCrawl(ECrawlPhase::Entering, EnterCrawlClip))
 		return;
 	PriorCrouchHeight = Move->GetCrouchedHalfHeight();
 	PriorCrouchSpeed = Move->MaxWalkSpeedCrouched;

@@ -20,6 +20,9 @@ prefix = "Fab/Paragon/"
 CLIPS = (
     ("CountessQuick", "CountessManny/Attack/Primary_Attack_A_Fast_V1.FBX", 0, 18, True),
     ("CountessBackhand", "CountessManny/Attack/Primary_Attack_B_Normal.FBX", 0, 23, True),
+    ("CrowdSpin", "CountessManny/Ability/Ability_RMB.FBX", 0, None, False),
+    ("SwordSweepHeavy", "KwangManny/Ability/Ability_R.FBX", 0, None, False),
+    ("DashSlash", "KallariManny/Attack/Attack_Melee_C_Dash.FBX", 0, None, False),
     ("CountessAir", "CountessManny/Attack/Attack_Melee_Air.FBX", 0, 20, False),
     ("CrunchCross", "CrunchManny/Ability/Ability_DashingCross.FBX", 2, 21, True),
     ("CrunchUppercut", "CrunchManny/Ability/Ability_Uppercut.FBX", 2, 20, True),
@@ -261,7 +264,7 @@ def main():
     clips = {}
     for name, _, start, end, root_motion in ALL_CLIPS:
         baked = f"{output_folder}/{name}"
-        if "--only-missing" in sys.argv and assets.does_asset_exist(baked):
+        if ("--only-missing" in sys.argv or os.environ.get("SCALEBORN_PARAGON_ONLY_MISSING") == "1") and assets.does_asset_exist(baked):
             existing = library["require_asset"](baked)
             if end is None or abs(existing.get_play_length() - (end - start) / 30) < 0.001:
                 clips[prefix + name] = existing

@@ -5,7 +5,7 @@ Northeast Reach is a coastal island far northeast of Pirate Bay. Its road runs f
 | Stop | What’s there | Fab source |
 | --- | --- | --- |
 | Fjord landing and village | A walkable timber pier, moored boats, a lookout, village buildings, and a resupply hearth | [Modular Viking Village](https://www.fab.com/listings/a72879ea-577a-4125-bde8-25fdd51060cf) |
-| Churchyard | Grave rows, a shrine, a watchful sentry, and the mausoleum approach to CryptForge | [Graveyard, Cemetery](https://www.fab.com/listings/a91e07d8-8535-4afd-9125-e8ba9ffdc71a) |
+| Churchyard | Grave rows, the Vigil of Stone monument, a watchful sentry, and the mausoleum approach to CryptForge | [Graveyard, Cemetery](https://www.fab.com/listings/a91e07d8-8535-4afd-9125-e8ba9ffdc71a), [Stone statue, pedestal, and sword](https://www.fab.com/listings/9aceb3ef-8c74-432b-b83a-4edfa957926f) |
 | Bone Temple | A ritual terrace guarded by a charger and an archer | [The Bone Temple](https://www.fab.com/listings/6e0f1619-2a1f-4184-b61a-4b35985dc8d7) |
 | Castle of Eternal Mist | An open courtyard between two gates, defended by a shield guard, charger, and archer | [Modular Castle & Dungeon](https://www.fab.com/listings/580d5f13-5e27-4f99-8b6b-a2223874d7cc) |
 | Hidden Tomb | A rocky trailhead and a fixed dungeon with mural-lined chambers | [Modular Cave](https://www.fab.com/listings/59d4daf0-4424-4ad0-a4b5-47e95ff840aa) |

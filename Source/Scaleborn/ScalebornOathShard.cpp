@@ -5,18 +5,33 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
+#include "ScalebornHUD.h"
 #include "ScalebornPlayerController.h"
 
 namespace ScalebornOath
 {
-	const TCHAR* const Gates[] = {TEXT("Oath.Wreck"), TEXT("Oath.Cave"), TEXT("Oath.Keep"),
-		TEXT("Oath.Desert"), TEXT("Oath.Volcano")};
-	static_assert(UE_ARRAY_COUNT(Gates) == ShardCount);
-	const FString SaveSlot(TEXT("ScalebornShatteredOath"));
+	static const FShardTask ShardTasks[] = {
+		{TEXT("Oath.Wreck"), NSLOCTEXT("ScalebornOath", "WreckTask", "The Drowned Watch"),
+			NSLOCTEXT("ScalebornOath", "WreckClue", "Follow the tide to the ribs of a ship that never sailed home.")},
+		{TEXT("Oath.Cave"), NSLOCTEXT("ScalebornOath", "CaveTask", "The Eighth Footfall"),
+			NSLOCTEXT("ScalebornOath", "CaveClue", "Where daylight ends, listen for eight feet in the dark.")},
+		{TEXT("Oath.Keep"), NSLOCTEXT("ScalebornOath", "KeepTask", "The Cold Crown"),
+			NSLOCTEXT("ScalebornOath", "KeepClue", "Behind old battlements, a dead oath still keeps watch.")},
+		{TEXT("Oath.Desert"), NSLOCTEXT("ScalebornOath", "DesertTask", "The Sandbound Toll"),
+			NSLOCTEXT("ScalebornOath", "DesertClue", "Find the narrow throat where dunes swallow the road.")},
+		{TEXT("Oath.Volcano"), NSLOCTEXT("ScalebornOath", "VolcanoTask", "The Ember Vigil"),
+			NSLOCTEXT("ScalebornOath", "VolcanoClue", "Where the mountain bleeds fire, seek the stone that will not burn.")},
+	};
+	static_assert(UE_ARRAY_COUNT(ShardTasks) == ShardCount);
+
+	TConstArrayView<FShardTask> Tasks()
+	{
+		return MakeArrayView(ShardTasks);
+	}
 
 	FName GateForShard(int32 Index)
 	{
-		return Index >= 0 && Index < ShardCount ? FName(Gates[Index]) : NAME_None;
+		return Index >= 0 && Index < ShardCount ? ShardTasks[Index].Gate : NAME_None;
 	}
 }
 
@@ -90,23 +105,6 @@ bool AScalebornOathShard::TryClaim(AScalebornPlayerController& Controller)
 	return true;
 }
 
-void AScalebornPlayerController::LoadOathProgress()
-{
-	if (GetWorld()->WorldType != EWorldType::PIE && UGameplayStatics::DoesSaveGameExist(ScalebornOath::SaveSlot, 0))
-	{
-		OathProgress = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(ScalebornOath::SaveSlot, 0));
-	}
-	if (!OathProgress) OathProgress = NewObject<UScalebornOathProgress>(this);
-}
-
-void AScalebornPlayerController::SaveOathProgress()
-{
-	if (GetWorld()->WorldType != EWorldType::PIE && !UGameplayStatics::SaveGameToSlot(OathProgress, ScalebornOath::SaveSlot, 0))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("Could not save Shattered Oath progress"));
-	}
-}
-
 bool AScalebornPlayerController::MarkOathBossDefeated(FName GateId)
 {
 	if (!OathProgress || GateId.IsNone()) return false;
@@ -119,6 +117,7 @@ bool AScalebornPlayerController::MarkOathBossDefeated(FName GateId)
 		{
 			if (Shard->GetGateId() == GateId) Shard->RefreshGate();
 		}
+		if (auto* HUD = GetHUD<AScalebornHUD>()) HUD->NotifyOathShardReady(Index);
 		SaveOathProgress();
 		return true;
 	}
@@ -164,6 +163,12 @@ bool AScalebornPlayerController::ClaimOathShard(int32 Index, FName GateId)
 {
 	if (!IsOathBossDefeated(GateId) || GateId != ScalebornOath::GateForShard(Index) || HasOathShard(Index)) return false;
 	OathProgress->CollectedMask |= (1 << Index);
+	const int32 Count = GetOathShardCount();
+	if (Count == ScalebornOath::ShardCount)
+	{
+		if (auto* Inventory = TrackedInventory.Get()) Inventory->SetOathRestored(true);
+	}
+	if (auto* HUD = GetHUD<AScalebornHUD>()) HUD->NotifyOathShardClaimed(Count);
 	SaveOathProgress();
 	return true;
 }

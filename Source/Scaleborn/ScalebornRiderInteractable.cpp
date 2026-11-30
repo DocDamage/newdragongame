@@ -1,5 +1,8 @@
 #include "ScalebornRiderInteractable.h"
 
+#include "GameFramework/Pawn.h"
+#include "ScalebornRiderActionComponent.h"
+
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -188,4 +191,23 @@ void AScalebornRiderInteractable::ReleaseCrate(const FVector& Velocity)
 	Visual->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	Visual->SetSimulatePhysics(true);
 	Visual->SetPhysicsLinearVelocity(Velocity);
+}
+
+bool AScalebornRiderInteractable::CanInteract_Implementation(APawn* InteractorPawn) const
+{
+	const auto* Actions = InteractorPawn ? InteractorPawn->FindComponentByClass<UScalebornRiderActionComponent>() : nullptr;
+	return Actions && Actions->CanUseWorldInteractable(*this);
+}
+
+void AScalebornRiderInteractable::OnInteract_Implementation(APawn* InteractorPawn)
+{
+	if (auto* Actions = InteractorPawn ? InteractorPawn->FindComponentByClass<UScalebornRiderActionComponent>() : nullptr)
+	{
+		Actions->UseWorldInteractable(*this);
+	}
+}
+
+void AScalebornRiderInteractable::GetInteractionWidgetInfo_Implementation(APawn*, FText& OutActionText) const
+{
+	OutActionText = FText::FromString(GetUsePrompt());
 }

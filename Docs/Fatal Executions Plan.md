@@ -1,6 +1,6 @@
 # Fatal Executions — plan
 
-**Status** Design draft. The execution triggers, katana paired clips, and kill camera are pending. See the [development status](Development%20Status.md) for existing gameplay and playtest coverage.
+**Status** The execution system, nine unarmed moves, and the boss final-hit camera are installed. The Capoeira catalogue uses the matched shoulder throw and the available paired counter. Six katana executions still need matched sword choreography for both actors. The solo katana FBXs supply regular attack and preview clips in Scarlett’s animation browser. Sentries and 15 compatible upright population rigs have paired clips. Rigs with different body proportions or without the required humanoid chains still need their own staging.
 
 ## Context
 You want each fighting style and weapon style to have a few unique "fatal executions". These are epic paired kill moves. The camera cuts in, follows the weapon or fist to the point of impact, and shows the kill up close.
@@ -11,7 +11,7 @@ Decisions so far:
 - **First pass:** katana (single and dual) and the unarmed styles (Default, Boxing, Capoeira).
 - **Targets:** beach sentries and population enemies (Quick/Heavy/Mystic). On a boss's final hit, only the camera kill-cam plays. There is no paired boss move.
 
-What exists today:
+Baseline before implementation:
 - **Combat** is hand-coded C++ in `UScalebornRiderActionComponent`. Moves are `FScalebornCombatMove` constants (`ScalebornRiderActionComponent.cpp:55-210`). `ApplyAttackImpact()` sweeps and calls `ApplyPointDamage`.
 - **Clips** are looked up by FName through `UScalebornRiderAnimationLibrary` DataAssets.
 - **Paired sentry actions** use `ScalebornRiderPairedActions.cpp`, the `PairedMoveSpecs[]` table, `FindPairedTarget`, `StartPairedStage`, `TickPairedAction`, `AScalebornBeachSentry::PlayPairedAnimation`, and `Animation->GetPairedAnimation()`. These contextual moves are bound to E / Y.

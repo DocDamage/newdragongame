@@ -10,11 +10,11 @@ Pirate Beach is the starting area. A wreck and a ridge each hold a boss, Atlanti
 
 Beyond the coast, the world opens into Dragon Cave, a medieval keep, a desert pass, a village approach, and the volcanic region of VolcanoLand. The Roman Volcanic Temple is an authored dungeon off VolcanoLand. Its guards defend the route to a locked inner sanctum. Dragon Cave leads to the Dwarven Citadel, and the Medieval Kingdom leads to the Elven Winter Watchtower.
 
-Far southeast of Pirate Bay, the Southeast Coast begins with a harbor landing and castle town. The Gladiator Arena sits outside town. The inland road crosses a guarded fortress and climbs to the Messenger Shrine before descending into the cursed village and cemetery. [Southeast Region plan and setup](Docs/Southeast%20Region%20Plan.md)
+Far southeast of Pirate Bay, the Southeast Coast begins at a harbor with a walkable pier and inn. The Gladiator Arena runs a two-round trial outside town. The inland road crosses a guarded fortress, climbs to the Messenger Shrine and overlook, then descends into the cursed village and cemetery. [Southeast Coast route and setup](Docs/Southeast%20Region%20Plan.md)
 
 Far northeast of Pirate Bay, Northeast Reach has a Viking harbor, a churchyard, the Bone Temple, and the Castle of Eternal Mist. Scarlett can enter two guarded dungeons, the Hidden Tomb and CryptForge. [Northeast Reach route and setup](Docs/Northeast%20Region.md)
 
-Scarlett begins with the hilt of Shattered Oath. Five shards lie behind boss encounters across the world. Collect all five to restore the sword. The [boss table](#siege-equipment-and-shattered-oath) shows which encounters guard a shard.
+Scarlett begins with the hilt of Shattered Oath in her inventory's Story Items slot. Five shards lie behind boss encounters across the world. Collect all five to restore and unlock the sword. The [boss table](#siege-equipment-and-shattered-oath) shows which encounters guard a shard.
 
 ## Play as Scarlett
 
@@ -44,11 +44,44 @@ Use **left click / gamepad X or RT** to attack, **V / gamepad B** to kick or use
 | Bow | **3 / D-pad Up** | Draw, aim, and fire on foot or from the saddle. Hold and release **Left Alt** to charge a shot on foot. **4** changes bow models. |
 | Pistol and rifle | **Comma** for pistol, **Period** for rifle | Aim with right click, shoot with left click, and reload with **R / RB**. Firearms have equipped, aimed, and crouched locomotion, cover shooting, recoil, and reload animations. |
 | Chain knives | **Shift+Backslash** | Left click for an eight-move neutral chain or add movement for a directional combo. **Left Alt** uses a heavy strike or late-combo spiral finisher. **V** adds rising and low strikes. Sprint into an attack to cast both chains forward. Attack in the air for swings or use **V** for a diving strike. Solid cover stops the chains. |
-| Shattered Oath | **O** | Equip the hilt. Collect all five boss shards to equip the restored sword. |
+| Shattered Oath | **O** | Equip the restored sword after collecting all five boss shards. |
+| Pause | **Esc** / **F4** / **Menu** | Resume, save or load the current slot, or view inventory and Story Items. Use **F4** in Play In Editor. |
+| Rider appearance | Pause → **Rider Appearance** | Preview Scarlett’s outfit, hairstyle, and cape. Use **Custom…** to pick an outfit, hair, or cape color or enter a six-digit hex code. **Done** keeps the preview edit and **Apply** saves the look across sessions. |
+| Saved looks | **Rider Appearance** → **Saved Looks** | Name the look in the preview and choose **Save Look**. Select a saved look to preview it, then choose **Apply** to wear it. To replace a saved look, enter its name and choose **Update Look**. |
 
 Press **E / gamepad Y** near a suitable wall for cover. **A/D** slides along it, **W** peeks, **Left Ctrl** lowers the stance, and **E / Q** leaves. Near a sentry, the same interaction can start a takedown, shield slam, crouching throw, rear subdue, dagger assassination, or firearm hostage hold, depending on the approach and loadout. Crouch in front of a sentry in Capoeira for the flying shoulder throw. **E** releases a restrained target and **Q** disengages.
 
 With chain knives equipped, aim at an eligible enemy within **4.8 m** and press **E** to catch and pull them in. Left click slams them, **V** throws them forward, **A/D+V** throws them sideways, **E** releases them, and **Q** cancels. Sentries and supported regional humanoids play their own synced reactions.
+
+### Weapon wheel and paired combat
+
+| Action | Controls |
+| --- | --- |
+| Weapon wheel | Hold **F4 / gamepad Menu**, point with the mouse or stick, and release to equip. Select **Next set** and reopen the wheel to browse the other weapons. |
+| Crowd spin | With twin katanas drawn, press **V / B** without a movement direction. |
+| Heavy sword sweep | Press **Left Alt** with the greatsword or single katana drawn on the ground. |
+| Dash slash | With twin katanas drawn, sprint forward and press **left click / X or RT**. |
+| Unarmed takedown or tackle | Face a sentry and press **E / Y**. Approach angle and movement speed select the takedown. Sprinting into range selects a running tackle. |
+| Unarmed shove | Face a nearby sentry and press **Alt+V / LT+B**. |
+
+Scarlett's weapon wheel reads equipped and carried weapons from Advanced Inventory System. Milking a cow adds milk to the same inventory. Inventory changes and weapon selection autosave to the existing Scaleborn progress slot, which the game loads at startup. Open the pause menu and choose **Save Game** or **Load Game** to use that slot during play. Reload while Scarlett is on foot and idle. The next wheel opening highlights the restored weapon on its page.
+
+### Navigation, rope, and dialogue
+
+- Open the world map with **; / gamepad View**. Right-click a point, or press **A** to mark the map center. The waypoint appears on the map and on the Solid Compass. Mark the same point again to clear it.
+- Aim and press **Insert** to throw or retrieve the Dynamic Rope. Hold **Delete** to pull when the rope wraps a target.
+- Press **E / Y** near a resident to open Cometforge dialogue. Residents use their own identity and the bundled on-device model.
+- The `ScalebornStorm 1` console command forms a volumetric storm over the player's current location. Use `ScalebornStorm 0` to dissipate it. The same control is available to Blueprint weather events.
+
+### Fatal executions
+
+- **LMB / gamepad X or RT** can trigger a paired execution when a strike would kill a compatible enemy. Automatic executions share a 20-second cooldown and are less frequent when other enemies are close.
+- Press **E / gamepad Y** when **Execute** appears on a staggered enemy or one at 25% health or below. Some moves require a rear approach. **M** cycles Default, Boxing, and Capoeira.
+- A boss's final hit can start a camera-only shot. Use the console command `ScalebornKillCam 0` to turn off the camera and slow motion, or `ScalebornKillCam 1` to enable them. The selection is saved in your game user settings.
+
+`Scripts/build_executions.py` generates `DA_ScarlettExecutions` and its rider animation library in Unreal Editor 5.9. It builds against the local Mixamo, RamsterZ, and Free Animation Library clips. The first catalogue covers Default, Boxing, and Capoeira against sentries and compatible upright population rigs. Katana entries require paired sword clips. Register clips directly in the data asset or pass a JSON manifest through `SCALEBORN_EXECUTION_FBX`. The manifest accepts local FBXs and installed Unreal animation asset paths.
+
+`Scripts/test_executions.py` checks the catalogue, defeat rewards, live triggers, camera cleanup, and the mounted and swimming restrictions in Pirate Beach PIE. With a front-facing auto entry available for either katana style, the playtest also checks that a lethal attack triggers it. Run with `SCALEBORN_CAPTURE_EXECUTIONS=1` and a rendering RHI to export kill-cam frames and eight angles of the impact pose.
 
 ### Twin weapons and shuriken
 
@@ -73,9 +106,21 @@ The Royal Guard’s Golden Axe is in the axe model cycle. See the [development s
 | Farm, build, and pick locks | Plant, water, harvest, build, rest, and resupply at Scarlett’s home. Pick the inner sanctum lock at the Roman Volcanic Temple. See [location controls](#scarletts-home-and-roman-volcanic-temple). |
 | Rest, advance, and recover | **U** warms up at camp and **Shift+U** rests. **Tab** opens stats, **Page Up / Page Down** select an attribute, and **Enter** upgrades it. Scarlett has hit, knockdown, recovery, and defeat states and can respawn after defeat. |
 
+### Single-katana moves
+
+| Move | Controls |
+| --- | --- |
+| Aerial Combo | Attack in midair with **left click / X or RT** for two strikes. |
+| Ground Pound | Press **Left Alt**, **C**, or **click the right stick** in midair. The hit lands when Scarlett touches down. |
+| Inward Parry | Time **right click / LT** just before a frontal hit. |
+| Low Parry | Hold **Left Ctrl** or **back** while timing the same guard. |
+| Seated Sword Rest | Press **F6** on foot with one katana drawn. Press **F6** again or move to stand. |
+
 ### Animation preview
 
 **F2** opens Scarlett’s animation browser and **F3** replays the selected clip. **F8 / F9** cycle weapon animation groups and clips. **Ctrl+F8 / Ctrl+F9** do the same for Mixamo, and **F10** plays or stops the Mixamo selection. Hold **Shift** to cycle backward. Gameplay actions use clips when the matching move, interaction, or movement state occurs. The browser also contains preview-only clips.
+
+Select `RisingSlash` and click **Use in gameplay** to assign it to the single-katana ground attack. `Scripts/import_katana_animations.py` imports and prepares the katana takes from `new animations/katana animations` in Unreal Editor. `Scripts/test_katana_moveset.py` tests the moves in PIE.
 
 ## Ride the dragon
 
@@ -105,6 +150,11 @@ Pirate Beach places the playable dragon from the project’s `BP_DragonCharacter
 ## Run the project
 
 A playable checkout needs Unreal Engine 5.9, the project’s local `Content/` snapshot, and the external plugins listed in [`Scaleborn.uproject`](Scaleborn.uproject). The snapshot contains the assembled maps, character rigs, and generated assets. The repository carries the source, configuration, and import scripts. Vendor packs, source art, installed vendor plugins, and build outputs are restored locally.
+
+The seven Fab integrations use project-local plugins. Advanced Inventory System, Cometforge NPC, and Volumetric Super Storm were installed from Fab's UE 5.8 packages and rebuilt with the UE 5.9 editor target. For a fresh checkout, copy those plugin source, content, and resources into `Plugins/` using their descriptor names. Cometforge's nested `Source/ThirdParty/LlamaCpp` libraries and `Content/Models` are part of its local runtime.
+
+`Scripts/build_paragon_combat.py` uses the local Paragon Manny archive. `Scripts/build_gasp_pairs.py` builds 12 takedown, eight running tackle, and four shove scenes from the publisher's UE 5.8 archive. Put `GaspAnimationHolding58.zip` in `SourceArt/` or set `SCALEBORN_GASP_ARCHIVE` to its path. Use the Unreal 5.9 editor with `-run=pythonscript` to run the build scripts. [GASP publisher listing and UE 5.8 download](https://www.fab.com/listings/259f8545-f820-47b3-8fc1-e8ec5458214d)
+
 
 Build the `ScalebornEditor` target, open `Scaleborn.uproject`, and open `/Game/Maps/PirateBeach/LV_PirateBeach` in the editor to play the world.
 
@@ -187,7 +237,7 @@ The seven boss models use PolyReady’s free editions. The import scripts add th
 | --- | --- |
 | Movement, rope physics, and interaction | [CMC Plus](https://www.fab.com/listings/4c57a41f-4446-4299-b22f-e24d5ad5c138), [Dynamic Rope](https://www.fab.com/listings/17f62a8f-387b-48b0-9198-af7273dc3733), [Advanced Interaction System](https://www.fab.com/listings/7ff75833-1c75-45c8-99d2-bf05646b81c4), [Velocity Reflect Launch System](https://www.fab.com/listings/621cba9c-2d6c-4158-915a-b11b6dc31d7a) |
 | Combat support | [Advanced Lock-on System](https://www.fab.com/listings/64d7a427-0ef8-4024-9fb8-d883975fa2b1), [Handy Action Base via Handy Combat Framework](https://www.fab.com/listings/f7d85aaa-09c6-49dd-97d7-299e384ba101), [RPG/Soulslike Stats System](https://www.fab.com/listings/924bce12-5249-4e27-83b2-cb7369859758) |
-| UI and feedback | [Easy Display Custom Notification Widget](https://www.fab.com/listings/9283989c-bd26-4f2b-913b-2570300f1b4f), [Solid Compass and Ping System](https://www.fab.com/listings/e1802b21-e2e2-4fd5-b0c6-3f95c1704b2a), [Radial Weapon Wheel](https://www.fab.com/listings/cd303657-74a6-48b8-9087-40969be0598d), [Screen Damage Indicator](https://www.fab.com/listings/eabd932e-a6e9-45aa-a93a-78a77f492709), [Footstep Kit Lite](https://www.fab.com/listings/a590fe62-bbb6-4ee6-9bde-971ca77589df) |
+| UI and feedback | [Easy Display Custom Notification Widget](https://www.fab.com/listings/9283989c-bd26-4f2b-913b-2570300f1b4f), [Solid Compass and Ping System](https://www.fab.com/library/assets/985c3abe-c6e1-46f0-843e-ef58c6d1169e), [Radial Weapon Wheel](https://www.fab.com/listings/cd303657-74a6-48b8-9087-40969be0598d), [Screen Damage Indicator](https://www.fab.com/listings/eabd932e-a6e9-45aa-a93a-78a77f492709), [Footstep Kit Lite](https://www.fab.com/listings/a590fe62-bbb6-4ee6-9bde-971ca77589df) |
 | Cloth and secondary motion | [Kawaii Physics](https://www.fab.com/listings/f870c07e-0a02-4a78-a888-e52a22794572), [Cloth Setup Kit](https://www.fab.com/listings/ba124e92-3dc5-4bcc-ac2f-8a2de165b248) (optional) |
 | Fish movement | [Simple Fish Movement Template](https://www.fab.com/listings/f6ea4830-16b9-48ea-ae09-9510cb637d87) |
 
@@ -211,7 +261,7 @@ Run Scripts/prepare_siege_equipment.py in Blender from the project directory, th
 
 Enemy crews use ballistae as fixed siege weapons. Scarlett can engage the crew while approaching the emplacement.
 
-Scarlett starts with the Shattered Oath hilt. Equip it with O. The fifth shard restores the sword, and the game saves quest progress in the local Shattered Oath save slot.
+Defeating a Shattered Oath guardian briefly shows its shard’s cryptic clue on screen. Claiming a shard shows your progress out of five. The final notice announces **Shattered Oath restored** and points to the weapon wheel so you can equip it yourself. **O** also equips the restored sword. The **Inventory → Story Items** checklist records the guardian defeats and shard claims in the existing save slot.
 
 The gate stays sealed until its world boss is defeated. Each boss has at least 49 clips, with 52 each for the Abyssal Reaper, Vaelith, and the Infernal Dragon Demon. The bosses challenge Scarlett when she approaches, taunt after she evades their attacks, and gesture through new lines when they enrage. The Demonic Spider communicates through body language and captions.
 
@@ -230,6 +280,14 @@ Four-hit combos have a separate ground warning for each hit. After enrage, each 
 Run `Scripts/prepare_boss_animations.py` in Blender from the project directory with the seven original Fab packs in the local cache. Run `Scripts/import_boss_animations.py` in Unreal’s editor Python environment to create the boss meshes, materials, and animations.
 
 Set `SCALEBORN_BOSS_NEW_CLIPS_ONLY=1` for both scripts to update the latest animation set on already imported boss rigs. Set `SCALEBORN_BOSS_TEST_EXTENDED=1` when running `Scripts/test_world_bosses.py` to exercise the new encounter sequences in Play In Editor.
+
+### Optional encounters and appearance
+
+The Tideback, Hollow Tollkeeper, and Ironhide of the Mist can be found in Northeast Reach. Briarbreaker and the Ashbound Marksman are on the Southeast Coast. The encounters use the native Fab meshes and animations from [Rampage](https://www.fab.com/listings/0807cf74-08fd-4a33-8c8d-f33c9439fb1f), [Sevarog](https://www.fab.com/listings/a4882b5e-cfad-4830-a3dd-46a6c31a79b2), [Boris](https://www.fab.com/listings/2e32cbb8-b415-4c39-962f-a687c64263bd), [Grux](https://www.fab.com/listings/8c4bac2c-f7f7-4632-a644-47f4e104f5d8), and [Revenant](https://www.fab.com/listings/a5f05f30-d6bd-48b4-9b41-5f3012c7e95d).
+
+With the native packs in the Fab vault, `Scripts/install_fab_encounters.ps1` mounts the sources. Run `Scripts/import_paragon_encounters.py` in Unreal Editor to prepare the encounter meshes and clips. The Northeast Reach setup places the Vigil of Stone, using the three modular meshes from the [Fab statue pack](https://www.fab.com/listings/9aceb3ef-8c74-432b-b83a-4edfa957926f).
+
+`Scripts/prepare_rider_appearance.py` builds Scarlett’s Mutable torso, hair, and cape graphs and prepares the appearance options. It uses the `MutableSample` project next to `ScalebornUnreal` when it needs the original graph. Set `SCALEBORN_MUTABLE_SAMPLE` to use another local path and `SCALEBORN_BLENDER` to choose the Blender executable for rebuilding the short hairstyle. [Mutable Sample](https://www.fab.com/listings/209e82f6-ad40-4253-b565-d2f65b12efe7)
 
 ## Scarlett’s home and Roman Volcanic Temple
 
@@ -259,4 +317,4 @@ The guards and townsfolk use retargeted Bitpart fidgets, and suitable villagers 
 
 ## What’s left
 
-The [development status](Docs/Development%20Status.md) records implemented features, the scope of existing playtests, local work, and open items. The [fatal executions plan](Docs/Fatal%20Executions%20Plan.md) covers new paired finishers and their camera. The [Southeast Region plan](Docs/Southeast%20Region%20Plan.md) records the first coast build and its remaining work.
+The [development status](Docs/Development%20Status.md) records implemented features, the scope of existing playtests, local work, and open items. The [fatal executions plan](Docs/Fatal%20Executions%20Plan.md) covers new paired finishers and their camera. The [Southeast Coast guide](Docs/Southeast%20Region%20Plan.md) records the route, pack setup, and flight and combat playtests.

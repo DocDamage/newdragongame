@@ -22,6 +22,32 @@ struct FScalebornDismountMomentum
 	FVector FallVelocity;
 };
 
+USTRUCT(BlueprintType)
+struct FScalebornPairedScene
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paired Scene")
+	FName AttackerClip;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paired Scene")
+	FName VictimClip;
+
+	/** Victim position in the attacker's initial actor space (centimeters). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paired Scene")
+	FVector VictimOffset = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paired Scene")
+	float VictimYaw = 0.f;
+
+	/** Horizontal capsule travel, sampled at 30 Hz in the initial attacker frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paired Scene")
+	TArray<FVector> AttackerTravel;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Paired Scene")
+	TArray<FVector> VictimTravel;
+};
+
 UCLASS(BlueprintType)
 class SCALEBORN_API UScalebornRiderAnimationLibrary : public UDataAsset
 {
@@ -30,6 +56,9 @@ class SCALEBORN_API UScalebornRiderAnimationLibrary : public UDataAsset
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider Animation")
 	TMap<FName, TSoftObjectPtr<UAnimSequence>> Clips;
+
+	UPROPERTY(EditAnywhere, Category = "Rider Animation")
+	TMap<FName, FScalebornPairedScene> PairedScenes;
 
 	/** Rider capsule transform relative to the dragon's animated saddle bone. */
 	UPROPERTY(EditAnywhere, Category = "Rider Animation|Mount")
@@ -84,7 +113,8 @@ public:
 	/** Play a named clip on the hidden driver mesh so the outfit and cape follow it. */
 	UFUNCTION(BlueprintCallable, Category = "Rider Animation")
 	UAnimSequence* GetSpearPropClip(FName ClipId) const;
-	bool PlayRiderAnimation(FName ClipId, bool bLoop = false, float PlayRate = 1.f, bool bKeepCycle = false, bool bDisableRootMotion = false);
+	bool PlayRiderAnimation(FName ClipId, bool bLoop = false, float PlayRate = 1.f, bool bKeepCycle = false, bool bDisableRootMotion = false, float BlendIn = -1.f);
+	void RegisterExecutionAnimation(FName Id, TSoftObjectPtr<UAnimSequence> Clip);
 
 	UFUNCTION(BlueprintCallable, Category = "Rider Animation")
 	void StopRiderAnimation();
@@ -124,6 +154,7 @@ public:
 	void PlaySoftLanding(FName Override = NAME_None);
 	float GetClipLength(FName ClipId) const;
 	UAnimSequence* GetPairedAnimation(FName ClipId) const;
+	const FScalebornPairedScene* FindPairedScene(FName Id) const;
 	float GetActiveMontageLength() const;
 
 protected:
@@ -157,6 +188,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UScalebornRiderAnimationLibrary> LoadedLibrary;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UScalebornRiderAnimationLibrary> PairedLibrary;
 
 	UPROPERTY(Transient)
 	TMap<FName, TSoftObjectPtr<UAnimSequence>> CatalogClips;

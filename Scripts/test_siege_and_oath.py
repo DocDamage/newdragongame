@@ -186,8 +186,10 @@ def run():
         teleport(floor)
         yield from until(movement.is_moving_on_ground, "No quest test ground", 6)
         assert player.get_oath_shard_count() == 0
-        yield from equip("O", unreal.ScalebornRiderWeapon.SHATTERED_OATH)
-        assert held_name() == "SM_ShatteredHilt", held_name()
+        yield from tap("O")
+        assert actions.get_equipped_weapon() != unreal.ScalebornRiderWeapon.SHATTERED_OATH
+        assert not any(part.is_visible() and part.static_mesh and part.static_mesh.get_name() == "SM_ShatteredHilt"
+                       for part in rider.get_components_by_class(unreal.StaticMeshComponent))
 
         def find_shard(index):
             return next((s for s in actors(unreal.ScalebornOathShard) if s.get_shard_index() == index), None)
@@ -247,8 +249,10 @@ def run():
             assert player.get_oath_shard_count() == collected + 1, f"{gate} was counted twice"
             locations[gate] = tuple(round(x) for x in shard.get_actor_location().to_tuple())
             unreal.log(f"SCALEBORN SIEGE collected {gate} at {locations[gate]}")
+        assert actions.get_equipped_weapon() != unreal.ScalebornRiderWeapon.SHATTERED_OATH
+        yield from equip("O", unreal.ScalebornRiderWeapon.SHATTERED_OATH)
         assert held_name() == "SM_RestoredShatteredOath", held_name()
-        return {"hilt_at_start": True, "locked_before_defeats": True, "five_sites": locations, "restored_on_fifth": True,
+        return {"hilt_locked_at_start": True, "locked_before_defeats": True, "five_sites": locations, "restored_on_fifth": True,
                 "regional_ballistas": regional_ballistas}
 
     yield from record("shattered_oath", quest())

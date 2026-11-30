@@ -2,10 +2,22 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "ScalebornRiderAppearance.h"
 #include "ScalebornOutfitComponent.generated.h"
 
+class UMaterialInterface;
 class USkeletalMesh;
 class USkeletalMeshComponent;
+
+struct FScalebornAppearanceParts
+{
+	USkeletalMeshComponent* Torso = nullptr;
+	USkeletalMeshComponent* Hair = nullptr;
+	USkeletalMeshComponent* Shoulders = nullptr;
+	USkeletalMeshComponent* Cape = nullptr;
+
+	bool IsComplete() const;
+};
 
 /**
  * Dresses a mannequin-skeleton character as Scarlett the same way the mount/flight review levels do:
@@ -45,14 +57,44 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Outfit")
 	AActor* GetOutfitActor() const { return OutfitActor; }
 
+	bool CanCustomizeAppearance() const { return GetAppearanceParts().IsComplete(); }
+	FScalebornAppearanceParts GetAppearanceParts() const { return {Torso, Hair, Shoulders, Cape}; }
+	const FScalebornAppearance& GetAppearance() const { return Appearance; }
+	UScalebornRiderLook* GetAppliedLook() const { return AppliedLook; }
+	void BuildAppearance(UScalebornRiderLook& Look, const FScalebornAppearance& Choices, TFunction<void(bool)> OnFinished) const;
+	void PaintAppearance(const FScalebornAppearanceParts& Parts, const UScalebornRiderLook& Look,
+		const FScalebornAppearance& Choices, const FScalebornAppearance* Previous = nullptr) const;
+	bool CommitAppearance(UScalebornRiderLook& Look, const FScalebornAppearance& Choices);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	void InitializeAppearance();
+
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> OutfitActor;
 
 	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMeshComponent> Cape;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Torso;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Hair;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Shoulders;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMesh> BaseTorso;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMesh> BaseHair;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInterface>> BaseTorsoMaterials;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInterface>> BaseHairMaterials;
+	UPROPERTY(Transient)
+	TObjectPtr<UScalebornRiderLook> RestoringLook;
+	UPROPERTY(Transient)
+	TObjectPtr<UScalebornRiderLook> AppliedLook;
+	FScalebornAppearance Appearance;
 };

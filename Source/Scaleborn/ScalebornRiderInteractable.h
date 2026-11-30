@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "InteractableInterface.h"
 #include "ScalebornRiderInteractable.generated.h"
 
 class USceneComponent;
@@ -14,7 +15,7 @@ enum class EScalebornInteraction : uint8
 };
 
 UCLASS()
-class SCALEBORN_API AScalebornRiderInteractable : public AActor
+class SCALEBORN_API AScalebornRiderInteractable : public AActor, public IInteractableInterface
 {
 	GENERATED_BODY()
 
@@ -26,6 +27,9 @@ public:
 	void Configure(EScalebornInteraction Type, AScalebornRiderInteractable* Target = nullptr);
 	FVector GetUsePoint() const;
 	FString GetUsePrompt() const;
+	bool CanInteract_Implementation(APawn* InteractorPawn) const override;
+	void OnInteract_Implementation(APawn* InteractorPawn) override;
+	void GetInteractionWidgetInfo_Implementation(APawn* InteractorPawn, FText& OutActionText) const override;
 	FName GetUseClip() const;
 	void ApplyUse();
 	bool IsCow() const { return Interaction == EScalebornInteraction::Cow; }

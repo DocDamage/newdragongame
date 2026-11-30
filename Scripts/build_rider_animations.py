@@ -190,6 +190,13 @@ def motifect_clips(skeleton):
     return validated_clips(MOTIFECT_FOLDER, MOTIFECT_PREFIX, skeleton)
 
 
+def katana_clips(skeleton):
+    clips = {}
+    for category in ("Attacks", "Air", "Parries", "Poses"):
+        clips.update(validated_clips(f"{OUTPUT}/Fab/Katana/{category}", f"Combat/Sword/{category}/", skeleton))
+    return clips
+
+
 def configure_landing_roll(clip):
     animation = unreal.AnimationLibrary
     lock = unreal.RootMotionRootLock.REF_POSE
@@ -273,6 +280,7 @@ def build_fab_shortlist():
     clips.update(validated_clips(MARTIAL_COMBAT_FOLDER, MARTIAL_COMBAT_PREFIX, skeleton))
     clips.update(validated_clips(BUNDLE_COMBAT_FOLDER, BUNDLE_COMBAT_PREFIX, skeleton))
     clips.update(validated_clips(f"{OUTPUT}/Fab/Paragon", "Fab/Paragon/", skeleton))
+    clips.update(katana_clips(skeleton))
     clips[LANDING_FORWARD_ROLL] = prepare_landing_forward_roll()
     report = {}
     for group, root, mesh, picks in FAB_GROUPS:

@@ -80,8 +80,9 @@ void AScalebornFabRegions::BeginPlay()
 	const TCHAR* SoutheastMap = TEXT("/Game/Scaleborn/World/Locations/LV_SoutheastCoast");
 	if (FPackageName::DoesPackageExist(SoutheastMap))
 	{
+		// Give the coast time to stream during a boosted crossing from Pirate Beach.
 		Regions.Add({ TEXT("SoutheastCoast"), FVector::ZeroVector, FTransform(FVector(-172000, 192000, 0)),
-			{ Map(SoutheastMap) }, 126000.0 });
+			{ Map(SoutheastMap) }, 170000.0 });
 	}
 	const TCHAR* NortheastMap = TEXT("/Game/Scaleborn/World/Locations/LV_NortheastReach");
 	if (FPackageName::DoesPackageExist(NortheastMap))
@@ -136,10 +137,11 @@ FString AScalebornFabRegions::GetStreamingStatus(FName Name) const
 
 void AScalebornFabRegions::UpdateStreaming()
 {
-	const bool bSoutheastAvailable = Regions.ContainsByPredicate([](const FRegion& Region)
+	const FRegion* Southeast = Regions.FindByPredicate([](const FRegion& Region)
 	{
 		return Region.Name == TEXT("SoutheastCoast");
 	});
+	const FVector SoutheastBearing = Southeast ? Southeast->Placement.GetLocation().GetSafeNormal2D() : FVector::ZeroVector;
 	const bool bNortheastAvailable = Regions.ContainsByPredicate([](const FRegion& Region)
 	{
 		return Region.Name == TEXT("NortheastReach");
@@ -174,9 +176,16 @@ void AScalebornFabRegions::UpdateStreaming()
 				const double NorthSouth = FMath::Abs(At.X);
 				const double East = At.Y;
 				const bool bIslandApproach = At.X > 0.0 ? bNortheastAvailable && bSharesNortheastApproach
-					: bSoutheastAvailable && bSharesSoutheastApproach;
-				if (bIslandApproach && NorthSouth > 33500.0 && East > 33500.0
-					&& FMath::Abs(NorthSouth - East) < 0.38 * FMath::Min(NorthSouth, East))
+					: Southeast && bSharesSoutheastApproach;
+				// A dragon leaving Pirate Bay on this bearing enters the mainland load radii
+				// before the position-only diagonal rule applies.
+				const bool bFlyingToSoutheast = Southeast && bSharesSoutheastApproach && At.X < 0.0 && East > 0.0
+					&& Pawn->ActorHasTag(TEXT("ScalebornDragon"))
+					&& (At - SoutheastBearing * FVector::DotProduct(At, SoutheastBearing)).SizeSquared2D() < FMath::Square(18000.0)
+					&& FVector::DotProduct((Southeast->Placement.GetLocation() - At).GetSafeNormal2D(),
+						Pawn->GetVelocity().GetSafeNormal2D()) > .94;
+				if (bFlyingToSoutheast || (bIslandApproach && NorthSouth > 33500.0 && East > 33500.0
+					&& FMath::Abs(NorthSouth - East) < 0.38 * FMath::Min(NorthSouth, East)))
 				{
 					continue;
 				}

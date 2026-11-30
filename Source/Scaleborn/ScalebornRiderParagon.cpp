@@ -36,6 +36,9 @@ namespace
 	const FName TurnRight = Paragon(TEXT("TurnRight"));
 	const FName TurnBackLeft = Paragon(TEXT("TurnBackLeft"));
 	const FName TurnBackRight = Paragon(TEXT("TurnBackRight"));
+	const TCHAR* KatanaGroundPound = TEXT("Combat/Sword/Air/GroundPound");
+	const TCHAR* KatanaGroundPoundLanding = TEXT("Combat/Sword/Air/GroundPoundLanding");
+	const TCHAR* KatanaSeatedRest = TEXT("Combat/Sword/Poses/SeatedSwordRest");
 
 	struct FBackwardJogClips
 	{
@@ -68,11 +71,11 @@ namespace
 	};
 }
 
-bool UScalebornRiderActionComponent::StartTechnique(ETechniqueAction Action, const TCHAR* Clip, float PlayRate, bool bLock)
+bool UScalebornRiderActionComponent::StartTechnique(ETechniqueAction Action, const TCHAR* Clip, float PlayRate, bool bLock, bool bLoop)
 {
 	const bool bQualified = FCString::Strchr(Clip, TEXT('/')) != nullptr;
 	const FName Id = bQualified ? ResolveGameplayAnimation(FName(Clip)) : Paragon(Clip);
-	if (!BeginCombat(ECombatAction::Technique, Id, Action == ETechniqueAction::Sword, PlayRate, bQualified))
+	if (!BeginCombat(ECombatAction::Technique, Id, bLoop || Action == ETechniqueAction::Sword, PlayRate, bQualified))
 	{
 		return false;
 	}
@@ -130,6 +133,7 @@ void UScalebornRiderActionComponent::FinishTechnique(bool bStopAnimation, bool b
 	ClearSwingRope();
 	ClearAdvancedTechnique();
 	ClearPairedAction();
+	ClearExecution();
 	ClearChainGrapple();
 	CoverWall.Reset();
 	if (DiveShield)
@@ -296,7 +300,9 @@ void UScalebornRiderActionComponent::UseTechnique(EScalebornRiderTechnique Techn
 	}
 	if (TechniqueAction == ETechniqueAction::Emote)
 	{
+		const bool bStandUp = Technique == EScalebornRiderTechnique::Wait && ActionClip == KatanaSeatedRest;
 		FinishTechnique();
+		if (bStandUp) return;
 	}
 	if (Technique == EScalebornRiderTechnique::Grapple && TechniqueAction == ETechniqueAction::Grapple
 		&& bAerialGrapple && TechniqueStage == 2)
@@ -319,6 +325,10 @@ void UScalebornRiderActionComponent::UseTechnique(EScalebornRiderTechnique Techn
 	if ((Technique == EScalebornRiderTechnique::DiveAttack || Technique == EScalebornRiderTechnique::ShieldDive) && IsAirborne())
 	{
 		const bool bShield = Technique == EScalebornRiderTechnique::ShieldDive;
+		if (!bShield && IsSingleKatanaEquipped() && BeginKatanaGroundPound(FRotator(0.f, Rider->GetController()->GetControlRotation().Yaw, 0.f).Vector()))
+		{
+			return;
+		}
 		if (StartTechnique(bShield ? ETechniqueAction::ShieldDive : ETechniqueAction::Dive,
 			bShield ? TEXT("ShieldDive") : TEXT("Dive"), bShield ? 1.35f : 1.4f, false))
 		{
@@ -408,7 +418,12 @@ void UScalebornRiderActionComponent::UseTechnique(EScalebornRiderTechnique Techn
 		StartTechnique(ETechniqueAction::Emote, TEXT("Meditate"), 1.f, false);
 		break;
 	case EScalebornRiderTechnique::Wait:
-		StartTechnique(ETechniqueAction::Emote, TEXT("Waiting"), 1.f, false);
+		if (IsSingleKatanaEquipped() && StartTechnique(ETechniqueAction::Emote, KatanaSeatedRest, 1.f, false, true))
+		{
+			Rider->GetCharacterMovement()->StopMovementImmediately();
+			UseRightHandKatana();
+		}
+		else StartTechnique(ETechniqueAction::Emote, TEXT("Waiting"), 1.f, false);
 		break;
 	case EScalebornRiderTechnique::QuietSignal:
 		StartTechnique(ETechniqueAction::Emote, TEXT("QuietSignal"), 1.f, false);
@@ -430,6 +445,17 @@ void UScalebornRiderActionComponent::UseTechnique(EScalebornRiderTechnique Techn
 	}
 }
 
+bool UScalebornRiderActionComponent::BeginKatanaGroundPound(const FVector& Facing)
+{
+	if (!StartTechnique(ETechniqueAction::Dive, KatanaGroundPound, 1.15f, false)) return false;
+	LockMovement();
+	Rider->SetActorRotation(Facing.Rotation());
+	Rider->LaunchCharacter(Facing * 100.f - FVector::UpVector * 380.f, true, true);
+	bImpactApplied = true; // This dive already launched. The attack resolves upon landing.
+	UseRightHandKatana();
+	return true;
+}
+
 bool UScalebornRiderActionComponent::BeginDiveLanding(const FHitResult& Hit)
 {
 	if (!IsDiveAttacking() || TechniqueStage != 0)
@@ -438,6 +464,22 @@ bool UScalebornRiderActionComponent::BeginDiveLanding(const FHitResult& Hit)
 	}
 	TechniqueTarget = Hit.ImpactPoint + FVector(0, 0, 65);
 	Rider->GetCharacterMovement()->StopMovementImmediately();
+	if (ActionClip == KatanaGroundPound)
+	{
+		if (Rider->GetCharacterMovement()->IsInWater())
+		{
+			FinishTechnique();
+			return false;
+		}
+		NextTechniqueClip(KatanaGroundPoundLanding, false, 1.65f);
+		if (IsDiveAttacking())
+		{
+			UseRightHandKatana();
+			bImpactApplied = true;
+			ApplyAreaImpact(TechniqueTarget, 170.f, 36.f);
+		}
+		return IsDiveAttacking();
+	}
 	NextTechniqueClip(TechniqueAction == ETechniqueAction::ShieldDive ? TEXT("ShieldDiveRecover") : TEXT("DiveLand"), false, 1.4f);
 	return IsDiveAttacking();
 }
@@ -677,7 +719,8 @@ void UScalebornRiderActionComponent::TickTechnique(float DeltaTime)
 		else if (bEnd && TechniqueStage == 2) FinishTechnique();
 		break;
 	case ETechniqueAction::Emote:
-		if (bEnd || Movement->GetCurrentAcceleration().SizeSquared() > FMath::Square(10.f) || !IsOnFoot()) FinishTechnique();
+		if ((bEnd && ActionClip != KatanaSeatedRest) || Movement->GetCurrentAcceleration().SizeSquared() > FMath::Square(10.f)
+			|| !IsOnFoot()) FinishTechnique();
 		break;
 	default:
 		TickAdvancedTechnique(DeltaTime, Progress);

@@ -478,14 +478,14 @@ bool UScalebornFabGameplay::HasDamageIndicator() const
 	return IsValid(DamageIndicator) && LastDamageTimer > 0.f;
 }
 
-void UScalebornFabGameplay::SpawnBlood(AActor& Victim, const AActor* Source)
+void UScalebornFabGameplay::SpawnBlood(AActor& Victim, const AActor* Source, TOptional<FVector> Point)
 {
 	if (Victim.GetNetMode() == NM_DedicatedServer)
 		return;
 	if (UNiagaraSystem* System = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Vefects/VFX_Free_Blood/VFX/Particles/Once/NS_Blood_Splat_Directional_01_Floor_Once.NS_Blood_Splat_Directional_01_Floor_Once")))
 	{
 		const FVector Away = Source ? Victim.GetActorLocation() - Source->GetActorLocation() : Victim.GetActorForwardVector();
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(&Victim, System, Victim.GetActorLocation() + FVector(0, 0, 35),
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(&Victim, System, Point.Get(Victim.GetActorLocation() + FVector(0, 0, 35)),
 			Away.GetSafeNormal2D().Rotation(), FVector(0.65));
 	}
 }

@@ -25,7 +25,7 @@ public:
 	void RestoreAtCamp();
 	void AwardDefeat();
 	void OnRiderCombatAnimation(UAnimInstance& Animation, UAnimMontage& Montage);
-	static void SpawnBlood(AActor& Victim, const AActor* Source);
+	static void SpawnBlood(AActor& Victim, const AActor* Source, TOptional<FVector> Point = {});
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Combat")
 	AActor* GetLockedTarget() const { return LockedTarget.Get(); }

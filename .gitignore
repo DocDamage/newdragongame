@@ -24,3 +24,6 @@ Content/
 *.fbm/
 *.pyc
 __pycache__/
+/Plugins/AdvancedInventorySystem/
+/Plugins/CometforgeNPC/
+/Plugins/VolumetricSuperStorm/

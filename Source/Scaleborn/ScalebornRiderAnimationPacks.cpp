@@ -183,11 +183,9 @@ bool UScalebornRiderActionComponent::PlaySelectedWeaponPackAnimation(const FVect
 		}
 	}
 	bPackOneHandedSpear = Name.StartsWith(TEXT("Weapons/Spear/1Hand/"));
-	bPackSingleBlade = !bSpear && !Name.StartsWith(TEXT("Combat/DualSword/")) && RightBlade && LeftBlade;
-	if (bPackSingleBlade)
+	if (!bSpear && !Name.StartsWith(TEXT("Combat/DualSword/")) && RightBlade && LeftBlade)
 	{
-		RightBlade->SetVisibility(true);
-		LeftBlade->SetVisibility(false);
+		UseRightHandKatana();
 	}
 	else if (HasDrawnBlades())
 	{
@@ -230,9 +228,21 @@ void UScalebornRiderActionComponent::ShowSpearAnimation(UAnimSequence& Sequence,
 	SpearAnimationPreview->SetPlayRate(PlayRate);
 }
 
+void UScalebornRiderActionComponent::UseRightHandKatana()
+{
+	if (!RightBlade || !LeftBlade) return;
+	RightHandKatanaClip = ActionClip;
+	RightBlade->SetVisibility(true);
+	LeftBlade->SetVisibility(false);
+}
+
 void UScalebornRiderActionComponent::UpdateWeaponPackPreview()
 {
 	const bool bMatchingClip = Animation && Animation->GetActiveRiderAnimation() == ActionClip;
+	if (!RightHandKatanaClip.IsNone() && (!bMatchingClip || RightHandKatanaClip != ActionClip || CombatAction == ECombatAction::None))
+	{
+		SetBladeStyle(BladeStyle);
+	}
 	const bool bPackActive = bMatchingClip && (CombatAction == ECombatAction::WeaponPackMotion
 		|| (CombatAction == ECombatAction::CatalogMotion && ActionClip == SpearPreviewStance)
 		|| CombatAction == ECombatAction::SpearGripChange
@@ -240,11 +250,6 @@ void UScalebornRiderActionComponent::UpdateWeaponPackPreview()
 	if (bPackActive)
 	{
 		return;
-	}
-	if (bPackSingleBlade)
-	{
-		bPackSingleBlade = false;
-		SetBladeStyle(BladeStyle);
 	}
 	bPackOneHandedSpear = false;
 	if (SpearAnimationPreview && SpearAnimationPreview->IsVisible())

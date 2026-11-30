@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "ScalebornExecutionTypes.h"
 #include "ScalebornRiderActionComponent.generated.h"
 
 class ACharacter;
@@ -30,11 +31,15 @@ struct FScalebornCombatMove
 	float Damage;
 	bool bBreaksGuard = false;
 	bool bKeepsMovement = false;
+	float HitArcDegrees = 0.f;
+	float DashDistance = 0.f;
 };
 
 class AScalebornRiderInteractable;
 class AScalebornOathShard;
 class UAnimSequence;
+struct FScalebornPairedScene;
+struct FScalebornEquipmentSave;
 class UPointLightComponent;
 class USoundBase;
 
@@ -83,6 +88,14 @@ public:
 
 	void Attack(bool bKick, const FVector2D& Stick);
 	void ToggleBlades();
+	bool CanUseFabEquipment() const;
+	FScalebornEquipmentSave CaptureEquipment() const;
+	void RestoreEquipment(const FScalebornEquipmentSave& Saved);
+	FSimpleMulticastDelegate OnEquipmentChanged;
+	bool SelectFabEquipment(EScalebornRiderWeapon Weapon, bool bDrawKatana, bool bStaff);
+	bool IsStaffEquipped() const { return EquippedWeapon == EScalebornRiderWeapon::Polearm && PolearmModel >= 2; }
+	bool CanUseWorldInteractable(const AScalebornRiderInteractable& Target) const;
+	bool UseWorldInteractable(AScalebornRiderInteractable& Target);
 	void ToggleWeapon(EScalebornRiderWeapon Weapon);
 	bool ReloadFirearm();
 	bool IsAimingFirearm() const { return bFirearmAimHeld; }
@@ -155,6 +168,16 @@ public:
 	bool TryTraversalDrop();
 	FString GetTraversalPrompt() const;
 	bool TryWorldInteraction();
+	bool TryAuthoredPairedAction(bool bShove);
+
+	UPROPERTY(EditAnywhere, Category = "Scarlett|Executions")
+	TSoftObjectPtr<UScalebornExecutionSet> ExecutionSet;
+	UFUNCTION(BlueprintPure, Category = "Scarlett|Executions")
+	bool IsPlayingExecution() const;
+	UFUNCTION(BlueprintPure, Category = "Scarlett|Executions")
+	FName GetActiveExecution() const;
+	UFUNCTION(BlueprintCallable, Category = "Scarlett|Executions")
+	bool PlayExecutionForTest(ACharacter* Target, FName Name);
 	FString GetWorldInteractionPrompt() const;
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Traversal")
@@ -193,7 +216,7 @@ public:
 	int32 GetFishCaught() const { return FishCaught; }
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Farming")
-	int32 GetMilkCollected() const { return MilkCollected; }
+	int32 GetMilkCollected() const;
 	bool IsPushingWheelbarrow() const { return PushedBarrow.IsValid(); }
 
 protected:
@@ -211,7 +234,7 @@ private:
 	{
 		None, BackEvade, Stagger, Dive, GroundCast, HoverCast, Sword, Grapple, Recall, Emote, ShieldDive, Traversal,
 		Portal, Ward, Distraction, PlantSword, Shadowstrike, AirBrake, Knockdown, RopeSwing, WorldUse,
-		Cover, PairedAction, ChainGrapple
+		Cover, PairedAction, ChainGrapple, Execution
 	};
 	enum class EAttackDirection : uint8 { Neutral, Forward, Side, Back };
 	enum class EComboWeapon : uint8 { Unarmed, Blades, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, ShatteredOath };
@@ -232,6 +255,7 @@ private:
 	void ResetCrawl();
 	bool PlayCrawl(ECrawlPhase Phase, FName Clip, bool bLoop = false);
 	bool IsAirborne() const;
+	bool IsSingleKatanaEquipped() const { return EquippedWeapon == EScalebornRiderWeapon::None && BladeStyle == EScalebornBladeStyle::Single; }
 	bool CanUseActions() const;
 	bool BeginAttack(const FAttackRequest& Request, bool bContinue);
 	bool UsesDaggerMoveset() const;
@@ -260,7 +284,7 @@ private:
 	bool BeginStrike(const FScalebornCombatMove& Move, int32 Index, const FVector& Facing, bool bDisableRootMotion = false);
 	bool BeginAssignedStrike(bool bKick, const FVector& Facing);
 	bool IsMovingBladeStrike() const;
-	bool BeginCombat(ECombatAction Action, FName Clip, bool bLoop = false, float PlayRate = 1.f, bool bDisableRootMotion = false);
+	bool BeginCombat(ECombatAction Action, FName Clip, bool bLoop = false, float PlayRate = 1.f, bool bDisableRootMotion = false, float BlendIn = -1.f);
 	bool QueueWeaponCombo(EComboWeapon Weapon);
 	bool UseBufferedCombatInput(bool bContinue);
 	bool BeginWeaponCombo(EComboWeapon Weapon);
@@ -276,7 +300,7 @@ private:
 	void TickCombat(float DeltaTime);
 	void HeavyAttack(bool bPressed);
 	void SetChargedBow(bool bPressed);
-	bool StartTechnique(ETechniqueAction Action, const TCHAR* Clip, float PlayRate = 1.f, bool bLock = true);
+	bool StartTechnique(ETechniqueAction Action, const TCHAR* Clip, float PlayRate = 1.f, bool bLock = true, bool bLoop = false);
 	void NextTechniqueClip(const TCHAR* Clip, bool bLoop = false, float PlayRate = 1.f);
 	void TickTechnique(float DeltaTime);
 	bool BeginAdvancedTechnique(EScalebornRiderTechnique Technique);
@@ -298,9 +322,31 @@ private:
 	AScalebornBeachSentry* FindPairedTarget(EPairedMove& Move) const;
 	FString GetPairedActionPrompt() const;
 	bool TryPairedAction();
+	void LoadExecutions();
+	TOptional<EScalebornExecutionStyle> GetExecutionStyle() const;
+	bool CanStartExecution(EScalebornExecutionTrigger Trigger) const;
+	bool FindExecutionAlignment(const ACharacter& Target, const FScalebornExecution& Execution,
+		FVector& Destination, FRotator& Facing, bool& bBehind) const;
+	const FScalebornExecution* ChooseExecution(const ACharacter& Target, EScalebornExecutionTrigger Trigger,
+		bool bPick, FName Requested = NAME_None) const;
+	ACharacter* FindPromptedExecutionTarget() const;
+	bool TryPromptedExecution();
+	bool TryAutoExecution(AActor& Target, float Damage, bool bBreaksGuard);
+	bool StartExecution(ACharacter& Target, const FScalebornExecution& Entry);
+	void TickExecution(float DeltaTime);
+	void ClearExecution();
 	bool StartPairedStage(AScalebornBeachSentry& Target, FName PlayerClip, FName PartnerClip, float Duration, bool bLoop = false);
 	void TickPairedAction(float DeltaTime, float Progress);
 	void ClearPairedAction();
+	AScalebornBeachSentry* FindAuthoredPairedTarget(bool bShove, const FScalebornPairedScene*& Scene, FTransform& Staging,
+		float& Damage) const;
+	void TickAuthoredPair(AScalebornBeachSentry& Target, float Progress);
+
+	const FScalebornPairedScene* ActivePairedScene = nullptr;
+	FTransform PairedSceneBasis;
+	FVector PairedVictimOrigin = FVector::ZeroVector;
+	float PairedSceneDamage = 0.f;
+	bool bUseLeftTackle = true;
 	bool TryThrowCarriedCrate();
 	void ReleaseCarriedCrate(const FVector& Velocity = FVector::ZeroVector);
 	bool BeginWheelbarrow(AScalebornRiderInteractable& Barrow);
@@ -344,6 +390,8 @@ private:
 	void SetParagonMovement(float Speed, bool bFaceCamera, float LookYaw, float DeltaTime);
 	void StopParagonLocomotion(bool bRestoreMovement = true);
 	bool BeginDiveLanding(const FHitResult& Hit);
+	bool BeginKatanaGroundPound(const FVector& Facing);
+	bool ApplySweepingImpact();
 	bool ApplyAttackImpact(bool bMounted, const UStaticMeshComponent* Blade = nullptr, bool bDownward = false, float Progress = 0.f);
 	void SetBladeStyle(EScalebornBladeStyle Style);
 	void LoadWeaponMeshes();
@@ -365,6 +413,7 @@ private:
 	bool PlaySelectedWeaponPackAnimation(const FVector& Facing);
 	bool PlaySpearPropAnimation(FName Clip, float PlayRate, ECombatAction Action = ECombatAction::WeaponPackMotion);
 	void UpdateWeaponPackPreview();
+	void UseRightHandKatana();
 	void PlaySpearCompanion(FName BodyClip, float PlayRate);
 	FName GetSpearGait(bool bMoving, bool bRunning, bool bSneaking) const;
 	bool BeginSpearGripStrike(const FAttackRequest& Request, int32 Index);
@@ -377,7 +426,7 @@ private:
 	void SetOathWeaponProp();
 	bool HasRestoredOath() const;
 	bool BeginOathStrike(const FAttackRequest& Request, int32 Index);
-	void UpdateOathHiltProp();
+	void UpdateStowedOath();
 	AScalebornOathShard* FindOathShard() const;
 	void InspectWithTorch();
 	void SetTorchLit(bool bLit);
@@ -389,7 +438,6 @@ private:
 	void ClearMixamoProps();
 	bool BeginHammerDash(const FVector& Input);
 	void UpdateTwoHandedWeaponGrip();
-	bool IsStaffEquipped() const { return EquippedWeapon == EScalebornRiderWeapon::Polearm && PolearmModel >= 2; }
 	APlayerController* GetMountedBowController() const;
 	void ToggleMountedBow();
 	void TickMountedBowEquipment(float Progress);
@@ -519,8 +567,6 @@ private:
 	TArray<TObjectPtr<UStaticMesh>> HammerModels;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMesh>> KnifeModels;
-	UPROPERTY(Transient)
-	TObjectPtr<UStaticMesh> OathHiltMesh;
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> RestoredOathMesh;
 	UPROPERTY(Transient)
@@ -655,6 +701,19 @@ private:
 	TWeakObjectPtr<UPrimitiveComponent> CoverWall;
 	FVector CoverNormal = FVector::ZeroVector;
 	TWeakObjectPtr<AScalebornBeachSentry> PairedTarget;
+	UPROPERTY(Transient)
+	TObjectPtr<UScalebornExecutionSet> LoadedExecutionSet;
+	TWeakObjectPtr<ACharacter> ExecutionTarget;
+	TOptional<FScalebornExecution> ActiveExecution;
+	TMap<FName, double> ExecutionCooldowns;
+	FName LastExecution;
+	FVector ExecutionStart = FVector::ZeroVector;
+	FVector ExecutionDestination = FVector::ZeroVector;
+	double NextAutoExecution = 0.0;
+	int32 ExecutionImpact = 0;
+	bool bExecutionRiderDamageable = false;
+	bool bExecutionIgnoreRider = false;
+	bool bExecutionIgnoreTarget = false;
 	TWeakObjectPtr<ACharacter> ChainGrappleTarget;
 	EChainGrapple ChainGrappleStage = EChainGrapple::Cast;
 	TOptional<EChainGrapple> QueuedChainFinisher;
@@ -667,7 +726,7 @@ private:
 	float BarrowTurn = 0.f;
 	double BarrowHandleDistance = 111.0;
 	bool bParkBarrowAfterDump = false;
-	int32 MilkCollected = 0;
+	bool StoreMilk();
 	bool bMixamoLedge = false;
 	bool bLedgeForwardReleased = false;
 	TWeakObjectPtr<AScalebornSwingRope> SwingRope;
@@ -706,7 +765,7 @@ private:
 	bool bCatalogStartedSeated = false;
 	FScalebornCombatMove WeaponPackStrike{};
 	bool bMixamoBrowserVisible = false;
-	bool bPackSingleBlade = false;
+	FName RightHandKatanaClip;
 	bool bPackOneHandedSpear = false;
 	FVector BowstringOffset = FVector::ZeroVector;
 	FVector BowstringReleaseOffset = FVector::ZeroVector;

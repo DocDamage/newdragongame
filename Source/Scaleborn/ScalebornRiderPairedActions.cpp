@@ -1,6 +1,8 @@
 #include "ScalebornRiderActionComponent.h"
 
 #include "Animation/AnimSequence.h"
+#include "Components/CapsuleComponent.h"
+#include "ScalebornGuardBreakDamage.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -80,7 +82,14 @@ AScalebornBeachSentry* UScalebornRiderActionComponent::FindPairedTarget(EPairedM
 FString UScalebornRiderActionComponent::GetPairedActionPrompt() const
 {
 	if (TechniqueAction == ETechniqueAction::PairedAction)
-		return PairedMove == EPairedMove::Restrain ? TEXT("E / Y Release sentry   Q Cancel") : TEXT("Q Cancel");
+		return !ActivePairedScene && PairedMove == EPairedMove::Restrain ? TEXT("E / Y Release sentry   Q Cancel") : TEXT("Q Cancel");
+	if (FindPromptedExecutionTarget()) return TEXT("E / Y Execute");
+	const FScalebornPairedScene* Scene = nullptr;
+	FTransform Staging;
+	float Damage;
+	if (FindAuthoredPairedTarget(false, Scene, Staging, Damage))
+		return Scene->AttackerClip.ToString().StartsWith(TEXT("Paired/Tackle_"))
+			? TEXT("E / Y Tackle") : TEXT("E / Y Takedown");
 	EPairedMove Choice;
 	return FindPairedTarget(Choice) ? FString(PairedMoveSpecs[static_cast<int32>(Choice)].Prompt) : FString();
 }
@@ -113,7 +122,7 @@ bool UScalebornRiderActionComponent::TryPairedAction()
 	if (TechniqueAction == ETechniqueAction::PairedAction)
 	{
 		if (AScalebornBeachSentry* Target = PairedTarget.Get();
-			Target && PairedMove == EPairedMove::Restrain && TechniqueStage < 2)
+			!ActivePairedScene && Target && PairedMove == EPairedMove::Restrain && TechniqueStage < 2)
 		{
 			if (StartPairedStage(*Target, ReleaseRider, ReleasePartner, 1.35f)) TechniqueStage = 2;
 			else FinishTechnique();
@@ -121,6 +130,7 @@ bool UScalebornRiderActionComponent::TryPairedAction()
 		return true;
 	}
 
+	if (TryAuthoredPairedAction(false)) return true;
 	EPairedMove Move;
 	AScalebornBeachSentry* Target = FindPairedTarget(Move);
 	if (!Target) return false;
@@ -144,6 +154,11 @@ void UScalebornRiderActionComponent::TickPairedAction(float DeltaTime, float Pro
 	if (!Target || !Target->IsPairedWith(*Rider) || !IsOnFoot())
 	{
 		FinishTechnique();
+		return;
+	}
+	if (ActivePairedScene)
+	{
+		TickAuthoredPair(*Target, Progress);
 		return;
 	}
 	if (TechniqueStage == 0 && Progress >= .09f && Progress <= .42f)
@@ -173,7 +188,124 @@ void UScalebornRiderActionComponent::TickPairedAction(float DeltaTime, float Pro
 
 void UScalebornRiderActionComponent::ClearPairedAction()
 {
-	if (AScalebornBeachSentry* Target = PairedTarget.Get(); Target && Rider && Target->IsPairedWith(*Rider))
-		Target->EndPairedAnimation();
+	AScalebornBeachSentry* Target = PairedTarget.Get();
+	if (ActivePairedScene && Rider && Target)
+	{
+		Rider->GetCapsuleComponent()->IgnoreActorWhenMoving(Target, false);
+		Target->GetCapsuleComponent()->IgnoreActorWhenMoving(Rider, false);
+	}
+	if (Target && Rider && Target->IsPairedWith(*Rider)) Target->EndPairedAnimation();
+	ActivePairedScene = nullptr;
 	PairedTarget.Reset();
+}
+
+AScalebornBeachSentry* UScalebornRiderActionComponent::FindAuthoredPairedTarget(bool bShove,
+	const FScalebornPairedScene*& Scene, FTransform& Staging, float& Damage) const
+{
+	if (!CanUseActions() || !IsOnFoot() || HasDrawnBlades() || EquippedWeapon != EScalebornRiderWeapon::None
+		|| FishingPhase != EScalebornFishingPhase::Idle || CarriedCrate.IsValid() || IsPushingWheelbarrow()
+		|| (CombatAction != ECombatAction::None && !(bShove && (CombatAction == ECombatAction::Guard
+			|| CombatAction == ECombatAction::GuardIntro))) || (!bShove && bSneakHeld)) return nullptr;
+
+	const FVector Origin = Rider->GetActorLocation();
+	const FVector Facing = FRotator(0.f, Rider->GetController()->GetControlRotation().Yaw, 0.f).Vector();
+	const double Speed = Rider->GetVelocity().Size2D();
+	const bool bTackle = !bShove && bSprintHeld && Speed >= 245.0;
+	const TCHAR* Gait = Speed >= 295.0 ? TEXT("Run") : Speed >= 90.0 ? TEXT("Walk") : TEXT("Stand");
+	AScalebornBeachSentry* Best = nullptr;
+	double BestDistance = FMath::Square(bShove ? 165.0 : bTackle ? 340.0 : 270.0);
+	for (TActorIterator<AScalebornBeachSentry> It(GetWorld()); It; ++It)
+	{
+		AScalebornBeachSentry* Target = *It;
+		const FVector Offset = Target->GetActorLocation() - Origin;
+		const double Distance = Offset.SizeSquared2D();
+		if (Distance > BestDistance || FMath::Abs(Offset.Z) > 45.0 || !Target->CanJoinPairedMove()
+			|| FVector::DotProduct(Facing, Offset.GetSafeNormal2D()) < .67) continue;
+
+		const FVector Approach = Target->GetActorTransform().InverseTransformVectorNoScale(-Offset);
+		const TCHAR* Side = FMath::Abs(Approach.X) >= FMath::Abs(Approach.Y)
+			? (Approach.X >= 0.0 ? TEXT("F") : TEXT("B")) : (Approach.Y >= 0.0 ? TEXT("R") : TEXT("L"));
+		const FString Key = bShove ? FString::Printf(TEXT("Shove_%s"), Side)
+			: bTackle ? FString::Printf(TEXT("Tackle_%s_%s"), Side, bUseLeftTackle ? TEXT("Lfoot") : TEXT("Rfoot"))
+			: FString::Printf(TEXT("Takedown_%s_%s"), Gait, Side);
+		const FScalebornPairedScene* Candidate = Animation->FindPairedScene(FName(*Key));
+		if (!Candidate || Candidate->VictimOffset.IsNearlyZero() || Candidate->AttackerTravel.Num() < 2
+			|| Candidate->VictimTravel.Num() != Candidate->AttackerTravel.Num()) continue;
+
+		const FRotator StartFacing(0.f, Offset.Rotation().Yaw - Candidate->VictimOffset.Rotation().Yaw, 0.f);
+		FVector Start = Target->GetActorLocation() - StartFacing.RotateVector(Candidate->VictimOffset);
+		Start.Z = Origin.Z;
+		if (FVector::DistSquared2D(Start, Origin) > FMath::Square(110.0)) continue;
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(ScarlettAuthoredPair), false, Rider);
+		Query.AddIgnoredActor(Target);
+		if (GetWorld()->LineTraceTestByChannel(Origin, Target->GetActorLocation(), ECC_Visibility, Query)
+			|| !TraversalPathClear(Origin, Start)) continue;
+		Best = Target;
+		BestDistance = Distance;
+		Scene = Candidate;
+		Staging = FTransform(StartFacing, Start);
+		Damage = bShove ? 12.f : bTackle ? 36.f : 46.f;
+	}
+	return Best;
+}
+
+bool UScalebornRiderActionComponent::TryAuthoredPairedAction(bool bShove)
+{
+	const FScalebornPairedScene* Scene = nullptr;
+	FTransform Staging;
+	float Damage;
+	AScalebornBeachSentry* Target = FindAuthoredPairedTarget(bShove, Scene, Staging, Damage);
+	if (!Target) return false;
+
+	const float Duration = Animation->GetClipLength(Scene->AttackerClip);
+	const FTransform Original = Rider->GetActorTransform();
+	FHitResult Hit;
+	Rider->SetActorLocationAndRotation(Staging.GetLocation(), Staging.GetRotation(), true, &Hit);
+	if (Hit.bBlockingHit || !StartPairedStage(*Target, Scene->AttackerClip, Scene->VictimClip, Duration))
+	{
+		Rider->SetActorTransform(Original);
+		return false;
+	}
+	ActivePairedScene = Scene;
+	PairedSceneBasis = Staging;
+	PairedVictimOrigin = Target->GetActorLocation();
+	PairedSceneDamage = Damage;
+	PairedTarget = Target;
+	TechniqueAction = ETechniqueAction::PairedAction;
+	TechniqueStage = 0;
+	Target->SetActorRotation(FRotator(0.f, Staging.Rotator().Yaw + Scene->VictimYaw, 0.f));
+	Rider->GetCapsuleComponent()->IgnoreActorWhenMoving(Target, true);
+	Target->GetCapsuleComponent()->IgnoreActorWhenMoving(Rider, true);
+	Rider->GetCharacterMovement()->StopMovementImmediately();
+	LockMovement();
+	if (Scene->AttackerClip.ToString().StartsWith(TEXT("Paired/Tackle_"))) bUseLeftTackle = !bUseLeftTackle;
+	return true;
+}
+
+void UScalebornRiderActionComponent::TickAuthoredPair(AScalebornBeachSentry& Target, float Progress)
+{
+	const float Frame = FMath::Clamp(Progress, 0.f, 1.f) * (ActivePairedScene->AttackerTravel.Num() - 1);
+	const int32 Index = FMath::FloorToInt(Frame);
+	const float Alpha = Frame - Index;
+	const auto Position = [&](const TArray<FVector>& Travel, FVector Origin)
+	{
+		const FVector Offset = FMath::Lerp(Travel[Index], Travel[FMath::Min(Index + 1, Travel.Num() - 1)], Alpha);
+		return Origin + PairedSceneBasis.TransformVectorNoScale(Offset);
+	};
+	FHitResult RiderHit;
+	FHitResult VictimHit;
+	Rider->SetActorLocation(Position(ActivePairedScene->AttackerTravel, PairedSceneBasis.GetLocation()), true, &RiderHit);
+	Target.SetActorLocation(Position(ActivePairedScene->VictimTravel, PairedVictimOrigin), true, &VictimHit);
+	if (RiderHit.bBlockingHit || VictimHit.bBlockingHit)
+	{
+		FinishTechnique();
+		return;
+	}
+	if (Progress >= 1.f)
+	{
+		// Apply damage after releasing the animation, since a normal hit interrupts sentry playback.
+		const float Damage = PairedSceneDamage;
+		FinishTechnique();
+		UGameplayStatics::ApplyDamage(&Target, Damage, Rider->GetController(), Rider, UScalebornGuardBreakDamage::StaticClass());
+	}
 }

@@ -16,6 +16,14 @@
 	],
 	"Plugins": [
 		{
+			"Name": "Mutable",
+			"Enabled": true
+		},
+		{
+			"Name": "HairStrandsMutable",
+			"Enabled": true
+		},
+		{
 			"Name": "ModelingToolsEditorMode",
 			"Enabled": true,
 			"TargetAllowList": [
@@ -104,6 +112,24 @@
 		{
 			"Name": "DynamicRope",
 			"Enabled": true
+		},
+		{
+			"Name": "AdvancedInventorySystem",
+			"Enabled": true,
+			"MarketplaceURL": "https://www.fab.com/listings/ad233a1b-1830-4dba-b581-08b731105d27",
+			"PlatformAllowList": ["Win64"]
+		},
+		{
+			"Name": "CometforgeNPC",
+			"Enabled": true,
+			"MarketplaceURL": "https://www.fab.com/listings/57dd3935-6413-48be-8b86-067e789cccd9",
+			"PlatformAllowList": ["Win64"]
+		},
+		{
+			"Name": "VolumetricSuperStorm",
+			"Enabled": true,
+			"MarketplaceURL": "https://www.fab.com/listings/1c2d0fea-7278-49f0-9559-3efef3076ac0",
+			"PlatformAllowList": ["Win64"]
 		},
 		{
 			"Name": "FootstepKitLite",

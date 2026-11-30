@@ -13,7 +13,18 @@ class ACharacter;
 class UScalebornDragonActionComponent;
 class UScalebornFabGameplay;
 class UScalebornOathProgress;
+class UScalebornInventoryComponent;
+class UScalebornPauseMenu;
+class UItemInstance;
 class SWidget;
+class AScalebornPopulationCharacter;
+class AVolumetricSuperStormActor;
+class UCometforgeDialogueWidget;
+class UCompassIndicatorComponent;
+class USolidCompassComponent;
+class UInteractionComponent;
+class UVolumetricCloudComponent;
+class UMaterialInterface;
 
 /**
  * Player controller for Scarlett and her dragon. Mount and dismount animations finish before possession
@@ -38,6 +49,14 @@ public:
 	bool IsRiderAimingBow() const;
 
 	bool ShouldShowRiderReticle() const;
+	bool IsWeaponWheelOpen() const;
+	UInteractionComponent* GetRiderInteraction() const;
+	bool OpenResidentDialogue(const AScalebornPopulationCharacter& Resident);
+	void SetNavigationWaypoint(TOptional<FVector> Point);
+	void SetCompassVisible(bool bVisible);
+
+	UFUNCTION(Exec, BlueprintCallable, Category = "Scaleborn|Weather")
+	void ScalebornStorm(bool bEnabled);
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Aerial")
 	FString GetAerialPrompt() const;
@@ -88,7 +107,22 @@ public:
 	UScalebornDragonActionComponent* GetNearbyDragonActions() const;
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Stats")
 	UScalebornFabGameplay* GetFabGameplay() const { return FabGameplay; }
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Settings")
+	bool IsKillCamEnabled() const { return bKillCamEnabled; }
+	UFUNCTION(Exec, BlueprintCallable, Category = "Scaleborn|Settings")
+	void ScalebornKillCam(bool bEnabled);
+	void PlayBossKillCam(ACharacter& Boss, FName ImpactBone);
 	void RespawnScarlett(ACharacter& Scarlett);
+
+	UFUNCTION(BlueprintCallable, Exec, Category = "Scaleborn|Save")
+	bool ScalebornSave();
+
+	UFUNCTION(BlueprintCallable, Exec, Category = "Scaleborn|Save")
+	bool ScalebornLoad();
+
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Pause Menu")
+	void TogglePauseMenu();
 
 	/** Call from a boss's actual defeat event with that encounter's stable gate ID. */
 	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Shattered Oath")
@@ -155,6 +189,15 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	friend class UScalebornPauseMenu;
+	void ClosePauseMenu();
+	bool HasProgressSave() const;
+	bool CanLoadProgress() const;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UScalebornPauseMenu> PauseMenu;
+	bool bShowHudBeforePause = true;
+
 	UPROPERTY(VisibleAnywhere, Category = "Scaleborn")
 	TObjectPtr<UScalebornFabGameplay> FabGameplay;
 
@@ -173,6 +216,29 @@ private:
 	void OnRiderAerialFlourish();
 	void OnRiderFish();
 	UScalebornRiderActionComponent* GetRiderActions() const;
+	void InstallFabRiderSystems(APawn& Pawn);
+	void ClearFabRiderInput();
+	void CancelFabInteraction();
+	void ToggleDynamicRope();
+	void SetDynamicRopePull(bool bPressed);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UCometforgeDialogueWidget> ResidentDialogue;
+	UPROPERTY(Transient)
+	TObjectPtr<USolidCompassComponent> Compass;
+	UPROPERTY(Transient)
+	TObjectPtr<UCompassIndicatorComponent> WaypointIndicator;
+	UPROPERTY(Transient)
+	TObjectPtr<AVolumetricSuperStormActor> WeatherStorm;
+	UPROPERTY(Transient)
+	TObjectPtr<UVolumetricCloudComponent> WeatherCloud;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> ClearCloudMaterial;
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> SpawnedWeatherCloud;
+
+	UFUNCTION()
+	void ClearStorm();
 	UScalebornRiderAnimationComponent* GetRiderAnimation() const;
 	void CloseRiderAnimationBrowser();
 	TSharedPtr<SWidget> RiderAnimationBrowser;
@@ -216,6 +282,24 @@ private:
 
 	void LoadOathProgress();
 	void SaveOathProgress();
+	void InitializeInventoryProgress();
+	bool ApplyProgress(UScalebornOathProgress& Loaded);
+	bool WriteProgress(const FString& Slot);
+	void QueueProgressSave();
+
+	UFUNCTION()
+	void OnScalebornInventoryUpdated();
+
+	UFUNCTION()
+	void OnScalebornItemChanged(UItemInstance* Item);
+
+	TWeakObjectPtr<UScalebornInventoryComponent> TrackedInventory;
+	TWeakObjectPtr<UScalebornRiderActionComponent> TrackedEquipment;
+	FTimerHandle ProgressSaveTimer;
+	bool bRestoringProgress = false;
+	bool bProgressSaveBlocked = false;
+	bool bProgressDirty = false;
 	FTransform RiderSpawnTransform;
 	bool bSwitchingRide = false;
+	bool bKillCamEnabled = true;
 };

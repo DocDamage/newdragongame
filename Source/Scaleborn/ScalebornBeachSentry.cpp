@@ -2,6 +2,8 @@
 #include "ScalebornBallista.h"
 
 #include "Animation/AnimSequence.h"
+#include "Animation/AnimSingleNodeInstance.h"
+#include "Collision/RopeBoneCapsuleProvider.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DamageEvents.h"
@@ -29,6 +31,7 @@ AScalebornBeachSentry::AScalebornBeachSentry()
 	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Body(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"));
 	GetMesh()->SetSkeletalMeshAsset(Body.Object);
+	CreateDefaultSubobject<URopeBoneCapsuleProvider>(TEXT("RopeWrapColliders"))->SkeletalMesh = GetMesh();
 
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	Movement->bRunPhysicsWithNoController = true;
@@ -71,7 +74,7 @@ void AScalebornBeachSentry::SetRole(EScalebornBeachRole NewRole)
 	Role = NewRole;
 	const bool bEnabled = Role == EScalebornBeachRole::Shield;
 	bShield = bEnabled;
-	Health = bEnabled ? 145.f : Role == EScalebornBeachRole::Charger ? 160.f : Role == EScalebornBeachRole::Archer ? 90.f : 115.f;
+	MaximumHealth = Health = bEnabled ? 145.f : Role == EScalebornBeachRole::Charger ? 160.f : Role == EScalebornBeachRole::Archer ? 90.f : 115.f;
 	Shield->SetVisibility(bEnabled);
 	DeckBow->SetVisibility(Role == EScalebornBeachRole::Archer);
 	if (Role == EScalebornBeachRole::Drummer)
@@ -131,7 +134,7 @@ bool AScalebornBeachSentry::CanJoinPairedMove() const
 
 bool AScalebornBeachSentry::PlayPairedAnimation(ACharacter& Rider, FName Id, UAnimSequence& Clip, float Duration, bool bLoop)
 {
-	if ((!IsPairedWith(Rider) && !CanJoinPairedMove()) || Duration <= 0.f || !GetMesh()->GetSkeletalMeshAsset()
+	if (bExecutionVictim || (!IsPairedWith(Rider) && !CanJoinPairedMove()) || Duration <= 0.f || !GetMesh()->GetSkeletalMeshAsset()
 		|| Clip.GetSkeleton() != GetMesh()->GetSkeletalMeshAsset()->GetSkeleton()) return false;
 	ChangeState(EState::React);
 	PairedRider = &Rider;
@@ -145,6 +148,63 @@ bool AScalebornBeachSentry::PlayPairedAnimation(ACharacter& Rider, FName Id, UAn
 
 void AScalebornBeachSentry::EndPairedAnimation()
 {
+	if (!bExecutionVictim) EndExecutionVictim();
+}
+
+bool AScalebornBeachSentry::CanBeExecuted(bool bPrompted) const
+{
+	return CanJoinPairedMove() && (!bPrompted || State == EState::React || Health <= MaximumHealth * .25f);
+}
+
+EScalebornExecutionEnemyRole AScalebornBeachSentry::GetExecutionRole() const
+{
+	if (Health <= 0.f || !CanBeDamaged()) return EScalebornExecutionEnemyRole::None;
+	return bShield || Role == EScalebornBeachRole::Charger ? EScalebornExecutionEnemyRole::Heavy : EScalebornExecutionEnemyRole::Quick;
+}
+
+bool AScalebornBeachSentry::BlocksDamageFrom(const AActor* Source, bool bBreaksGuard) const
+{
+	const FVector Incoming = Source ? (Source->GetActorLocation() - GetActorLocation()).GetSafeNormal2D() : GetActorForwardVector();
+	const double Forward = FVector::DotProduct(Incoming, GetActorForwardVector());
+	const double Side = FVector::DotProduct(Incoming, GetActorRightVector());
+	const bool bFromAbove = Source && Source->GetActorLocation().Z - GetActorLocation().Z > 90.f;
+	return bShield && !bBreaksGuard && ((State == EState::Overhead && bFromAbove)
+		|| ((State == EState::Guard || State == EState::Alert) && Forward >= 0.0 && FMath::Abs(Side) <= FMath::Abs(Forward)));
+}
+
+bool AScalebornBeachSentry::WouldDieFrom(float Damage, const AActor& Attacker, bool bBreaksGuard) const
+{
+	return Health > 0.f && Damage * (BlocksDamageFrom(&Attacker, bBreaksGuard) ? .12f : 1.f) >= Health;
+}
+
+bool AScalebornBeachSentry::BeginExecutionVictim(ACharacter& Attacker, UAnimSequence& Clip, float Duration)
+{
+	if (!CanBeExecuted(false) || !PlayPairedAnimation(Attacker, Clip.GetFName(), Clip, Duration, false)) return false;
+	bExecutionVictim = true;
+	ExecutionPreviousTickOption = GetMesh()->VisibilityBasedAnimTickOption;
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	return true;
+}
+
+bool AScalebornBeachSentry::IsExecutionVictim(const ACharacter& Attacker) const
+{
+	return bExecutionVictim && IsPairedWith(Attacker);
+}
+
+void AScalebornBeachSentry::OnExecutionImpact(int32 Index, bool bFatal, const FVector& Point)
+{
+	if (!bExecutionVictim || (bFatal && Health <= 0.f)) return;
+	if (ACharacter* Attacker = PairedRider.Get())
+	{
+		UScalebornFabGameplay::SpawnBlood(*this, Attacker, Point);
+		if (bFatal) ApplyFatalExecutionDamage(*this, *Attacker, Health);
+	}
+}
+
+void AScalebornBeachSentry::EndExecutionVictim(bool bRagdoll, FVector StrikeDirection)
+{
+	const bool bWasExecution = bExecutionVictim;
+	bExecutionVictim = false;
 	if (!PairedRider.IsValid() && !PairedRider.IsStale()) return;
 	PairedRider.Reset();
 	if (Health > 0.f)
@@ -153,6 +213,16 @@ void AScalebornBeachSentry::EndPairedAnimation()
 		ChangeState(EState::Patrol);
 		Play(TEXT("SentryIdle"), true);
 	}
+	else if (bWasExecution && bRagdoll)
+	{
+		if (!RagdollExecutionVictim(*this, StrikeDirection)) Play(TEXT("SentryDeathBack"), false);
+	}
+	else if (bWasExecution && GetMesh()->GetSingleNodeInstance())
+	{
+		GetMesh()->SetPosition(GetMesh()->GetSingleNodeInstance()->GetLength(), false);
+		GetMesh()->Stop();
+	}
+	if (bWasExecution) GetMesh()->VisibilityBasedAnimTickOption = ExecutionPreviousTickOption;
 }
 
 void AScalebornBeachSentry::BeginPlay()
@@ -531,7 +601,7 @@ void AScalebornBeachSentry::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (PairedRider.IsValid()) return;
-	if (PairedRider.IsStale()) EndPairedAnimation();
+	if (PairedRider.IsStale()) EndExecutionVictim();
 	Elapsed += DeltaSeconds;
 	GuardCooldown = FMath::Max(0.f, GuardCooldown - DeltaSeconds);
 	ChargeCooldown = FMath::Max(0.f, ChargeCooldown - DeltaSeconds);
@@ -650,6 +720,7 @@ float AScalebornBeachSentry::TakeDamage(float Damage, const FDamageEvent& Event,
 	{
 		return 0.f;
 	}
+	const bool bExecutionDamage = bExecutionVictim && IsFatalExecutionDamage(PairedRider, Event, Causer);
 	EndPairedAnimation();
 	const AActor* Source = DamageInstigator && DamageInstigator->GetPawn() ? DamageInstigator->GetPawn() : Causer;
 	const FVector Incoming = Source ? (Source->GetActorLocation() - GetActorLocation()).GetSafeNormal2D() : GetActorForwardVector();
@@ -658,12 +729,10 @@ float AScalebornBeachSentry::TakeDamage(float Damage, const FDamageEvent& Event,
 	const bool bFromFront = Forward >= 0.0;
 	const bool bFromSide = FMath::Abs(Side) > FMath::Abs(Forward);
 	const bool bGuardBreak = Event.DamageTypeClass && Event.DamageTypeClass->IsChildOf(UScalebornGuardBreakDamage::StaticClass());
-	const bool bFromAbove = Source && Source->GetActorLocation().Z - GetActorLocation().Z > 90.f;
-	const bool bBlocked = bShield && !bGuardBreak && ((State == EState::Overhead && bFromAbove)
-		|| ((State == EState::Guard || State == EState::Alert) && bFromFront && !bFromSide));
+	const bool bBlocked = !bExecutionDamage && BlocksDamageFrom(Source, bGuardBreak);
 	const float Taken = Super::TakeDamage(bBlocked ? Damage * 0.12f : Damage, Event, DamageInstigator, Causer);
 	Health = FMath::Max(0.f, Health - Taken);
-	if (Taken > 0.f && !bBlocked)
+	if (Taken > 0.f && !bBlocked && !bExecutionDamage)
 		UScalebornFabGameplay::SpawnBlood(*this, Source);
 	if (Health <= 0.f)
 	{
@@ -672,15 +741,19 @@ float AScalebornBeachSentry::TakeDamage(float Damage, const FDamageEvent& Event,
 		if (AScalebornBallista* Weapon = Ballista.Get()) Weapon->SetGunner(nullptr);
 		ChangeState(EState::Dead);
 		SetCanBeDamaged(false);
-		Play(bFromSide ? (Side < 0.0 ? TEXT("SentryDeathLeft") : TEXT("SentryDeathRight"))
-			: (bFromFront ? TEXT("SentryDeathFront") : TEXT("SentryDeathBack")), false);
-		if (ActiveClip.IsNone()) Play(bFromFront ? TEXT("SentryDeathFront") : TEXT("SentryDeathBack"), false);
+		if (!bExecutionDamage)
+		{
+			EndExecutionVictim();
+			Play(bFromSide ? (Side < 0.0 ? TEXT("SentryDeathLeft") : TEXT("SentryDeathRight"))
+				: (bFromFront ? TEXT("SentryDeathFront") : TEXT("SentryDeathBack")), false);
+			if (ActiveClip.IsNone()) Play(bFromFront ? TEXT("SentryDeathFront") : TEXT("SentryDeathBack"), false);
+		}
 		SetActorEnableCollision(false);
 		GetCharacterMovement()->DisableMovement();
 		SetActorTickEnabled(false);
 		SetLifeSpan(18.f);
 	}
-	else if (Taken > 0.f && !bBlocked)
+	else if (Taken > 0.f && !bBlocked && !bExecutionVictim)
 	{
 		if (bGuardBreak)
 		{

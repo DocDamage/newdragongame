@@ -142,6 +142,11 @@ FString UScalebornRiderActionComponent::GetGameplayAnimationHint(FName Clip) con
 	if (!GameplayRole.IsNone()) return GetContextualGameplayHint(Clip, GameplayRole);
 
 	const FString Id = Clip.ToString();
+	if (Id == TEXT("Combat/Sword/Air/AerialCombo")) return TEXT("Single katana  |  Attack while airborne");
+	if (Id.StartsWith(TEXT("Combat/Sword/Air/GroundPound"))) return TEXT("Single katana  |  Left Alt, C or right stick click while airborne");
+	if (Id == TEXT("Combat/Sword/Parries/InwardParry")) return TEXT("Single katana  |  Time a guard against an incoming hit");
+	if (Id == TEXT("Combat/Sword/Parries/LowParry")) return TEXT("Single katana  |  Hold Left Ctrl or back while timing a guard");
+	if (Id == TEXT("Combat/Sword/Poses/SeatedSwordRest")) return TEXT("Single katana  |  F6 to sit or stand");
 	if (Id.StartsWith(TEXT("Riding/Flying_Animations/"))) return TEXT("Mounted flight  |  Plays during flight and turns");
 	if (Id.StartsWith(TEXT("Riding/Bow_Arrow/Offset/"))) return TEXT("Mounted bow aim  |  Aim with right mouse and move the camera");
 	if (Id.StartsWith(TEXT("Fab/MountedBow/Release"))) return TEXT("Mounted bow release  |  Fire in the selected aim direction");
@@ -270,11 +275,9 @@ bool UScalebornRiderActionComponent::BeginAssignedStrike(bool bKick, const FVect
 	bComboHasKick = bKick;
 	const FString Id = Clip->ToString();
 	const bool bLeftHandedSabre = Id.StartsWith(TEXT("Fab/CloseCombat/Sabre"));
-	if (Slot == ESlot::SingleBlade && !bLeftHandedSabre && RightBlade && LeftBlade)
+	if (Slot == ESlot::SingleBlade && !bLeftHandedSabre)
 	{
-		bPackSingleBlade = true;
-		RightBlade->SetVisibility(true);
-		LeftBlade->SetVisibility(false);
+		UseRightHandKatana();
 	}
 	bPackOneHandedSpear = Slot == ESlot::Spear && Id.StartsWith(TEXT("Weapons/Spear/1Hand/"));
 	if (Slot == ESlot::Spear) PlaySpearCompanion(*Clip, Rate);

@@ -1,5 +1,7 @@
 #include "ScalebornRiderAnimationComponent.h"
 
+#include "Misc/PackageName.h"
+
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
@@ -144,6 +146,21 @@ void UScalebornRiderAnimationComponent::BeginPlay()
 		return;
 	}
 	CatalogClips = LoadedLibrary->Clips;
+	const FString ExecutionLibraryPath = TEXT("/Game/Scaleborn/Rider/Executions/DA_ScarlettExecutionAnimations");
+	if (FPackageName::DoesPackageExist(ExecutionLibraryPath))
+	{
+		if (const auto* Executions = LoadObject<UScalebornRiderAnimationLibrary>(nullptr,
+			*(ExecutionLibraryPath + TEXT(".DA_ScarlettExecutionAnimations"))))
+		{
+			CatalogClips.Append(Executions->Clips);
+		}
+	}
+	const TCHAR* PairedPath = TEXT("/Game/Scaleborn/Rider/PairedActions/DA_ScarlettPairedActions");
+	if (FPackageName::DoesPackageExist(PairedPath))
+	{
+		PairedLibrary = LoadObject<UScalebornRiderAnimationLibrary>(nullptr, PairedPath);
+		if (PairedLibrary) CatalogClips.Append(PairedLibrary->Clips);
+	}
 	for (const UScalebornRiderAnimationLibrary* Extra : { ParagonLibrary.LoadSynchronous(), FabLibrary.LoadSynchronous(),
 		WeaponLibrary.LoadSynchronous(), AcrobaticsLibrary.LoadSynchronous(), MixamoLibrary.LoadSynchronous(), TraversalLibrary.LoadSynchronous(),
 		DualWieldLibrary.LoadSynchronous() })
@@ -277,14 +294,24 @@ UAnimSequence* UScalebornRiderAnimationComponent::GetPairedAnimation(FName ClipI
 	return ResolveClip(ClipId);
 }
 
+const FScalebornPairedScene* UScalebornRiderAnimationComponent::FindPairedScene(FName Id) const
+{
+	return PairedLibrary ? PairedLibrary->PairedScenes.Find(Id) : nullptr;
+}
+
 float UScalebornRiderAnimationComponent::GetActiveMontageLength() const
 {
 	return ActiveMontage ? ActiveMontage->GetPlayLength() : 0.f;
 }
 
-bool UScalebornRiderAnimationComponent::PlayRiderAnimation(FName ClipId, bool bLoop, float PlayRate, bool bKeepCycle, bool bDisableRootMotion)
+void UScalebornRiderAnimationComponent::RegisterExecutionAnimation(FName Id, TSoftObjectPtr<UAnimSequence> Clip)
 {
-	if (IsRideTransitionActive() || !PlayClip(ClipId, bLoop, PlayRate, false, false, -1.f, bKeepCycle, bDisableRootMotion))
+	CatalogClips.Add(Id, Clip);
+}
+
+bool UScalebornRiderAnimationComponent::PlayRiderAnimation(FName ClipId, bool bLoop, float PlayRate, bool bKeepCycle, bool bDisableRootMotion, float BlendIn)
+{
+	if (IsRideTransitionActive() || !PlayClip(ClipId, bLoop, PlayRate, false, false, BlendIn, bKeepCycle, bDisableRootMotion))
 	{
 		return false;
 	}

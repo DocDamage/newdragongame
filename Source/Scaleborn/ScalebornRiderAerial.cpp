@@ -287,6 +287,7 @@ void AScalebornPlayerController::UpdateDragonCatch(ACharacter& RiderCharacter, f
 void AScalebornPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
+	InitializeInventoryProgress();
 	if (!IsRiderAerialDismount())
 	{
 		EndAerialDismount();
@@ -334,7 +335,11 @@ void AScalebornPlayerController::PlayerTick(float DeltaTime)
 
 void AScalebornPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (bProgressDirty) SaveOathProgress();
+	ClosePauseMenu();
 	CloseRiderAnimationBrowser();
+	ClearFabRiderInput();
+	ClearStorm();
 	EndAerialDismount();
 	Super::EndPlay(EndPlayReason);
 }

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/SaveGame.h"
+#include "ScalebornInventory.h"
 #include "ScalebornOathShard.generated.h"
 
 class AScalebornPlayerController;
@@ -13,6 +14,15 @@ class UStaticMeshComponent;
 namespace ScalebornOath
 {
 	inline constexpr int32 ShardCount = 5;
+
+	struct FShardTask
+	{
+		FName Gate;
+		FText Name;
+		FText Clue;
+	};
+
+	TConstArrayView<FShardTask> Tasks();
 	FName GateForShard(int32 Index);
 }
 
@@ -30,6 +40,9 @@ public:
 
 	UPROPERTY(SaveGame)
 	TSet<FName> DefeatedOptionalBosses;
+
+	UPROPERTY(SaveGame)
+	FScalebornInventorySave Inventory;
 };
 
 UCLASS()

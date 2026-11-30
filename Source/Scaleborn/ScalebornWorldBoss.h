@@ -12,7 +12,7 @@ class UStaticMeshComponent;
 UENUM(BlueprintType)
 enum class EScalebornBoss : uint8
 {
-	Empress, Reaper, Pharaoh, Vaelith, Revenant, Spider, Infernal,
+	Empress, Reaper, Pharaoh, Vaelith, Revenant, Spider, Infernal, Briarbreaker, Tollkeeper, Marksman, Ironhide, Tideback,
 	Count UMETA(Hidden)
 };
 

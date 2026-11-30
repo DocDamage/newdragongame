@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "ScalebornExecutable.h"
 #include "ScalebornPopulationCharacter.generated.h"
 
 class UAnimSequence;
@@ -11,7 +12,7 @@ enum class EScalebornPopulationRole : uint8 { Resident, Animal, Quick, Heavy, My
 enum class EScalebornChainReaction : uint8 { Pull, Hold, Slam, Throw, Release, Count };
 
 UCLASS()
-class AScalebornPopulationCharacter : public ACharacter
+class AScalebornPopulationCharacter : public ACharacter, public IScalebornExecutable
 {
 	GENERATED_BODY()
 
@@ -28,6 +29,16 @@ public:
 	bool PlayChainReaction(ACharacter& Rider, EScalebornChainReaction Reaction, float Duration, bool bLoop);
 	void EndChainReaction();
 
+	bool CanBeExecuted(bool bPrompted) const override;
+	bool WouldDieFrom(float Damage, const AActor& Attacker, bool bBreaksGuard) const override;
+	FName GetExecutionSkeletonKey() const override { return ExecutionSkeletonKey(*this); }
+	EScalebornExecutionEnemyRole GetExecutionRole() const override;
+	bool BeginExecutionVictim(ACharacter& Attacker, UAnimSequence& Clip, float Duration) override;
+	bool IsExecutionVictim(const ACharacter& Attacker) const override;
+	void OnExecutionImpact(int32 Index, bool bFatal, const FVector& Point) override;
+	void EndExecutionVictim(bool bRagdoll = false, FVector StrikeDirection = FVector::ZeroVector) override;
+
+
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
 	FName GetPopulationId() const { return PopulationId; }
 
@@ -36,6 +47,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
 	FString GetPopulationName() const { return DisplayName; }
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
+	FString GetResidentGreeting() const { return Role == EScalebornPopulationRole::Resident ? Greeting : FString(); }
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
 	float GetPopulationHealth() const { return Health; }
@@ -93,6 +107,8 @@ private:
 	UPROPERTY()
 	TObjectPtr<UAnimSequence> ActiveClip;
 	TWeakObjectPtr<ACharacter> ChainRider;
+	TWeakObjectPtr<ACharacter> ExecutionRider;
+	EVisibilityBasedAnimTickOption ExecutionPreviousTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 
 	FName PopulationId;
 	FName PopulationRegion;
@@ -107,6 +123,7 @@ private:
 	float Elapsed = 0.f;
 	float Phase = 0.f;
 	float Health = 0.f;
+	float MaximumHealth = 0.f;
 	float AggroTime = 0.f;
 	float Radius = 0.f;
 	float Reach = 0.f;

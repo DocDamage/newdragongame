@@ -3,6 +3,8 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "InteractionComponent.h"
+#include "ScalebornInventory.h"
 #include "ScalebornFabLocationDoor.h"
 #include "ScalebornFabGameplay.h"
 #include "ScalebornHyperSite.h"
@@ -21,6 +23,18 @@ namespace
 	const FName HarvestClip(TEXT("Mixamo/Field_Work/Pick_Fruit"));
 }
 
+bool UScalebornRiderActionComponent::CanUseWorldInteractable(const AScalebornRiderInteractable& Target) const
+{
+	if (!CanUseActions() || !IsOnFoot() || CombatAction != ECombatAction::None || FishingPhase != EScalebornFishingPhase::Idle)
+		return false;
+	if (Target.IsCow() || Target.IsWheelbarrow() || Target.IsCrate())
+	{
+		if (EquippedWeapon != EScalebornRiderWeapon::None || HasDrawnBlades()) return false;
+		if (Target.IsCow() ? !Target.CanMilk() : Target.GetOwner() != nullptr) return false;
+	}
+	return true;
+}
+
 AScalebornRiderInteractable* UScalebornRiderActionComponent::FindWorldInteraction() const
 {
 	if (!CanUseActions() || !IsOnFoot() || CombatAction != ECombatAction::None || FishingPhase != EScalebornFishingPhase::Idle)
@@ -33,9 +47,7 @@ AScalebornRiderInteractable* UScalebornRiderActionComponent::FindWorldInteractio
 	AScalebornRiderInteractable* Result = nullptr;
 	for (TActorIterator<AScalebornRiderInteractable> It(GetWorld()); It; ++It)
 	{
-		if (It->IsCow() && (!It->CanMilk() || EquippedWeapon != EScalebornRiderWeapon::None || HasDrawnBlades())) continue;
-		if (It->IsWheelbarrow() && (It->GetOwner() || EquippedWeapon != EScalebornRiderWeapon::None || HasDrawnBlades())) continue;
-		if (It->IsCrate() && (It->GetOwner() || EquippedWeapon != EScalebornRiderWeapon::None || HasDrawnBlades())) continue;
+		if (!CanUseWorldInteractable(**It)) continue;
 		const FVector Target = It->GetUsePoint();
 		const FVector Offset = Target - Rider->GetActorLocation();
 		const double Distance = Offset.SizeSquared();
@@ -51,6 +63,7 @@ AScalebornRiderInteractable* UScalebornRiderActionComponent::FindWorldInteractio
 
 FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 {
+	if (IsPlayingExecution()) return {};
 	if (TechniqueAction == ETechniqueAction::ChainGrapple) return GetChainGrapplePrompt();
 	if (TechniqueAction == ETechniqueAction::Cover) return TEXT("A / D Slide along cover   W Peek   E / Q Leave cover");
 	if (PushedBarrow.IsValid() && CombatAction == ECombatAction::None)
@@ -67,6 +80,20 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 	{
 		if (const auto* Controller = Cast<AScalebornPlayerController>(Rider->GetController())) return Shard->GetUsePrompt(*Controller);
 	}
+	if (CanUseFabEquipment())
+	{
+		if (const auto* PC = Cast<AScalebornPlayerController>(Rider->GetController()))
+		{
+			const auto* Interaction = PC->GetRiderInteraction();
+			AActor* Target = Interaction ? Interaction->CurrentInteractableActor.Get() : nullptr;
+			if (Target && IInteractableInterface::Execute_CanInteract(Target, Rider))
+			{
+				FText Prompt;
+				IInteractableInterface::Execute_GetInteractionWidgetInfo(Target, Rider, Prompt);
+				if (!Prompt.IsEmpty()) return Prompt.ToString();
+			}
+		}
+	}
 	const AScalebornRiderInteractable* Target = FindWorldInteraction();
 	if (Target) return Target->GetUsePrompt();
 	if (CanUseActions() && IsOnFoot() && CombatAction == ECombatAction::None && FishingPhase == EScalebornFishingPhase::Idle)
@@ -74,7 +101,8 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 		if (const auto* Site = AScalebornHyperSite::FindNearby(*Rider)) return Site->GetUsePrompt();
 		if (const auto* Door = AScalebornFabLocationDoor::FindNearby(*Rider)) return Door->GetUsePrompt();
 		if (const auto* Resident = AScalebornPopulationCharacter::FindResident(*Rider))
-			return FString::Printf(TEXT("E / Y Interact with %s"), *Resident->GetPopulationName());
+			return FString(Resident->GetResidentGreeting().IsEmpty() ? TEXT("E / Y Interact with ")
+				: TEXT("E / Y Talk to ")) + Resident->GetPopulationName();
 	}
 	if (const FString Paired = GetPairedActionPrompt(); !Paired.IsEmpty()) return Paired;
 	if (const FString Chain = GetChainGrapplePrompt(); !Chain.IsEmpty()) return Chain;
@@ -84,6 +112,7 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 
 bool UScalebornRiderActionComponent::TryWorldInteraction()
 {
+	if (IsPlayingExecution()) return true;
 	if (TechniqueAction == ETechniqueAction::Cover) return TryCover();
 	if (TechniqueAction == ETechniqueAction::PairedAction) return TryPairedAction();
 	if (TechniqueAction == ETechniqueAction::ChainGrapple) return TryChainGrapple();
@@ -118,14 +147,28 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 			if (Shard->TryClaim(*Controller))
 			{
 				RefreshShatteredOath();
-				ShowMessage(Controller->GetOathShardCount() == ScalebornOath::ShardCount ? TEXT("Shattered Oath restored")
-					: FString::Printf(TEXT("Shattered Oath shard %d / %d"), Controller->GetOathShardCount(), ScalebornOath::ShardCount));
 			}
 			else
 			{
 				ShowMessage(Shard->GetUsePrompt(*Controller));
 			}
 			return true;
+		}
+	}
+	if (CanUseFabEquipment())
+	{
+		if (auto* PC = Cast<AScalebornPlayerController>(Rider->GetController()))
+		{
+			if (auto* Interaction = PC->GetRiderInteraction())
+			{
+				Interaction->TraceForInteractable();
+				if (AActor* Scanned = Interaction->CurrentInteractableActor.Get();
+					Scanned && IInteractableInterface::Execute_CanInteract(Scanned, Rider))
+				{
+					Interaction->PrimaryInteract();
+					return true;
+				}
+			}
 		}
 	}
 	AScalebornRiderInteractable* Target = FindWorldInteraction();
@@ -141,12 +184,21 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 			if (auto* Door = AScalebornFabLocationDoor::FindNearby(*Rider)) return Door->Use(*Rider);
 			if (auto* Resident = AScalebornPopulationCharacter::FindResident(*Rider))
 			{
-				ShowMessage(Resident->Talk(*Rider));
+				const FString Greeting = Resident->Talk(*Rider);
+				auto* PC = Cast<AScalebornPlayerController>(Rider->GetController());
+				if (!PC || !PC->OpenResidentDialogue(*Resident)) ShowMessage(Greeting);
 				return true;
 			}
 		}
-		return TechniqueAction == ETechniqueAction::WorldUse || TryPairedAction() || TryChainGrapple() || TryCover();
+		return TechniqueAction == ETechniqueAction::WorldUse || TryPromptedExecution() || TryPairedAction() || TryChainGrapple() || TryCover();
 	}
+	return UseWorldInteractable(*Target);
+}
+
+bool UScalebornRiderActionComponent::UseWorldInteractable(AScalebornRiderInteractable& Interactable)
+{
+	if (!CanUseWorldInteractable(Interactable)) return false;
+	AScalebornRiderInteractable* Target = &Interactable;
 	if (Target->IsWheelbarrow()) return BeginWheelbarrow(*Target);
 	if (Target->IsCrate())
 	{
@@ -224,8 +276,13 @@ void UScalebornRiderActionComponent::TickWorldInteraction(float Progress)
 		}
 		else
 		{
-			Target->ApplyUse();
-			if (Target->IsCow()) ShowMessage(FString::Printf(TEXT("Collected milk (%d)"), ++MilkCollected));
+			if (!Target->IsCow()) Target->ApplyUse();
+			else if (StoreMilk())
+			{
+				Target->ApplyUse();
+				ShowMessage(FString::Printf(TEXT("Collected milk (%d)"), GetMilkCollected()));
+			}
+			else ShowMessage(TEXT("Inventory full"));
 		}
 	}
 	if (Progress < 1.f) return;
@@ -242,6 +299,18 @@ void UScalebornRiderActionComponent::TickWorldInteraction(float Progress)
 	InteractionTarget.Reset();
 	FinishTechnique();
 	if (bParkBarrowAfterDump) ReleaseWheelbarrow();
+}
+
+bool UScalebornRiderActionComponent::StoreMilk()
+{
+	auto* Inventory = Rider ? Rider->FindComponentByClass<UScalebornInventoryComponent>() : nullptr;
+	return Inventory && Inventory->CollectMilk();
+}
+
+int32 UScalebornRiderActionComponent::GetMilkCollected() const
+{
+	const auto* Inventory = Rider ? Rider->FindComponentByClass<UScalebornInventoryComponent>() : nullptr;
+	return Inventory ? Inventory->CountMilk() : 0;
 }
 
 bool UScalebornRiderActionComponent::TryThrowCarriedCrate()
