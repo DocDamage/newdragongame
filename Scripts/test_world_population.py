@@ -64,7 +64,7 @@ def run():
     def population(area):
         return {str(actor.get_population_id()): actor for actor in
                 unreal.GameplayStatics.get_all_actors_of_class(world, unreal.ScalebornPopulationCharacter)
-                if str(actor.get_population_region()) == area}
+                if str(actor.get_population_region()) == area and str(actor.get_population_id()) in MANIFEST}
 
     def record(area, actors):
         REPORT["regions"][area] = {name: {"position": actor.get_actor_location().to_tuple(),
@@ -236,7 +236,7 @@ def run():
             continue
         unreal.log(f"Scaleborn population playtest: entering {region}")
         if travel:
-            place(unreal.Vector(*travel))
+            place(unreal.ScalebornFabRegions.move_legacy_region_position(region, unreal.Vector(*travel)))
             yield from until(lambda: regions.is_region_visible(region),
                              lambda: f"{region} failed to stream. {regions.get_streaming_status(region)}", 360)
         try:

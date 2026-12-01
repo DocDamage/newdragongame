@@ -11,6 +11,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetMaterialLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "NiagaraComponent.h"
@@ -18,6 +19,7 @@
 #include "NiagaraSystem.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "ScalebornSandSlide.h"
+#include "ScalebornWorldLayout.h"
 
 namespace ScalebornSnow
 {
@@ -66,13 +68,32 @@ namespace ScalebornSnow
 		}
 		return Cached;
 	}
+
+	FVector2D LayoutOrigin(FVector2D LegacyOrigin)
+	{
+		return FVector2D(ScalebornWorldLayout::MoveLegacyPosition(TEXT("SoutheastCoast"), FVector(LegacyOrigin, 0)));
+	}
+}
+
+void UScalebornSnowLibrary::ApplyWorldLayout(UWorld& World)
+{
+	using namespace ScalebornSnow;
+	if (auto* Collection = LoadSnowAsset<UMaterialParameterCollection>(TEXT("MPC_SB_Snow")))
+	{
+		const FMask& M = Mask();
+		const FVector2D Origin = LayoutOrigin(M.Origin);
+		UKismetMaterialLibrary::SetVectorParameterValue(&World, Collection, TEXT("Region"),
+			FLinearColor(Origin.X, Origin.Y, M.Dir.X, M.Dir.Y));
+	}
 }
 
 float UScalebornSnowLibrary::GetSnowAmount(const UObject* WorldContext, FVector Location)
 {
 	using namespace ScalebornSnow;
 	const FMask& M = Mask();
-	const FVector2D Local = FVector2D(Location.X, Location.Y) - M.Origin;
+	const UWorld* World = WorldContext ? WorldContext->GetWorld() : nullptr;
+	const FVector2D Origin = World && World->GetMapName().EndsWith(TEXT("LV_PirateBeach")) ? LayoutOrigin(M.Origin) : M.Origin;
+	const FVector2D Local = FVector2D(Location) - Origin;
 	const double Along = FVector2D::DotProduct(Local, M.Dir);
 	const double Across = FVector2D::DotProduct(Local, FVector2D(-M.Dir.Y, M.Dir.X));
 	// Keep in step with the Custom node in Scripts/build_snow_materials.py (SNOW_MASK_HLSL).
@@ -296,9 +317,11 @@ void UScalebornSnowSubsystem::SnowLevelActors()
 		}
 		TArray<UStaticMeshComponent*> Meshes;
 		It->GetComponents(Meshes);
+		const bool bReshapedCoast = It->ActorHasTag(TEXT("ScalebornReferenceTerrain")) && It->ActorHasTag(TEXT("MedievalKingdom"));
 		for (UStaticMeshComponent* Mesh : Meshes)
 		{
-			if (Mesh->GetStaticMesh() && Mesh->GetStaticMesh()->GetFName() == TerrainMesh && !Mesh->ComponentHasTag(LayerTag))
+			if (Mesh->GetStaticMesh() && (Mesh->GetStaticMesh()->GetFName() == TerrainMesh || bReshapedCoast)
+				&& !Mesh->ComponentHasTag(LayerTag))
 			{
 				Terrain = Mesh;
 				break;

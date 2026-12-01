@@ -8,6 +8,7 @@
 #include "ScalebornBeachSentry.h"
 #include "ScalebornOathShard.h"
 #include "ScalebornPlayerController.h"
+#include "ScalebornReferenceCoast.h"
 #include "ScalebornWorldBoss.h"
 
 namespace
@@ -55,7 +56,10 @@ namespace
 		for (const FVector& Site : Sites)
 		{
 			FVector Floor;
-			if (!ReserveOathPad(World, Site, Height, Floor)) continue;
+			const FName Regions[] = { TEXT("PirateBeach"), TEXT("DragonCave"), TEXT("MedievalKingdom"),
+				TEXT("PostApocalypticDesert"), TEXT("VolcanoLand") };
+			if (!ReserveOathPad(World, Site, Height, Floor)
+				&& !ReserveOathPad(World, UScalebornReferenceCoast::GroundSite(World, Regions[Index], Site, 800.0), Height, Floor)) continue;
 			FActorSpawnParameters Spawn;
 			Spawn.OverrideLevel = Level;
 			Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -124,7 +128,22 @@ namespace
 				Candidates.Add(Anchor + Direction.RotateAngleAxis(Turn, FVector::UpVector) * Distance);
 			}
 		}
-		PlaceBoss(World, Level, Kind, Candidates, Anchor + Direction * 1800.f, 360.f, Shard->GetShardIndex(), Anchor.Z - 240.f);
+		double MinimumElevation = Anchor.Z - 240.0;
+		if (const auto* Coast = World.GetSubsystem<UScalebornReferenceCoast>(); Coast && Coast->IsInstalled()
+			&& Kind == EScalebornBoss::Revenant)
+		{
+			// The Keep's sculpted shore opens lower approaches onto the same island.
+			MinimumElevation = 285.0;
+			for (double Radius : {1600.0, 2600.0, 4100.0, 6600.0, 10000.0, 15000.0})
+				for (int32 Step = 0; Step < 12; ++Step)
+				{
+					FVector Ground;
+					const FVector Probe = Anchor + FRotator(0, Step * 30.0, 0).Vector() * Radius;
+					if (Coast->FindLand(TEXT("MedievalKingdom"), Probe, 650.0, Ground, 1800.0))
+						Candidates.AddUnique(Ground);
+				}
+		}
+		PlaceBoss(World, Level, Kind, Candidates, Anchor + Direction * 1800.f, 360.f, Shard->GetShardIndex(), MinimumElevation);
 	}
 
 	bool PlaceSiegeBallista(UWorld& World, ULevel* Level, const TArray<FVector>& Sites, const FVector& Watch, double Height, FName Label)
@@ -140,7 +159,9 @@ namespace
 			for (const FVector& Offset : Search)
 			{
 				FVector Floor, Rear;
-				if (!FindSiegeFloor(World, Site + Offset, Height, Floor)) continue;
+				if (!FindSiegeFloor(World, Site + Offset, Height, Floor)
+					&& !FindSiegeFloor(World, UScalebornReferenceCoast::GroundSite(World, Level ? NAME_None : FName(TEXT("PirateBeach")),
+						Site + Offset, 650.0), Height, Floor)) continue;
 				const FVector Axis = (Watch - Floor).GetSafeNormal2D();
 				if (Axis.IsNearlyZero() || !FindSiegeFloor(World, Floor - Axis * 133.0, 145.0, Rear)
 					|| FMath::Abs(Floor.Z - Rear.Z) > 57.f)
@@ -202,12 +223,32 @@ namespace
 
 void ScalebornSiegeSites::PlaceBeach(UWorld& World)
 {
-	const auto* Wreck = PlaceOathShard(World, nullptr, 0, {FVector(-20250, -18600, 325), FVector(-20700, -18380, 330), FVector(-19860, -18370, 310)}, 550.0);
+	TArray<FVector> WreckSites{FVector(-20250, -18600, 325), FVector(-20700, -18380, 330), FVector(-19860, -18370, 310)};
+	const auto* Coast = World.GetSubsystem<UScalebornReferenceCoast>();
+	if (Coast && Coast->IsInstalled())
+	{
+		// The original wreck approach crosses a channel in the reference. Keep its shard and guardian on the adjacent shore.
+		WreckSites.Insert(FVector(-6210, -10351, 508), 0);
+	}
+	const auto* Wreck = PlaceOathShard(World, nullptr, 0, WreckSites, 550.0);
 	if (Wreck)
 	{
-		PlaceBoss(World, nullptr, EScalebornBoss::Reaper,
-			{FVector(-20520, -19680, 270), FVector(-20760, -19440, 250), FVector(-21000, -19680, 265)},
-			FVector(-19150, -20270, 270), 180.f, Wreck->GetShardIndex(), 215.f);
+		const FVector Approach(-19150, -20270, 270);
+		TArray<FVector> Sites{FVector(-20520, -19680, 270), FVector(-20760, -19440, 250), FVector(-21000, -19680, 265)};
+		if (Coast && Coast->IsInstalled())
+		{
+			const FVector Anchor = Wreck->GetActorLocation();
+			for (double Radius : {850.0, 1450.0, 2450.0, 3900.0, 6600.0, 9600.0, 14500.0, 19800.0})
+				for (int32 Step = 0; Step < 12; ++Step)
+				{
+					FVector Ground;
+					const FVector Probe = Anchor + FRotator(0, Step * 30.0, 0).Vector() * Radius;
+					if (Coast->FindLand(TEXT("PirateBeach"), Probe, 570.0, Ground, 1200.0)
+						&& FVector::DistSquared2D(Ground, Anchor) > FMath::Square(520.0))
+						Sites.AddUnique(Ground);
+				}
+		}
+		PlaceBoss(World, nullptr, EScalebornBoss::Reaper, Sites, Approach, 180.f, Wreck->GetShardIndex(), 215.f);
 	}
 	PlaceBoss(World, nullptr, EScalebornBoss::Empress,
 		{FVector(-6520, -7360, 244), FVector(-5960, -8480, 296), FVector(-5960, -7920, 323),

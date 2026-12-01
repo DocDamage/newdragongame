@@ -9,6 +9,8 @@ Env:
   SCALEBORN_MAP_TILES   tiles per side (default 8 -> 16384 px at 2048 per tile)
   SCALEBORN_MAP_ONLY    "row,col;row,col" captures only those tiles (for tuning), keeps the survey
   SCALEBORN_MAP_SURVEY  path of an earlier capture.json to reuse its bounds/markers and skip the survey
+  SCALEBORN_MAP_DIR     optional output directory
+  SCALEBORN_MAP_ATLAS   capture one aligned 3072 px frame per region
 """
 import json
 import math
@@ -20,34 +22,36 @@ import traceback
 import unreal
 
 project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
-out_dir = project / "Saved" / "WorldMap"
+out_dir = Path(os.getenv("SCALEBORN_MAP_DIR", str(project / "Saved" / "WorldMap")))
 tile_dir = out_dir / "tiles"
 tile_dir.mkdir(parents=True, exist_ok=True)
 level_editor = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 editor = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
 actor_tools = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 
-TILES = int(os.getenv("SCALEBORN_MAP_TILES", "8"))
-TILE_PX = 2048
+ATLAS = os.getenv("SCALEBORN_MAP_ATLAS") == "1"
+TILES = 1 if ATLAS else int(os.getenv("SCALEBORN_MAP_TILES", "8"))
+TILE_PX = 3072 if ATLAS else 2048
 ONLY = [tuple(int(v) for v in pair.split(",")) for pair in os.getenv("SCALEBORN_MAP_ONLY", "").split(";") if pair]
 SURVEY = os.getenv("SCALEBORN_MAP_SURVEY")
 CAPTURE_TAG = "ScalebornWorldMapCapture"
 DEPTH_HEIGHT = 120000.0
 
-# Mirrors AScalebornFabRegions::BeginPlay: where the player stands to stream each region, and the
-# package folders its levels come from (dynamic instances keep their folder in the package path).
-REGIONS = [
-    ("PirateBeach", "Pirate Beach", (0, 0), ["/Game/Maps/PirateBeach/", "/Game/Atlantis_Ruins/"]),
-    ("DragonCave", "Dragon Cave", (154550, -192), ["/Game/DragonCave/"]),
-    ("VolcanoLand", "Volcano Land", (562000, 275000), ["/Game/VolcanoLand/"]),
-    ("PostApocalypticDesert", "Ashen Wastes", (0, 116500), ["/Game/JustBStudios/PostApo/"]),
-    ("MedievalKingdom", "Medieval Kingdom", (-118000, 0), ["/Game/CastleTown/"]),
-    ("NativeAmericanVillage", "Plains Village", (0, -105000), ["/Game/NativeAmericanVillage/"]),
-    ("SoutheastCoast", "Southeast Coast", (-172000, 192000), ["LV_SoutheastCoast"]),
-    ("NortheastReach", "Northeast Reach", (248000, 233000), ["LV_NortheastReach"]),
-]
+# Region placement comes from the runtime. The folders identify which streamed actors belong to each capture.
+REGION_FOLDERS = {
+    "PirateBeach": ("Pirate Beach", ["/Game/Maps/PirateBeach/", "/Game/Atlantis_Ruins/"]),
+    "DragonCave": ("Dragon Cave", ["/Game/DragonCave/"]),
+    "VolcanoLand": ("Volcano Land", ["/Game/VolcanoLand/"]),
+    "PostApocalypticDesert": ("Ashen Wastes", ["/Game/JustBStudios/PostApo/"]),
+    "MedievalKingdom": ("Medieval Kingdom", ["/Game/CastleTown/"]),
+    "NativeAmericanVillage": ("Plains Village", ["/Game/NativeAmericanVillage/"]),
+    "SoutheastCoast": ("Southeast Coast", ["LV_SoutheastCoast"]),
+    "NortheastReach": ("Northeast Reach", ["LV_NortheastReach"]),
+}
+REGIONS = [(name, label, unreal.ScalebornFabRegions.get_region_center(name).to_tuple()[:2], folders)
+           for name, (label, folders) in REGION_FOLDERS.items()]
 STREAMED = [name for name, *_ in REGIONS if name != "PirateBeach"]
-results = {"tiles": [], "markers": [], "regions": {}}
+results = {"tiles": [], "markers": [], "regions": {}, "atlas": ATLAS}
 
 
 def until(condition, detail, timeout=120):
@@ -137,6 +141,9 @@ def run():
                     "s.LevelStreamingComponentsRegistrationGranularity 500", "s.LevelStreamingComponentsUnregistrationGranularity 500",
                     "s.UnregisterComponentsTimeLimit 200", "s.AsyncLoadingTimeLimit 200"):
         unreal.SystemLibrary.execute_console_command(world, command, None)
+    if ATLAS:
+        for command in ("r.Streaming.PoolSize 1536", "r.Streaming.MipBias 1", "r.Shadow.Virtual.MaxPhysicalPages 1536"):
+            unreal.SystemLibrary.execute_console_command(world, command, None)
     yield from until(lambda: pc and pc.get_controlled_pawn(), "Scarlett did not spawn")
     rider = pc.get_controlled_pawn()
     rider.set_editor_property("can_be_damaged", False)
@@ -157,7 +164,13 @@ def run():
                    for name in STREAMED)
 
     # 1. Survey: visit every region, measure it, and record the entrances and hearths it places.
-    if SURVEY:
+    if ATLAS:
+        for name, label, (x, y), _ in REGIONS:
+            results["regions"][name] = {"label": label, "center": [x, y]}
+        for name, label in (("NorthwestIsland", "Northwest Island"), ("SouthwestIsland", "Southwest Island")):
+            results["regions"][name] = {"label": label,
+                                         "center": list(unreal.ScalebornFabRegions.get_region_center(name).to_tuple()[:2])}
+    elif SURVEY:
         previous = json.loads(Path(SURVEY).read_text(encoding="utf-8"))
         results["regions"], results["markers"] = previous["regions"], previous["markers"]
         results["tiles"] = previous.get("tiles", [])
@@ -184,14 +197,15 @@ def run():
             results["regions"][name] = {"label": label, "min": box[:2], "max": box[2:],
                                         "center": [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]}
 
-    boxes = [r for r in results["regions"].values()]
-    lo_x = min(b["min"][0] for b in boxes); lo_y = min(b["min"][1] for b in boxes)
-    hi_x = max(b["max"][0] for b in boxes); hi_y = max(b["max"][1] for b in boxes)
-    side = max(hi_x - lo_x, hi_y - lo_y) * 1.04
-    cx, cy = (lo_x + hi_x) / 2, (lo_y + hi_y) / 2
-    world_min = [cx - side / 2, cy - side / 2]
-    world_max = [cx + side / 2, cy + side / 2]
+    world_min, world_max = ([point.x, point.y] for point in unreal.ScalebornFabRegions.get_layout_map_bounds())
+    side = world_max[0] - world_min[0]
     tile = side / TILES
+    capture_info = out_dir / "capture.json"
+    if ATLAS and os.getenv("SCALEBORN_MAP_FRESH") != "1" and capture_info.is_file():
+        previous = json.loads(capture_info.read_text(encoding="utf-8"))
+        if previous.get("atlas") and previous.get("regions") == results["regions"] and previous.get("world_min") == world_min:
+            results["markers"] = previous["markers"]
+            results["layers"] = previous.get("layers", [])
     results.update(world_min=world_min, world_max=world_max, tiles_per_side=TILES, tile_px=TILE_PX, tile_world=tile)
     (out_dir / "capture.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     unreal.log(f"WORLD_MAP bounds {world_min} {world_max} side={side / 100000:.2f} km tile={tile / 100:.0f} m")
@@ -256,6 +270,11 @@ def run():
         chosen = []
         for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
             try:
+                if actor.actor_has_tag('ScalebornReferenceTerrain'):
+                    if actor.actor_has_tag(name) or (name == 'NativeAmericanVillage' and any(
+                            actor.actor_has_tag(island) for island in ('NorthwestIsland', 'SouthwestIsland'))):
+                        chosen.append(actor)
+                    continue
                 if region_folder(actor.get_outer().get_path_name()) != name or actor in hidden:
                     continue
                 kind = actor.get_class().get_name()
@@ -287,7 +306,7 @@ def run():
         # 1.2 km up: the automatic ortho clip planes don't reach the ground from much higher.
         rig.set_actor_location(unreal.Vector((x0 + x1) / 2, (y0 + y1) / 2, 120000), False, True)
         capture.set_editor_property("capture_source", unreal.SceneCaptureSource.SCS_FINAL_COLOR_LDR)
-        for _ in range(8):
+        for _ in range(4 if ATLAS else 8):
             capture.capture_scene()
             yield
         unreal.RenderingLibrary.export_render_target(world, target, tile_dir.as_posix(), file)
@@ -309,22 +328,23 @@ def run():
 
     # Let the capture's exposure settle before the first tile, or it comes out darker than the rest.
     stand(0, 0)
-    yield from until(settled, "Streaming did not settle", 1200)
-    yield from wait(4.0)
     rig.set_actor_location(unreal.Vector(0, 0, 120000), False, True)
     big = [a for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor)
            if "Water" not in a.get_class().get_name() and "Landscape" not in a.get_class().get_name() and is_big(a)]
     capture.set_editor_property("hidden_actors", hidden + big)
-    for _ in range(30):
-        capture.capture_scene()
-        yield
+    if not ATLAS:
+        yield from until(settled, "Streaming did not settle", 1200)
+        yield from wait(4.0)
+        for _ in range(30):
+            capture.capture_scene()
+            yield
 
     # 2a. Base layer: ocean, beach and Atlantis with the player at the beach (no other region loaded).
     #     Row 0 is the north edge, column 0 the west edge.
     legacy = unreal.SceneCapturePrimitiveRenderMode.PRM_LEGACY_SCENE_CAPTURE
     show_only = unreal.SceneCapturePrimitiveRenderMode.PRM_USE_SHOW_ONLY_LIST
     capture.set_editor_property("primitive_render_mode", legacy)
-    cells = ONLY or [(r, c) for r in range(TILES) for c in range(TILES)]
+    cells = [] if ATLAS else ONLY or [(r, c) for r in range(TILES) for c in range(TILES)]
     for row, col in cells:
         name = f"base_{row:02d}_{col:02d}.png"
         if not done(name):
@@ -347,27 +367,37 @@ def run():
              "SoutheastCoast", "NortheastReach", "PirateBeach"]
     anchors = {name: xy for name, _, xy, _ in REGIONS}
     for index, name in enumerate(order):
-        stand(*anchors[name])
+        if ATLAS and any(layer["name"] == name for layer in layers):
+            files = (tile_dir / f"layer_{index}_{name}_00_00.png", tile_dir / f"depth_{index}_{name}_00_00.hdr")
+            if all(file.is_file() and file.stat().st_size > 0 for file in files):
+                continue
+            layers[:] = [layer for layer in layers if layer["name"] != name]
+        x, y = anchors[name]
+        # The coast can be captured from seaward without loading the keep in the same sample.
+        stand(x, y + 45000 if ATLAS and name == "SoutheastCoast" else y)
         yield from wait(1.0)
         if name != "PirateBeach":
             yield from until(lambda: regions.is_region_visible(name),
                              lambda: f"{name} did not stream: {regions.get_streaming_status(name)}", 1200)
-        yield from until(settled, "Streaming did not settle", 1200)
+        if not ATLAS:
+            yield from until(settled, "Streaming did not settle", 1200)
         yield from wait(5.0)
         add_markers(world)
         actors = layer_actors(name)
-        cells = [c for c in tiles_for(actors) if not ONLY or c in ONLY]
+        cells = [(0, 0)] if ATLAS and actors else [c for c in tiles_for(actors) if not ONLY or c in ONLY]
         unreal.log(f"WORLD_MAP layer {name}: {len(actors)} actors, {len(cells)} tiles")
         capture.set_editor_property("primitive_render_mode", show_only)
         capture.set_editor_property("show_only_actors", actors)
         for row, col in cells:
             file = f"layer_{index}_{name}_{row:02d}_{col:02d}.png"
-            if not done(file):
+            if ATLAS or not done(file):
                 yield from shoot(row, col, file, f"depth_{index}_{name}_{row:02d}_{col:02d}.hdr")
         capture.set_editor_property("show_only_actors", [])
         capture.set_editor_property("primitive_render_mode", legacy)
         if not any(layer["name"] == name for layer in layers):
             layers.append({"index": index, "name": name, "tiles": cells})
+        if ATLAS:
+            assert cells, f"No visible terrain in {name}"
         (out_dir / "capture.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 
 

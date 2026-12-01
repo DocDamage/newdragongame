@@ -21,6 +21,21 @@ HUMANOID = {
     "Shadow_Rogue": dict(arm=((.115,.76,.015),(.22,.66,.020),(.308,.57,.058)), drape=True),
     "Sophion_Dark_Winged_Saint": dict(arm=((.115,.73,.04),(.156,.58,.056),(.184,.44,.068)), head=(0,.84,.08), wings=True),
     "Abyss_Lord_Demon": dict(arm=((.13, .72, .04), (.16, .575, .07), (.15, .45, .13)), head=(0, .82, .045)),
+    "Black_Orc": dict(arm=((.175, .77, .005), (.25, .60, .12), (.25, .55, .245)),
+                      off_arm=((.175, .77, .01), (.24, .66, .13), (.13, .66, .26)),
+                      leg=((.13, .45, -.04), (.18, .27, .025), (.17, .07, .02)),
+                      chest=(0, .70, .015), head=(0, .83, .11)),
+    "Fire_Demon_Hellhound": dict(arm=((.145, .70, .015), (.182, .51, .043), (.162, .30, .058)),
+                               leg=((.094, .44, -.035), (.15, .25, .075), (.116, .069, -.04)),
+                               hips=(0, .45, -.055), chest=(0, .665, -.025), head=(0, .81, .07),
+                               wings=((.13, .73, -.09), (.39, .81, -.11), (.65, .60, -.08))),
+    "Monkey_King": dict(arm=((.145, .64, .025), (.22, .52, .075), (.285, .51, .13)),
+                        off_arm=((.14, .64, .025), (.21, .49, .064), (.235, .37, .10)),
+                        leg=((.089, .395, -.025), (.116, .19, .035), (.126, .065, .035)),
+                        hips=(0, .40, -.03), chest=(0, .58, .015), head=(0, .76, .073), drape=True),
+    "Orc_Monster": dict(arm=((.165, .70, .01), (.24, .515, .024), (.267, .33, .10)),
+                         leg=((.11, .445, -.045), (.17, .23, .025), (.175, .065, .005)),
+                         hips=(0, .44, -.05), chest=(0, .66, .01), head=(0, .79, .10)),
     "Azure_Deathlord": dict(arm=((.11, .70, .025), (.16, .58, .05), (.19, .48, .065)), head=(.025, .81, .075), drape=True),
     "Azure_Iceblade_Guardian": dict(arm=((.15, .70, 0), (.19, .58, .03), (.20, .45, .075)), head=(0, .82, .065), drape=True),
     "Bloodbound_Skeleton_Berserker": dict(
@@ -91,7 +106,8 @@ def humanoid(add, *, arm=STANDARD_ARM, off_arm=None, leg=STANDARD_LEG, hips=(0, 
             x, y, z = extra_arms[-1]
             chain(("LowerArm", "LowerForeArm", "LowerHand"), "Spine", extra_arms, (x + .04, y - .14, z + .025))
         if wings:
-            chain(("Wing", "WingTip"), "Chest", ((.10, .75, -.13), (.23, .79, -.20)), (.34, .69, -.30))
+            root, joint, tip = wings if isinstance(wings, tuple) else ((.10, .75, -.13), (.23, .79, -.20), (.34, .69, -.30))
+            chain(("Wing", "WingTip"), "Chest", (root, joint), tip)
         if spectral:
             chain(("Tendril", "TendrilTip"), "Hips", ((.06, .46, -.02), (.095, .24, -.055)), (.16, .03, -.09))
         else:
@@ -158,7 +174,8 @@ def bind_character(document, binary, name):
     def add(joint, parent, coordinates, tip=None):
         bones[joint] = parent, np.array(coordinates, dtype=np.float32), tip
 
-    animal_styles = {"Neon_Ironfang_Tiger": "beast", "Headless_Horseman": "mounted", "Ox_With_Bells": "ox"}
+    animal_styles = {"Neon_Ironfang_Tiger": "beast", "Crimson_Eyed_Hellhound": "beast", "Cinder_Hellhound": "beast",
+                     "Headless_Horseman": "mounted", "Ox_With_Bells": "ox"}
     if name in animal_styles:
         style = quadruped(add, animal_styles[name])
     else:

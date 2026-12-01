@@ -48,7 +48,8 @@ def import_character(source, folder, specification):
     clips = {}
     for name in clip_names:
         desired = f"A_{name}"
-        candidates = [a for a in animations if a.get_name().lower().endswith(name.lower())]
+        candidates = (animations if len(clip_names) == len(animations) == 1 else
+                      [a for a in animations if a.get_name().lower().endswith(name.lower())])
         clip = next((a for a in candidates if a.get_play_length() > .25), None)
         if clip:
             clips[name] = round(rename(clip, desired).get_play_length(), 3)
@@ -77,16 +78,21 @@ def import_character(source, folder, specification):
                 clips=clips, new_bones=specification.get("new_bones", []))
 
 
-report = {"characters": {}, "errors": {}}
-manifest = json.loads((STAGING / "manifest.json").read_text(encoding="utf-8"))
-for name, specification in manifest.items():
-    faction = specification["faction"]
-    source = STAGING / faction / f"{name}.glb"
-    try:
-        report["characters"][name] = import_character(source, f"{ROOT}/{faction}/{name}", specification)
-        unreal.log(f"Scaleborn population imported {name}")
-    except Exception:
-        report["errors"][name] = traceback.format_exc()
-        unreal.log_error(report["errors"][name])
-report["passed"] = len(report["characters"]) == len(manifest) == 49 and not report["errors"]
-(PROJECT / "Saved" / "world_population_import.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+def main():
+    report = {"characters": {}, "errors": {}}
+    manifest = json.loads((STAGING / "manifest.json").read_text(encoding="utf-8"))
+    for name, specification in manifest.items():
+        faction = specification["faction"]
+        source = STAGING / faction / f"{name}.glb"
+        try:
+            report["characters"][name] = import_character(source, f"{ROOT}/{faction}/{name}", specification)
+            unreal.log(f"Scaleborn population imported {name}")
+        except Exception:
+            report["errors"][name] = traceback.format_exc()
+            unreal.log_error(report["errors"][name])
+    report["passed"] = len(report["characters"]) == len(manifest) == 49 and not report["errors"]
+    (PROJECT / "Saved" / "world_population_import.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

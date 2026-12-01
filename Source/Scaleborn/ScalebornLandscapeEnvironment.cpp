@@ -1,4 +1,5 @@
 #include "ScalebornFabRegions.h"
+#include "ScalebornWorldLayout.h"
 
 #include "Algo/Find.h"
 #include "Components/BoxComponent.h"
@@ -56,7 +57,8 @@ namespace
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornFoliagePlacement));
 		return World.LineTraceSingleByObjectType(Ground, FVector(Site, Ceiling), FVector(Site, 300.f),
 			FCollisionObjectQueryParams(ECC_WorldStatic), Query)
-			&& Cast<ALandscapeProxy>(Ground.GetActor()) && Ground.ImpactNormal.Z >= 0.79f;
+			&& Ground.GetActor() && (Cast<ALandscapeProxy>(Ground.GetActor())
+				|| Ground.GetActor()->ActorHasTag(TEXT("ScalebornReferenceTerrain"))) && Ground.ImpactNormal.Z >= 0.79f;
 	}
 
 	void AddParticles(AActor& Owner, const TCHAR* Path, FVector Position, float Scale, FName Tag)
@@ -102,6 +104,8 @@ AActor* AScalebornFabRegions::AddLandscapeEnvironment(FName Name)
 	const FHabitat* Habitat = Algo::FindBy(Habitats, Name, &FHabitat::Region);
 	if (!Habitat)
 		return nullptr;
+	const FVector2D Offset(Name == TEXT("VolcanoLand") ? ScalebornWorldLayout::VolcanoTerrainOffset()
+		: ScalebornWorldLayout::MoveLegacyPosition(Name, FVector::ZeroVector));
 
 	AActor* Decor = GetWorld()->SpawnActor<AActor>();
 	if (!Decor)
@@ -139,8 +143,8 @@ AActor* AScalebornFabRegions::AddLandscapeEnvironment(FName Name)
 	}
 
 	const bool bValleyFog = Name == TEXT("NativeAmericanVillage") || Name == TEXT("MedievalKingdom");
-	const FVector2D FogCenters[] = { Habitat->Min * 0.32 + Habitat->Max * 0.68,
-		Habitat->Min * 0.68 + Habitat->Max * 0.32 };
+	const FVector2D FogCenters[] = { Offset + Habitat->Min * 0.32 + Habitat->Max * 0.68,
+		Offset + Habitat->Min * 0.68 + Habitat->Max * 0.32 };
 	TOptional<FVector> FogGround[UE_ARRAY_COUNT(FogCenters)];
 	double FogDistance[UE_ARRAY_COUNT(FogCenters)] = { TNumericLimits<double>::Max(), TNumericLimits<double>::Max() };
 
@@ -176,7 +180,7 @@ AActor* AScalebornFabRegions::AddLandscapeEnvironment(FName Name)
 			auto* Instances = Foliage.FindRef(FName(Plant.MeshName));
 			if (!Instances)
 				continue;
-			const FVector2D Cluster(X + Random.FRandRange(-430.f, 430.f), Y + Random.FRandRange(-430.f, 430.f));
+			const FVector2D Cluster = Offset + FVector2D(X + Random.FRandRange(-430.f, 430.f), Y + Random.FRandRange(-430.f, 430.f));
 			for (int32 Index = 0; Index < Plant.Count; ++Index)
 			{
 				const FVector2D Site = Cluster + FVector2D(Random.FRandRange(-310.f, 310.f), Random.FRandRange(-310.f, 310.f));

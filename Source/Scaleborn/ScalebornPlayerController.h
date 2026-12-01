@@ -114,6 +114,7 @@ public:
 	void ScalebornKillCam(bool bEnabled);
 	void PlayBossKillCam(ACharacter& Boss, FName ImpactBone);
 	void RespawnScarlett(ACharacter& Scarlett);
+	void SetRiderSpawnTransform(const FTransform& Transform) { RiderSpawnTransform = Transform; }
 
 	UFUNCTION(BlueprintCallable, Exec, Category = "Scaleborn|Save")
 	bool ScalebornSave();

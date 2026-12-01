@@ -5,6 +5,7 @@
 #include "ScalebornFabRegions.generated.h"
 
 class ULevelStreamingDynamic;
+class ULevel;
 
 /** Streams the published environment maps around Pirate Beach without changing maps or pawns. */
 UCLASS()
@@ -21,6 +22,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Regions")
 	FString GetStreamingStatus(FName Name) const;
 
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Regions")
+	static FVector GetRegionCenter(FName Name);
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Regions")
+	static FVector MoveLegacyRegionPosition(FName Name, FVector Position);
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Regions")
+	static void GetLayoutMapBounds(FVector2D& WorldMin, FVector2D& WorldMax);
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -28,7 +38,6 @@ private:
 	struct FRegion
 	{
 		FName Name;
-		FVector Axis;
 		FTransform Placement;
 		TArray<TSoftObjectPtr<UWorld>> Maps;
 		double LoadRadius = 0.0;
@@ -41,13 +50,16 @@ private:
 	void UpdateStreaming();
 	void AddBeachEffects();
 	AActor* AddLandscapeEnvironment(FName Name);
+	void PlaceVolcanoTerrain(ULevel& Level, FVector ShelfOffset);
 
 	UFUNCTION()
 	void ApplyRegionLighting();
 
 	UFUNCTION()
-	void PrepareRegionScatter();
+	void PrepareRegionLevels();
 
 	TArray<FRegion> Regions;
+	TSet<TWeakObjectPtr<ULevel>> PreparedLevels;
+	TSet<TWeakObjectPtr<ULevel>> PlacedVolcanoLevels;
 	FTimerHandle StreamingTimer;
 };

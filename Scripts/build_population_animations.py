@@ -91,7 +91,7 @@ def running_pose(t, four_legs, mounted, spectral):
 
 def enemy_clips(name):
     mounted = name == "Headless_Horseman"
-    four_legs = mounted or name == "Neon_Ironfang_Tiger"
+    four_legs = mounted or name in {"Neon_Ironfang_Tiger", "Crimson_Eyed_Hellhound", "Cinder_Hellhound"}
     spectral = name in {"Skull_Lich_Villain", "Shardbound_Wraith"}
     mystic = name in MYSTICS
     quick = name in QUICK
@@ -165,12 +165,13 @@ def canonical(name):
 
 
 class Rig:
-    def __init__(self, mesh, idle):
+    def __init__(self, mesh, idle, *, use_reference_pose=False):
         self.mesh = mesh
         self.skeleton = mesh.get_editor_property("skeleton")
         self.pose = POSES.get_anim_pose_at_time(idle, 0, unreal.AnimPoseEvaluationOptions(optional_skeletal_mesh=mesh))
         self.height = mesh.get_bounds().box_extent.z * 2
         self.bones = {canonical(bone): bone for bone in POSES.get_bone_names(self.pose)}
+        self.get_bone_pose = POSES.get_ref_bone_pose if use_reference_pose else POSES.get_bone_pose
         for alias, choices in {"chest": ("spine02", "spine2", "spine01", "spine1")}.items():
             if alias not in self.bones:
                 original = next((self.bones[key] for key in choices if key in self.bones), None)
@@ -178,8 +179,8 @@ class Rig:
                     self.bones[alias] = original
 
     def track(self, bone, poses, count):
-        local = POSES.get_bone_pose(self.pose, bone, unreal.AnimPoseSpaces.LOCAL)
-        world = POSES.get_bone_pose(self.pose, bone, unreal.AnimPoseSpaces.WORLD)
+        local = self.get_bone_pose(self.pose, bone, unreal.AnimPoseSpaces.LOCAL)
+        world = self.get_bone_pose(self.pose, bone, unreal.AnimPoseSpaces.WORLD)
         base = quat(local.rotation)
         basis = quat(world.rotation)
         relative_to_parent = multiply(base, inverse(basis))
@@ -206,6 +207,7 @@ def bake(folder, rig, name, duration, poses):
     asset_name = f"A_Gather{name}"
     path = f"{folder}/{asset_name}"
     asset = unreal.load_asset(path) if ASSETS.does_asset_exist(path) else None
+    rate = asset.get_editor_property("data_model_interface").get_frame_rate() if asset else unreal.FrameRate(FPS, 1)
     if asset is None:
         factory = unreal.AnimSequenceFactory()
         factory.set_editor_property("target_skeleton", rig.skeleton)
@@ -216,13 +218,14 @@ def bake(folder, rig, name, duration, poses):
     expected = sorted(set().union(*poses) & rig.bones.keys())
     if not expected:
         raise RuntimeError(f"No supported joints for {path}")
-    frames = round(duration * FPS)
+    fps = rate.numerator / rate.denominator
+    frames = round(duration * fps)
     controller = asset.get_editor_property("controller")
     existing = set(asset.get_editor_property("data_model_interface").get_bone_track_names())
     controller.open_bracket(f"Bake {asset_name}", False)
     authored = set()
     try:
-        controller.set_frame_rate(unreal.FrameRate(FPS, 1), False)
+        controller.set_frame_rate(rate, False)
         controller.set_number_of_frames(unreal.FrameNumber(frames), False)
         for key in expected:
             bone = rig.bones[key]
@@ -236,7 +239,7 @@ def bake(folder, rig, name, duration, poses):
                 raise RuntimeError(f"Cannot key bone {bone} in {path}")
     finally:
         controller.close_bracket(False)
-    if not ASSETS.save_loaded_asset(asset, False) or abs(asset.get_play_length() - frames / FPS) > .04:
+    if not ASSETS.save_loaded_asset(asset, False) or abs(asset.get_play_length() - frames / fps) > .04:
         raise RuntimeError(f"Cannot save or verify {path}")
     options = unreal.AnimPoseEvaluationOptions(optional_skeletal_mesh=rig.mesh)
     samples = [POSES.get_anim_pose_at_time(asset, asset.get_play_length() * t, options) for t in (0, .25, .5, .75, 1)]

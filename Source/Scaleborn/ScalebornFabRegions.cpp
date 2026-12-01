@@ -1,8 +1,12 @@
 #include "ScalebornFabRegions.h"
+#include "ScalebornArchiveArchitecture.h"
 #include "ScalebornBeachSentry.h"
 #include "ScalebornFabLocationDoor.h"
 #include "ScalebornPopulation.h"
+#include "ScalebornReferenceCoast.h"
 #include "ScalebornSiegeSites.h"
+#include "ScalebornSnow.h"
+#include "ScalebornWorldLayout.h"
 
 #include "Algo/AllOf.h"
 #include "Components/BoxComponent.h"
@@ -16,6 +20,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "LevelUtils.h"
 #include "Misc/PackageName.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -49,16 +54,18 @@ AScalebornFabRegions::AScalebornFabRegions()
 void AScalebornFabRegions::BeginPlay()
 {
 	Super::BeginPlay();
-	// Pirate Beach's landscape spans ±50,400 cm. +X is north and +Y is east.
+	const auto Placement = [](const TCHAR* Name, double Scale = 1.0)
+	{
+		return FTransform(FQuat::Identity, ScalebornWorldLayout::RegionCenter(Name), FVector(Scale));
+	};
 	Regions = {
-		{ TEXT("VolcanoLand"), FVector::ForwardVector, FTransform(FQuat::Identity, FVector(562000, 275000, 7800), FVector(0.30)),
-			{ Map(TEXT("/Game/VolcanoLand/Levels/VolcanoLand")) } },
-		// Align the entrance path with the surveyed volcanic foothill shelf.
-		{ TEXT("DragonCave"), FVector::ForwardVector, FTransform(FQuat::Identity, FVector(154550, -192, 7260), FVector(0.55)),
-			{ Map(TEXT("/Game/DragonCave/Maps/LV_VolcanoDragonCave")) } },
-		{ TEXT("PostApocalypticDesert"), FVector::RightVector, FTransform(FVector(0, 116500, 1050)),
-			{ Map(TEXT("/Game/JustBStudios/PostApo/Levels/PostApo")) } },
-		{ TEXT("MedievalKingdom"), -FVector::ForwardVector, FTransform(FQuat::Identity, FVector(-118000, 0, 1300), FVector(0.62)),
+		{ TEXT("VolcanoLand"), Placement(TEXT("VolcanoLand"), .30),
+			{ Map(TEXT("/Game/VolcanoLand/Levels/VolcanoLand")) }, 128000.0 },
+		{ TEXT("DragonCave"), Placement(TEXT("DragonCave"), .55),
+			{ Map(TEXT("/Game/DragonCave/Maps/LV_VolcanoDragonCave")) }, 82000.0 },
+		{ TEXT("PostApocalypticDesert"), Placement(TEXT("PostApocalypticDesert")),
+			{ Map(TEXT("/Game/JustBStudios/PostApo/Levels/PostApo")) }, 108000.0 },
+		{ TEXT("MedievalKingdom"), Placement(TEXT("MedievalKingdom"), .62),
 			{ Map(TEXT("/Game/CastleTown/Levels/Persistant/PL_CastleTown")),
 			  Map(TEXT("/Game/CastleTown/Levels/SubLevels/SL_Landscape")),
 			  Map(TEXT("/Game/CastleTown/Levels/SubLevels/SL_Castle")),
@@ -68,27 +75,24 @@ void AScalebornFabRegions::BeginPlay()
 			  Map(TEXT("/Game/CastleTown/Levels/SubLevels/SL_Roads")),
 			  Map(TEXT("/Game/CastleTown/Levels/SubLevels/SL_Town_Props")),
 			  Map(TEXT("/Game/CastleTown/Levels/SubLevels/SL_BridgesAndWalls")),
-			  Map(TEXT("/Game/CastleTown/Levels/SubLevels/SL_Mountain")) } },
-		{ TEXT("NativeAmericanVillage"), -FVector::RightVector, FTransform(FVector(0, -105000, 500)),
+			  Map(TEXT("/Game/CastleTown/Levels/SubLevels/SL_Mountain")) }, 150000.0 },
+		{ TEXT("NativeAmericanVillage"), Placement(TEXT("NativeAmericanVillage")),
 			{ Map(TEXT("/Game/NativeAmericanVillage/Levels/Persistant/PL_Village")),
 			  Map(TEXT("/Game/NativeAmericanVillage/Levels/SubLevels/SL_Landscape")),
 			  Map(TEXT("/Game/NativeAmericanVillage/Levels/SubLevels/SL_Tipi")),
 			  Map(TEXT("/Game/NativeAmericanVillage/Levels/SubLevels/SL_Props")),
-			  Map(TEXT("/Game/NativeAmericanVillage/Levels/SubLevels/SL_Foliage")) } },
+			  Map(TEXT("/Game/NativeAmericanVillage/Levels/SubLevels/SL_Foliage")) }, 124000.0 },
 	};
 	// The southeast island is authored separately from the vendor showcase levels.
 	const TCHAR* SoutheastMap = TEXT("/Game/Scaleborn/World/Locations/LV_SoutheastCoast");
 	if (FPackageName::DoesPackageExist(SoutheastMap))
 	{
-		// Give the coast time to stream during a boosted crossing from Pirate Beach.
-		Regions.Add({ TEXT("SoutheastCoast"), FVector::ZeroVector, FTransform(FVector(-172000, 192000, 0)),
-			{ Map(SoutheastMap) }, 170000.0 });
+		Regions.Add({ TEXT("SoutheastCoast"), Placement(TEXT("SoutheastCoast")), { Map(SoutheastMap) }, 105000.0 });
 	}
 	const TCHAR* NortheastMap = TEXT("/Game/Scaleborn/World/Locations/LV_NortheastReach");
 	if (FPackageName::DoesPackageExist(NortheastMap))
 	{
-		Regions.Add({ TEXT("NortheastReach"), FVector::ZeroVector, FTransform(FVector(248000, 233000, 0)),
-			{ Map(NortheastMap) }, 135000.0 });
+		Regions.Add({ TEXT("NortheastReach"), Placement(TEXT("NortheastReach")), { Map(NortheastMap) }, 105000.0 });
 	}
 	bool bAtlantisLoaded = false;
 	ULevelStreamingDynamic::LoadLevelInstanceBySoftObjectPtr(this,
@@ -99,12 +103,15 @@ void AScalebornFabRegions::BeginPlay()
 	}
 	AddBeachEffects();
 	AddLandscapeEnvironment(TEXT("PirateBeach"));
+	UScalebornSnowLibrary::ApplyWorldLayout(*GetWorld());
 	UpdateStreaming();
 	GetWorldTimerManager().SetTimer(StreamingTimer, this, &AScalebornFabRegions::UpdateStreaming, 0.35f, true);
 }
 
 bool AScalebornFabRegions::IsRegionVisible(FName Name) const
 {
+	if (Name == TEXT("PirateBeach")) return true;
+	if (Name == TEXT("NorthwestIsland") || Name == TEXT("SouthwestIsland")) Name = TEXT("NativeAmericanVillage");
 	for (const FRegion& Region : Regions)
 	{
 		if (Region.Name == Name && Region.Streams.Num() == Region.Maps.Num())
@@ -120,6 +127,8 @@ bool AScalebornFabRegions::IsRegionVisible(FName Name) const
 
 FString AScalebornFabRegions::GetStreamingStatus(FName Name) const
 {
+	if (Name == TEXT("PirateBeach")) return TEXT("persistent");
+	if (Name == TEXT("NorthwestIsland") || Name == TEXT("SouthwestIsland")) Name = TEXT("NativeAmericanVillage");
 	for (const FRegion& Region : Regions)
 	{
 		if (Region.Name != Name)
@@ -135,25 +144,31 @@ FString AScalebornFabRegions::GetStreamingStatus(FName Name) const
 	return TEXT("unknown region");
 }
 
+FVector AScalebornFabRegions::GetRegionCenter(FName Name)
+{
+	return ScalebornWorldLayout::RegionCenter(Name);
+}
+
+FVector AScalebornFabRegions::MoveLegacyRegionPosition(FName Name, FVector Position)
+{
+	return ScalebornWorldLayout::MoveLegacyPosition(Name, Position);
+}
+
+void AScalebornFabRegions::GetLayoutMapBounds(FVector2D& WorldMin, FVector2D& WorldMax)
+{
+	ScalebornWorldLayout::MapBounds(WorldMin, WorldMax);
+}
+
 void AScalebornFabRegions::UpdateStreaming()
 {
-	const FRegion* Southeast = Regions.FindByPredicate([](const FRegion& Region)
+	const auto Near = [](const FVector& Position, const FVector& Center, double Radius)
 	{
-		return Region.Name == TEXT("SoutheastCoast");
-	});
-	const FVector SoutheastBearing = Southeast ? Southeast->Placement.GetLocation().GetSafeNormal2D() : FVector::ZeroVector;
-	const bool bNortheastAvailable = Regions.ContainsByPredicate([](const FRegion& Region)
-	{
-		return Region.Name == TEXT("NortheastReach");
-	});
+		return FVector::DistSquared2D(Position, Center) < FMath::Square(Radius);
+	};
 	for (FRegion& Region : Regions)
 	{
 		const bool bDragonCave = Region.Name == TEXT("DragonCave");
-		const bool bVolcano = Region.Name == TEXT("VolcanoLand");
-		const bool bSharesSoutheastApproach = Region.Name == TEXT("MedievalKingdom")
-			|| Region.Name == TEXT("PostApocalypticDesert");
-		const bool bSharesNortheastApproach = bDragonCave || bVolcano || Region.Name == TEXT("PostApocalypticDesert");
-
+		const double Radius = Region.LoadRadius + (Region.bRequested ? 23000.0 : 0.0);
 		bool bNearby = false;
 		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 		{
@@ -161,42 +176,12 @@ void AScalebornFabRegions::UpdateStreaming()
 			if (const APawn* Pawn = PC ? PC->GetPawn() : nullptr)
 			{
 				const FVector At = Pawn->GetActorLocation();
-				if (Region.LoadRadius > 0.0)
-				{
-					const double Radius = Region.LoadRadius + (Region.bRequested ? 23000.0 : 0.0);
-					if (FVector::DistSquared2D(At, Region.Placement.GetLocation()) < FMath::Square(Radius))
-					{
-						bNearby = true;
-						break;
-					}
-					continue;
-				}
-				// Cardinal regions overlap on the open-water diagonals.
-				// Keep their original approach rules closer to either mainland.
-				const double NorthSouth = FMath::Abs(At.X);
-				const double East = At.Y;
-				const bool bIslandApproach = At.X > 0.0 ? bNortheastAvailable && bSharesNortheastApproach
-					: Southeast && bSharesSoutheastApproach;
-				// A dragon leaving Pirate Bay on this bearing enters the mainland load radii
-				// before the position-only diagonal rule applies.
-				const bool bFlyingToSoutheast = Southeast && bSharesSoutheastApproach && At.X < 0.0 && East > 0.0
-					&& Pawn->ActorHasTag(TEXT("ScalebornDragon"))
-					&& (At - SoutheastBearing * FVector::DotProduct(At, SoutheastBearing)).SizeSquared2D() < FMath::Square(18000.0)
-					&& FVector::DotProduct((Southeast->Placement.GetLocation() - At).GetSafeNormal2D(),
-						Pawn->GetVelocity().GetSafeNormal2D()) > .94;
-				if (bFlyingToSoutheast || (bIslandApproach && NorthSouth > 33500.0 && East > 33500.0
-					&& FMath::Abs(NorthSouth - East) < 0.38 * FMath::Min(NorthSouth, East)))
-				{
-					continue;
-				}
-				const double Along = FVector::DotProduct(At, Region.Axis);
-				const double Across = (At - Region.Axis * Along).Size2D();
-				// The cave is the first northern destination. Queue the much larger volcano past its approach.
-				const double Preload = bDragonCave ? (Region.bRequested ? 96000.0 : 114000.0)
-					: bVolcano ? (Region.bRequested ? 180000.0 : 202000.0)
-					: (Region.bRequested ? 17000.0 : 29000.0);
-				const bool bBeyondCave = bDragonCave && Along > (Region.bRequested ? 228000.0 : 206000.0);
-				if (Along > Preload && !bBeyondCave && Across < Along + 18000.0)
+				const bool bNearScenicIslands = Region.Name == TEXT("NativeAmericanVillage")
+					&& (Near(At, GetRegionCenter(TEXT("NorthwestIsland")), Radius)
+						|| Near(At, GetRegionCenter(TEXT("SouthwestIsland")), Radius));
+				const bool bNearCrater = Region.Name == TEXT("VolcanoLand")
+					&& Near(At, FVector(231568, 6890, 0) + ScalebornWorldLayout::VolcanoTerrainOffset(), Radius);
+				if (Near(At, Region.Placement.GetLocation(), Radius) || bNearScenicIslands || bNearCrater)
 				{
 					bNearby = true;
 					break;
@@ -219,7 +204,7 @@ void AScalebornFabRegions::UpdateStreaming()
 				if (bLoaded && Level)
 				{
 					Region.Streams.Add(Level);
-					Level->OnLevelLoaded.AddDynamic(this, &AScalebornFabRegions::PrepareRegionScatter);
+					Level->OnLevelLoaded.AddDynamic(this, &AScalebornFabRegions::PrepareRegionLevels);
 					Level->OnLevelShown.AddDynamic(this, &AScalebornFabRegions::ApplyRegionLighting);
 				}
 				else
@@ -248,13 +233,35 @@ void AScalebornFabRegions::UpdateStreaming()
 		}
 		else if (bNearby && IsRegionVisible(Region.Name))
 		{
+			if (auto* Coast = GetWorld()->GetSubsystem<UScalebornReferenceCoast>(); Coast && Coast->IsInstalled())
+				for (const TWeakObjectPtr<ULevelStreamingDynamic>& Stream : Region.Streams)
+					if (Stream.IsValid() && Stream->GetLoadedLevel()) Coast->PrepareLevel(*Stream->GetLoadedLevel(), Region.Name);
 			if (!bDragonCave && !Region.Environment.IsValid()) Region.Environment = AddLandscapeEnvironment(Region.Name);
 			if (!Region.bSitesPlaced)
 			{
 				ULevel* Level = Region.Streams.IsEmpty() ? nullptr : Region.Streams[0]->GetLoadedLevel();
 				if (Level)
 				{
-					if (Region.LoadRadius > 0.0)
+					FTransform SitePlacement = Region.Placement;
+					if (Region.Name == TEXT("VolcanoLand"))
+					{
+						// Keep the authored encounter offsets around the plateau's surveyed floor height.
+						const FVector Center = Region.Placement.GetLocation();
+						FHitResult Ground;
+						if (GetWorld()->LineTraceSingleByObjectType(Ground, Center + FVector(0, 0, 48000),
+							Center - FVector(0, 0, 7300), FCollisionObjectQueryParams(ECC_WorldStatic))
+							&& Ground.GetActor() && (Ground.GetActor()->GetLevel() == Level
+								|| Ground.GetActor()->ActorHasTag(TEXT("ScalebornReferenceTerrain"))))
+						{
+							const double AuthoredFloor = Region.Placement.TransformPosition(FVector(0, 0, 26000)).Z;
+							SitePlacement.AddToTranslation(FVector(0, 0, Ground.ImpactPoint.Z - AuthoredFloor));
+						}
+						else
+						{
+							UE_LOG(LogTemp, Warning, TEXT("The volcanic encounter plateau has no streamed footing"));
+						}
+					}
+					if (Region.Name == TEXT("SoutheastCoast") || Region.Name == TEXT("NortheastReach"))
 					{
 						for (AActor* Actor : Level->Actors)
 						{
@@ -270,9 +277,10 @@ void AScalebornFabRegions::UpdateStreaming()
 								Guard->SetRole(EScalebornBeachRole::Charger);
 						}
 					}
-					ScalebornSiegeSites::PlaceRegion(*GetWorld(), *Level, Region.Name, Region.Placement);
-					AScalebornFabLocationDoor::PlaceRegional(*GetWorld(), *Level, Region.Name, Region.Placement);
-					ScalebornPopulation::PlaceRegion(*GetWorld(), *Level, Region.Name, Region.Placement);
+					ScalebornSiegeSites::PlaceRegion(*GetWorld(), *Level, Region.Name, SitePlacement);
+					AScalebornFabLocationDoor::PlaceRegional(*GetWorld(), *Level, Region.Name, SitePlacement);
+					ScalebornPopulation::PlaceRegion(*GetWorld(), *Level, Region.Name, SitePlacement);
+					ScalebornArchiveArchitecture::PlaceRegion(*GetWorld(), *Level, Region.Name, SitePlacement);
 					Region.bSitesPlaced = true;
 				}
 			}
@@ -280,56 +288,116 @@ void AScalebornFabRegions::UpdateStreaming()
 	}
 }
 
-void AScalebornFabRegions::PrepareRegionScatter()
+void AScalebornFabRegions::PrepareRegionLevels()
 {
-	// The original volcano predates the persisted PCG bounds field. Keep the baked scatter, with bounds
-	// in the streamed coordinate space so the newer PCG execution subsystem can register it.
+	for (auto Item = PreparedLevels.CreateIterator(); Item; ++Item)
+		if (!Item->IsValid()) Item.RemoveCurrent();
+	for (auto Item = PlacedVolcanoLevels.CreateIterator(); Item; ++Item)
+		if (!Item->IsValid()) Item.RemoveCurrent();
+
 	for (const FRegion& Region : Regions)
 	{
-		if (Region.Name != TEXT("VolcanoLand"))
+		const bool bVolcano = Region.Name == TEXT("VolcanoLand");
+		if (!bVolcano && Region.Name != TEXT("NativeAmericanVillage"))
 			continue;
+		const FVector LegacyOrigin = ScalebornWorldLayout::LegacyOrigin(Region.Name);
+		const FVector RegionOffset = Region.Placement.GetLocation() - LegacyOrigin;
 		for (const TWeakObjectPtr<ULevelStreamingDynamic>& Stream : Region.Streams)
 		{
-			const ULevel* Loaded = Stream.IsValid() ? Stream->GetLoadedLevel() : nullptr;
-			if (!Loaded)
+			ULevel* Loaded = Stream.IsValid() ? Stream->GetLoadedLevel() : nullptr;
+			if (!Loaded || PreparedLevels.Contains(Loaded))
 				continue;
+			PreparedLevels.Add(Loaded);
+			if (bVolcano)
+			{
+				if (Loaded->bAlreadyMovedActors)
+					PlaceVolcanoTerrain(*Loaded, RegionOffset);
+				else
+					Loaded->OnApplyLevelTransform.AddWeakLambda(this, [this, Loaded, RegionOffset](const FTransform&)
+					{
+						PlaceVolcanoTerrain(*Loaded, RegionOffset);
+					});
+				continue;
+			}
 			for (AActor* Actor : Loaded->Actors)
 			{
-				if (!Actor)
+				if (!Actor || !Actor->IsA<AStaticMeshActor>())
 					continue;
-				TInlineComponentArray<UActorComponent*> Components(Actor);
-				for (UActorComponent* Component : Components)
-				{
-					if (!Component || !Component->GetClass()->GetName().Contains(TEXT("PCGComponent")))
-						continue;
-					const FStructProperty* Field = FindFProperty<FStructProperty>(Component->GetClass(), TEXT("LastGeneratedBounds"));
-					if (!Field || Field->Struct->GetFName() != TEXT("Box") || Field->Struct->GetStructureSize() != sizeof(FBox))
-						continue;
-					FBox* Previous = Field->ContainerPtrToValuePtr<FBox>(Component);
-					if (Previous && !Previous->IsValid)
-					{
-						const FBox Local = Actor->GetComponentsBoundingBox(true);
-						const FVector Point = Actor->GetActorLocation();
-						*Previous = (Local.IsValid ? Local : FBox(Point - FVector(50), Point + FVector(50)))
-							.TransformBy(Region.Placement.ToMatrixWithScale());
-					}
-				}
+				// The detached mountain meshes on the reference are part of the village's terrain pack.
+				const FName Island = Actor->GetFName() == TEXT("StaticMeshActor_199") ? FName(TEXT("NorthwestIsland"))
+					: Actor->GetFName() == TEXT("StaticMeshActor_91") ? FName(TEXT("SouthwestIsland")) : NAME_None;
+				if (Island.IsNone())
+					continue;
+				const FTransform Offset(ScalebornWorldLayout::MoveLegacyPosition(Island, FVector::ZeroVector) - RegionOffset);
+				FLevelUtils::FApplyLevelTransformParams Params(Loaded, Offset);
+				Params.Actor = Actor;
+				Params.bSetRelativeTransformDirectly = true;
+#if WITH_EDITOR
+				Params.bDoPostEditMove = false;
+#endif
+				FLevelUtils::ApplyLevelTransform(Params);
 			}
 		}
 	}
 }
 
+void AScalebornFabRegions::PlaceVolcanoTerrain(ULevel& Level, FVector ShelfOffset)
+{
+	if (Level.bIsVisible || PlacedVolcanoLevels.Contains(&Level))
+		return;
+	PlacedVolcanoLevels.Add(&Level);
+	const FVector CraterOffset = ScalebornWorldLayout::VolcanoTerrainOffset() - ShelfOffset;
+	int32 CraterActors = 0;
+	for (AActor* Actor : Level.Actors)
+	{
+		if (!Actor)
+			continue;
+		USceneComponent* Root = Actor->GetRootComponent();
+		if (Root && !Actor->GetAttachParentActor() && !IsShowcaseActor(*Actor))
+		{
+			const FVector Legacy = Root->GetRelativeLocation() - ShelfOffset;
+			if (Legacy.X < 500000.0 && Legacy.Y < 218000.0)
+			{
+				// The level transform is already applied, and components have yet to register collision.
+				Root->SetRelativeLocation_Direct(Root->GetRelativeLocation() + CraterOffset);
+				Root->UpdateComponentToWorld(EUpdateTransformFlags::None, ETeleportType::TeleportPhysics);
+				++CraterActors;
+			}
+		}
+		// Older vendor PCG components need a valid box before they can register the baked scatter.
+		TInlineComponentArray<UActorComponent*> Components(Actor);
+		for (UActorComponent* Component : Components)
+		{
+			if (!Component || !Component->GetClass()->GetName().Contains(TEXT("PCGComponent")))
+				continue;
+			const FStructProperty* Field = FindFProperty<FStructProperty>(Component->GetClass(), TEXT("LastGeneratedBounds"));
+			if (!Field || Field->Struct->GetFName() != TEXT("Box") || Field->Struct->GetStructureSize() != sizeof(FBox))
+				continue;
+			FBox* Previous = Field->ContainerPtrToValuePtr<FBox>(Component);
+			if (Previous && !Previous->IsValid)
+			{
+				const FBox Bounds = Actor->GetComponentsBoundingBox(true);
+				const FVector Point = Actor->GetActorLocation();
+				*Previous = Bounds.IsValid ? Bounds : FBox(Point - FVector(50), Point + FVector(50));
+			}
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("Volcano layout relocated %d crater actors before registration"), CraterActors);
+}
+
 void AScalebornFabRegions::ApplyRegionLighting()
 {
+	auto* Coast = GetWorld()->GetSubsystem<UScalebornReferenceCoast>();
 	for (const FRegion& Region : Regions)
 	{
 		for (const TWeakObjectPtr<ULevelStreamingDynamic>& Stream : Region.Streams)
 		{
-			const ULevel* Loaded = Stream.IsValid() ? Stream->GetLoadedLevel() : nullptr;
+			ULevel* Loaded = Stream.IsValid() ? Stream->GetLoadedLevel() : nullptr;
 			if (!Loaded)
 			{
 				continue;
 			}
+			if (Coast && Stream->IsLevelVisible()) Coast->PrepareLevel(*Loaded, Region.Name);
 			for (AActor* Actor : Loaded->Actors)
 			{
 				if (!Actor || !IsShowcaseActor(*Actor))

@@ -42,7 +42,7 @@ Image.MAX_IMAGE_PIXELS = None
 root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "Saved" / "WorldMap"
 info = json.loads((root / "capture.json").read_text(encoding="utf-8"))
 tiles, px = info["tiles_per_side"], info["tile_px"]
-ocean = (9, 26, 41)
+ocean = (121, 196, 194) if info.get("atlas") else (9, 26, 41)
 canvas = Image.new("RGB", (tiles * px, tiles * px), ocean)
 from PIL import ImageChops, ImageFilter
 present = []
@@ -75,15 +75,22 @@ for layer in sorted(info.get("layers", []), key=lambda l: l["index"]):
         distance = np.hypot(xx - cx, yy - cy)
         disc = Image.fromarray((np.clip((outer - distance) / (outer - inner), 0, 1) * 255).astype(np.uint8))
         canvas.paste(Image.new("RGB", (box[2] - box[0], box[3] - box[1]), tuple(int(v) for v in sea)), box[:2], disc)
-    for color in sorted((root / "tiles").glob(f"layer_{layer['index']}_{layer['name']}_*.png")):
+    frames = sorted((root / "tiles").glob(f"layer_{layer['index']}_{layer['name']}_*.png"))
+    if info.get("atlas") and len(frames) != 1:
+        raise RuntimeError(f"Missing atlas frame for {layer['name']}")
+    for color in frames:
         row, col = (int(v) for v in color.stem.split("_")[-2:])
         # Keep ground above sea level, measured by the layer's depth pass from depth_height up.
         image = Image.open(color).convert("RGB")
         depth_path = color.with_name(color.name.replace("layer_", "depth_", 1)).with_suffix(".hdr")
         if not depth_path.exists():
+            if info.get("atlas"):
+                raise RuntimeError(f"Missing depth for {color.name}")
             continue
         depth = read_hdr(depth_path)[..., 0]
         land = depth < info["depth_height"] - info["sea_level"] - 15
+        if info.get("atlas"):
+            print(f"{layer['name']}: {int(land.sum())} land pixels")
         mask = Image.fromarray((land * 255).astype(np.uint8))
         if mask.size != image.size:
             mask = mask.resize(image.size, Image.NEAREST)
@@ -99,7 +106,10 @@ for row, col in present:
     box = (col * step, row * step, (col + 1) * step, (row + 1) * step)
     draw.rectangle(box, outline=(255, 0, 0) if missing_regions.get((row, col)) else (255, 255, 255), width=1)
 preview.save(root / "preview_grid.jpg", quality=90)
-print(f"stitched {len(present)}/{tiles * tiles} tiles, missing regions in "
-      f"{[(r, c, m) for (r, c), m in missing_regions.items() if m]}")
-if len(present) < tiles * tiles:
-    sys.exit(f"{tiles * tiles - len(present)} tiles not rendered")
+if info.get("atlas"):
+    print(f"stitched {len(info['layers'])} aligned region frames")
+else:
+    print(f"stitched {len(present)}/{tiles * tiles} tiles, missing regions in "
+          f"{[(r, c, m) for (r, c), m in missing_regions.items() if m]}")
+    if len(present) < tiles * tiles:
+        sys.exit(f"{tiles * tiles - len(present)} tiles not rendered")

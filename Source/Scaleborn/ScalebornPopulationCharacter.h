@@ -19,7 +19,7 @@ class AScalebornPopulationCharacter : public ACharacter, public IScalebornExecut
 public:
 	AScalebornPopulationCharacter();
 	bool Configure(FName Id, FName Region, EScalebornPopulationRole Role, float Height, float VisualYaw,
-		const FString& Dialogue, UObject& VisualAsset);
+		const FString& Dialogue, const FString& Name, UObject& VisualAsset);
 	static FVector2D CapsuleSize(float Height, EScalebornPopulationRole Role);
 	static void AppendAnimationDependencies(const FString& Folder, TArray<FSoftObjectPath>& Dependencies);
 	static AScalebornPopulationCharacter* FindResident(const ACharacter& Rider);

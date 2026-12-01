@@ -4,6 +4,7 @@ Reads Saved/WorldMap/T_SB_WorldMap.png and capture.json from capture_world_map.p
 Region labels and markers can be edited in DA_WorldMap afterwards; re-running this overwrites them.
 """
 import json
+import os
 from pathlib import Path
 import traceback
 
@@ -11,7 +12,7 @@ import unreal
 
 FOLDER = "/Game/Scaleborn/UI/WorldMap"
 project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
-root = project / "Saved" / "WorldMap"
+root = Path(os.getenv("SCALEBORN_MAP_DIR", str(project / "Saved" / "WorldMap")))
 assets = unreal.EditorAssetLibrary
 
 try:
@@ -44,18 +45,9 @@ try:
     data.set_editor_property("world_max", unreal.Vector2D(*info["world_max"]))
     markers = []
     enum = unreal.ScalebornMapMarkerKind
-    # Label each region where the game streams it in (AScalebornFabRegions), when that point lies inside the
-    # region; otherwise at the centre of its measured bounds. Bounds centres of the mainland packs sit
-    # almost on top of the beach because their backdrop mountains reach round it.
-    anchors = {"PirateBeach": (0, 0), "DragonCave": (154550, -192), "VolcanoLand": (562000, 275000),
-               "PostApocalypticDesert": (0, 116500), "MedievalKingdom": (-118000, 0),
-               "NativeAmericanVillage": (0, -105000), "SoutheastCoast": (-172000, 192000),
-               "NortheastReach": (248000, 233000)}
     for name, region in info["regions"].items():
-        x, y = anchors.get(name, region["center"])
-        if not (region["min"][0] <= x <= region["max"][0] and region["min"][1] <= y <= region["max"][1]):
-            x, y = region["center"]
-        markers.append(unreal.ScalebornMapMarker(kind=enum.REGION, label=region["label"], location=unreal.Vector(x, y, 0)))
+        location = unreal.ScalebornFabRegions.get_region_center(name)
+        markers.append(unreal.ScalebornMapMarker(kind=enum.REGION, label=region["label"], location=location))
     for marker in info["markers"]:
         markers.append(unreal.ScalebornMapMarker(kind=getattr(enum, marker["kind"].split(".")[-1].split(":")[0].strip("<> ").upper()), label=marker["label"],
                                                  location=unreal.Vector(marker["x"], marker["y"], marker["z"])))

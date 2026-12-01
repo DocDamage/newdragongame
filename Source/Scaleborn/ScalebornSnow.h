@@ -28,6 +28,7 @@ public:
 	/** 0 = no snow, 1 = full snow cover at this world location. */
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Snow", meta = (WorldContext = "WorldContext"))
 	static float GetSnowAmount(const UObject* WorldContext, FVector Location);
+	static void ApplyWorldLayout(UWorld& World);
 
 	/** The physical material the snowed terrain reports (the slide only accepts it where GetSnowAmount is high). */
 	static UPhysicalMaterial* GetSnowPhysMaterial();

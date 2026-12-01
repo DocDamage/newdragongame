@@ -1,4 +1,5 @@
 #include "ScalebornPopulation.h"
+#include "ScalebornReferenceCoast.h"
 
 #include "Engine/AssetManager.h"
 #include "Engine/Level.h"
@@ -19,6 +20,7 @@ namespace
 		FVector Offset;
 		const TCHAR* Line = TEXT("");
 		float VisualYaw = -90.f;
+		const TCHAR* Name = TEXT("");
 	};
 
 	struct FSettlement
@@ -27,6 +29,7 @@ namespace
 		FVector Anchor;
 		double SearchHeight;
 		TConstArrayView<FAttendant> People;
+		TAsyncLoadPriority Priority = FStreamableManager::DefaultAsyncLoadPriority;
 	};
 
 	const FAttendant BeachResidents[] = {
@@ -102,6 +105,40 @@ namespace
 		{TEXT("Molten_Forge_Guardian"), ERole::Heavy, 235, {-2200, -675, 0}},
 		{TEXT("Shadowbane_Archon"), ERole::Mystic, 224, {980, -1850, 0}},
 	};
+	const FAttendant BayArchive[] = {
+		{TEXT("Librarian"), ERole::Resident, 172, {0, 0, 0}, TEXT("The old lighthouse still casts a shadow over the bay. I came to see if its keeper left any records.")},
+	};
+	const FAttendant WreckArchive[] = {
+		{TEXT("Orc_Raider"), ERole::Quick, 183, {0, 0, 0}},
+		{TEXT("Black_Orc"), ERole::Heavy, 230, {615, 205, 0}},
+	};
+	const FAttendant KingdomArchive[] = {
+		{TEXT("Wayfarer"), ERole::Resident, 176, {0, 0, 0}, TEXT("There is a forge beyond the road. I heard the hammer there before I saw the smoke.")},
+		{TEXT("Orc_Brute"), ERole::Heavy, 254, {-5270, 1340, 0}},
+	};
+	const FAttendant VillageArchive[] = {
+		{TEXT("Orc_Wieh"), ERole::Quick, 177, {-660, 1250, 0}},
+		{TEXT("Orc_Jil"), ERole::Heavy, 218, {1090, 1630, 0}},
+	};
+	const FAttendant DuneArchive[] = {
+		{TEXT("Desert_Titan"), ERole::Heavy, 335, {0, 0, 0}},
+		{TEXT("Orc_Monster"), ERole::Heavy, 258, {-1300, -1200, 0}},
+	};
+	const FAttendant VolcanoArchive[] = {
+		{TEXT("Crimson_Eyed_Hellhound"), ERole::Quick, 139, {0, 0, 0}},
+	};
+	const FAttendant VolcanoRidgeArchive[] = {
+		{TEXT("Fire_Demon_Hellhound"), ERole::Mystic, 213, {0, 0, 0}, TEXT(""), -90.f, TEXT("Fire Demon")},
+	};
+	const FAttendant VolcanoFoothillsArchive[] = {
+		{TEXT("Cinder_Hellhound"), ERole::Quick, 131, {0, 0, 0}},
+	};
+	const FAttendant ReachArchive[] = {
+		{TEXT("Orc_Warden"), ERole::Heavy, 231, {0, 0, 0}},
+	};
+	const FAttendant TombTrailArchive[] = {
+		{TEXT("Monkey_King"), ERole::Mystic, 164, {0, 0, 0}},
+	};
 
 	const FSettlement Settlements[] = {
 		{TEXT("PirateBeach"), {-8130, -8960, 350}, 310, BeachResidents},
@@ -116,6 +153,16 @@ namespace
 		{TEXT("DragonCave"), {2500, 2050, 75}, 1500, CaveEnemies},
 		{TEXT("VolcanoLand"), {-1166, 833, 26000}, 800, VolcanoResidents},
 		{TEXT("VolcanoLand"), {4900, -2800, 27000}, 1400, VolcanoEnemies},
+		{TEXT("PirateBeach"), {-10900, -9700, 360}, 850, BayArchive},
+		{TEXT("PirateBeach"), {-21300, -19860, 210}, 900, WreckArchive},
+		{TEXT("MedievalKingdom"), {1860, 3540, 330}, 1350, KingdomArchive, FStreamableManager::AsyncLoadHighPriority},
+		{TEXT("NativeAmericanVillage"), {4480, 4900, 450}, 1350, VillageArchive},
+		{TEXT("PostApocalypticDesert"), {6980, 2600, 185}, 1450, DuneArchive},
+		{TEXT("VolcanoLand"), {8000, -4300, 26800}, 2100, VolcanoArchive},
+		{TEXT("VolcanoLand"), {10700, 4250, 27000}, 1550, VolcanoRidgeArchive},
+		{TEXT("VolcanoLand"), {-3850, -110, 26000}, 1550, VolcanoFoothillsArchive},
+		{TEXT("NortheastReach"), {-3070, 6600, 1520}, 730, ReachArchive},
+		{TEXT("NortheastReach"), {5450, -7150, 1450}, 1050, TombTrailArchive},
 	};
 
 	FSoftObjectPath PopulationAsset(const FAttendant& Person)
@@ -171,12 +218,34 @@ namespace
 	{
 		const FVector Anchor = Placement.TransformPosition(Settlement.Anchor);
 		// Preserve character spacing even for environment packs streamed at a reduced scale.
-		const FVector Desired = Anchor + Placement.TransformVectorNoScale(Person.Offset);
 		const FVector2D Capsule = AScalebornPopulationCharacter::CapsuleSize(Person.Height, Person.Role);
+		const FVector Authored = Anchor + Placement.TransformVectorNoScale(Person.Offset);
+		const FVector Desired = Settlement.Region == TEXT("DragonCave") ? Authored
+			: UScalebornReferenceCoast::GroundSite(World, Settlement.Region, Authored, Capsule.X + 110.0);
 		FVector Centre;
-		const FVector NearAnchor = Anchor + (Desired - Anchor).GetClampedToMaxSize2D(620.0);
-		if (!FindFloor(World, Desired, Settlement.SearchHeight, Capsule, Placement.GetRotation(), Centre)
-			&& !FindFloor(World, NearAnchor, Settlement.SearchHeight, Capsule, Placement.GetRotation(), Centre))
+		const FVector NearAnchor = UScalebornReferenceCoast::GroundSite(World, Settlement.Region,
+			Anchor + (Desired - Anchor).GetClampedToMaxSize2D(620.0), Capsule.X + 110.0);
+		bool bFound = FindFloor(World, Desired, Settlement.SearchHeight, Capsule, Placement.GetRotation(), Centre)
+			|| FindFloor(World, NearAnchor, Settlement.SearchHeight, Capsule, Placement.GetRotation(), Centre);
+		if (const auto* Coast = World.GetSubsystem<UScalebornReferenceCoast>(); Coast && Coast->IsInstalled() && !bFound)
+		{
+			for (double Radius : { 2600.0, 4200.0, 6500.0, 9500.0, 13500.0 })
+			{
+				for (int32 Side = 0; Side < 8; ++Side)
+				{
+					const FVector Around = Desired + FRotator(0, Side * 45.0, 0).Vector() * Radius;
+					FVector Ground;
+					if (Coast->FindLand(Settlement.Region, Around, Capsule.X + 110.0, Ground, Radius * .5)
+						&& FindFloor(World, Ground, Settlement.SearchHeight, Capsule, Placement.GetRotation(), Centre))
+					{
+						bFound = true;
+						break;
+					}
+				}
+				if (bFound) break;
+			}
+		}
+		if (!bFound)
 		{
 			UE_LOG(LogTemp, Warning, TEXT("Scaleborn population: no walkable placement for %s in %s"), Person.Id, *Settlement.Region.ToString());
 			return;
@@ -187,7 +256,7 @@ namespace
 		const FRotator Facing = (Anchor - Centre).GetSafeNormal2D().Rotation();
 		if (auto* Actor = World.SpawnActor<AScalebornPopulationCharacter>(Centre, Facing, Spawn))
 		{
-			if (!Actor->Configure(FName(Person.Id), Settlement.Region, Person.Role, Person.Height, Person.VisualYaw, Person.Line, Appearance))
+			if (!Actor->Configure(FName(Person.Id), Settlement.Region, Person.Role, Person.Height, Person.VisualYaw, Person.Line, Person.Name, Appearance))
 				Actor->Destroy();
 		}
 	}
@@ -220,6 +289,6 @@ void ScalebornPopulation::PlaceRegion(UWorld& World, ULevel& Level, FName Region
 					if (UObject* Visual = Paths[Index].ResolveObject())
 						SpawnOccupant(*WorldRef.Get(), *LevelRef.Get(), *Group, Group->People[Index], Placement, *Visual);
 				}
-			}));
+			}), Settlement.Priority);
 	}
 }

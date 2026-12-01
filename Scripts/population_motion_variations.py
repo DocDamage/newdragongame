@@ -43,7 +43,7 @@ def resident_variations(name, guard, scholar):
 
 def enemy_variations(name, quick, mystic):
     mount = name == "Headless_Horseman"
-    beast = mount or name == "Neon_Ironfang_Tiger"
+    beast = mount or name in {"Neon_Ironfang_Tiger", "Crimson_Eyed_Hellhound", "Cinder_Hellhound"}
     spectral = name in {"Skull_Lich_Villain", "Shardbound_Wraith"}
     if beast:
         brace = {"chest": (8, 0, 2), "neck": (-11, 0, 0), "hips": (2, 0, 0, -.027),

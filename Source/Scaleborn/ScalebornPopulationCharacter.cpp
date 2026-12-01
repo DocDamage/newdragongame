@@ -239,7 +239,7 @@ float AScalebornPopulationCharacter::ClipDuration(EAction State, float Fallback)
 }
 
 bool AScalebornPopulationCharacter::Configure(FName Id, FName Region, ERole NewRole, float Height, float VisualYaw,
-	const FString& Dialogue, UObject& VisualAsset)
+	const FString& Dialogue, const FString& Name, UObject& VisualAsset)
 {
 	Role = NewRole;
 	const FVector2D Capsule = CapsuleSize(Height, Role);
@@ -248,7 +248,7 @@ bool AScalebornPopulationCharacter::Configure(FName Id, FName Region, ERole NewR
 	Home = GetActorLocation();
 	PopulationId = Id;
 	PopulationRegion = Region;
-	DisplayName = Id.ToString().Replace(TEXT("_Rigged"), TEXT("")).Replace(TEXT("_"), TEXT(" "));
+	DisplayName = Name.IsEmpty() ? Id.ToString().Replace(TEXT("_Rigged"), TEXT("")).Replace(TEXT("_"), TEXT(" ")) : Name;
 	Greeting = Dialogue;
 	Tags.AddUnique(IsFriendly() ? TEXT("ScalebornResident") : TEXT("ScalebornRegionalEnemy"));
 	if (!IsFriendly())

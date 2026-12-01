@@ -138,7 +138,7 @@ def run():
     def verify(name):
         encounter, region, travel = BOSSES[name]
         if region:
-            teleport(unreal.Vector(*travel))
+            teleport(unreal.ScalebornFabRegions.move_legacy_region_position(region, unreal.Vector(*travel)))
             unreal.log(f"SCALEBORN BOSS streaming {region}")
             yield from frames(25)
             try:

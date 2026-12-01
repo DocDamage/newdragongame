@@ -30,7 +30,7 @@ private:
 	enum class ELocation : uint8 { Home, Temple, Citadel, Watchtower, HiddenTomb, CryptForge };
 	struct FSite;
 	static const FSite& GetSite(ELocation Location);
-	static void PlaceTemple(UWorld& World, ULevel& Region);
+	static void PlaceTemple(UWorld& World, ULevel& Region, const FTransform& Placement);
 	static bool Place(UWorld& World, ULevel* Level, ELocation Location, FVector Near, const FVector& Toward);
 	bool CanUse(const ACharacter& Rider) const;
 	bool GoInside(ACharacter& Rider) const;

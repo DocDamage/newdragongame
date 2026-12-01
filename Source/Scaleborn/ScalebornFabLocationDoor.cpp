@@ -14,6 +14,7 @@
 #include "Misc/PackageName.h"
 #include "ScalebornBeachSentry.h"
 #include "ScalebornHyperSite.h"
+#include "ScalebornReferenceCoast.h"
 #include "TimerManager.h"
 
 namespace
@@ -86,15 +87,28 @@ void AScalebornFabLocationDoor::PlaceHome(UWorld& World, const ACharacter& Rider
 	{
 		if (Place(World, nullptr, ELocation::Home, Start + Offset, Start)) return;
 	}
+	if (const auto* Coast = World.GetSubsystem<UScalebornReferenceCoast>(); Coast && Coast->IsInstalled())
+	{
+		for (double Radius : {1800.0, 2600.0, 3900.0, 5600.0})
+			for (int32 Step = 0; Step < 12; ++Step)
+			{
+				const FVector Probe = Start + FRotator(0, Step * 30.0, 0).Vector() * Radius;
+				FVector Ground;
+				if (Coast->FindLand(TEXT("PirateBeach"), Probe, 450.0, Ground, 900.0)
+					&& Place(World, nullptr, ELocation::Home, Ground, Start)) return;
+			}
+	}
 	UE_LOG(LogTemp, Warning, TEXT("No walkable entrance site for Scarlett's home"));
 }
 
-void AScalebornFabLocationDoor::PlaceTemple(UWorld& World, ULevel& Region)
+void AScalebornFabLocationDoor::PlaceTemple(UWorld& World, ULevel& Region, const FTransform& Placement)
 {
-	for (const FVector& Candidate : {FVector(561650, 275250, 15950), FVector(561300, 274650, 15950),
-		FVector(561950, 275520, 15850), FVector(562650, 275730, 15850), FVector(561620, 274150, 15400)})
+	const FVector Origin = Placement.GetLocation();
+	const FVector Approach = Origin + FVector(-3500, -3100, 7700);
+	for (const FVector& Offset : {FVector(-350, 250, 8150), FVector(-700, -350, 8150),
+		FVector(-50, 520, 8050), FVector(650, 730, 8050), FVector(-380, -850, 7600)})
 	{
-		if (Place(World, &Region, ELocation::Temple, Candidate, FVector(558500, 271900, 15500))) return;
+		if (Place(World, &Region, ELocation::Temple, Origin + Offset, Approach)) return;
 	}
 	UE_LOG(LogTemp, Warning, TEXT("No walkable entrance site for the Roman Volcanic Temple"));
 }
@@ -103,7 +117,7 @@ void AScalebornFabLocationDoor::PlaceRegional(UWorld& World, ULevel& Region, FNa
 {
 	if (RegionName == TEXT("VolcanoLand"))
 	{
-		PlaceTemple(World, Region);
+		PlaceTemple(World, Region, Placement);
 		return;
 	}
 	if (RegionName == TEXT("NortheastReach"))
@@ -155,8 +169,14 @@ bool AScalebornFabLocationDoor::Place(UWorld& World, ULevel* Level, ELocation Si
 	const FSite& Details = GetSite(Site);
 	const FVector Approach = (Toward - Near).GetSafeNormal2D();
 	FVector Ground, Landing;
-	if (!TraceSite(World, Near, bHome ? 380.0 : 1900.0, Ground)
-		|| !TraceSite(World, Ground + Approach * 155.0, 120.0, Landing)
+	if (!TraceSite(World, Near, bHome ? 1100.0 : 1900.0, Ground))
+	{
+		const FName Regions[] = { TEXT("PirateBeach"), TEXT("VolcanoLand"), TEXT("DragonCave"), TEXT("MedievalKingdom"),
+			TEXT("NortheastReach"), TEXT("NortheastReach") };
+		Near = UScalebornReferenceCoast::GroundSite(World, Regions[static_cast<uint8>(Site)], Near, 420.0);
+		if (!TraceSite(World, Near, 450.0, Ground)) return false;
+	}
+	if (!TraceSite(World, Ground + Approach * 155.0, 120.0, Landing)
 		|| FMath::Abs(Landing.Z - Ground.Z) > 50.0) return false;
 	const FVector LandingCapsule = Landing + FVector(0, 0, 100);
 	if (World.OverlapBlockingTestByChannel(LandingCapsule, FQuat::Identity, ECC_Pawn,

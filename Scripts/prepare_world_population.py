@@ -59,6 +59,8 @@ def add_animations(document, binary, faction, style=None, bones=(), neutral_arms
         return index
 
     def animate(name, duration, poses):
+        if any(clip.get("name") == name for clip in document.get("animations", [])):
+            return name
         inputs = accessor([(duration * i / (len(poses) - 1),) for i in range(len(poses))], "SCALAR")
         animation = dict(name=name, channels=[], samplers=[])
         for joint in sorted(set().union(*poses) & joints.keys()):
@@ -118,20 +120,27 @@ def add_animations(document, binary, faction, style=None, bones=(), neutral_arms
     return names
 
 
-def prepare(archive, entry, target, faction):
-    data = archive.read(entry)
+def prepare(archive, entry, target, faction, *, clip_aliases=None, generate=True):
+    return prepare_glb(archive.read(entry), target, faction, clip_aliases=clip_aliases, generate=generate)
+
+
+def prepare_glb(data, target, faction, *, clip_aliases=None, generate=True):
     size = struct.unpack_from("<I", data, 12)[0]
     document = json.loads(data[20:20 + size])
+    if clip_aliases:
+        for animation in document.get("animations", []):
+            name = animation.get("name", "")
+            animation["name"] = clip_aliases.get(name, name)
     embedded = [a.get("name", "") for a in document.get("animations", [])
                 if any(document["accessors"][s["input"]].get("max", [0])[0] > .25 for s in a["samplers"])]
     binary = bytearray(data[28 + size:])
     style, bones = None, []
-    if not document.get("skins"):
+    if generate and not document.get("skins"):
         style, bones = bind_character(document, binary, target.stem)
     neutral_arms = {"Armored_Footman": 43, "Dark_Knight": 33, "Shadow_Rogue": 30}.get(target.stem, 0)
-    generated = add_animations(document, binary, faction, style, bones, neutral_arms)
-    result = {"clips": embedded + generated, "rigged": bool(document.get("skins")), "new_bones": bones}
-    if not generated:
+    generated = add_animations(document, binary, faction, style, bones, neutral_arms) if generate else []
+    result = {"clips": list(dict.fromkeys(embedded + generated)), "rigged": bool(document.get("skins")), "new_bones": bones}
+    if not generated and not clip_aliases:
         target.write_bytes(data)
         return result
     document["buffers"][0]["byteLength"] = len(binary)
