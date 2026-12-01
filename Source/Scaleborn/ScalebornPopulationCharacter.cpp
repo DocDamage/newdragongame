@@ -1,5 +1,8 @@
 #include "ScalebornPopulationCharacter.h"
 
+#include "Misc/ScopeExit.h"
+#include "ScalebornNpcSmokingComponent.h"
+
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Engine/DamageEvents.h"
@@ -38,6 +41,7 @@ namespace
 
 AScalebornPopulationCharacter::AScalebornPopulationCharacter()
 {
+	AmbientSmoking = CreateDefaultSubobject<UScalebornNpcSmokingComponent>(TEXT("AmbientSmoking"));
 	PrimaryActorTick.bCanEverTick = true;
 	Tags.Add(TEXT("ScalebornPopulation"));
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
@@ -334,6 +338,7 @@ FName AScalebornPopulationCharacter::GetPopulationClip() const
 
 void AScalebornPopulationCharacter::SetAction(EAction Next)
 {
+	if (Next != EAction::Idle) AmbientSmoking->Stop();
 	Action = Next;
 	Elapsed = 0.f;
 	const bool bLocomotion = Next == EAction::Walk || Next == EAction::Run;
@@ -566,7 +571,7 @@ void AScalebornPopulationCharacter::TickResident(ACharacter& Target, float Delta
 			SetAction(EAction::Notice);
 			return;
 		}
-		if (Elapsed >= AmbientDelay && !AmbientActions.IsEmpty())
+		if (Elapsed >= AmbientDelay && !AmbientActions.IsEmpty() && !AmbientSmoking->IsSmoking())
 		{
 			SetAction(AmbientActions[AmbientIndex]);
 			AmbientIndex = (AmbientIndex + 1) % AmbientActions.Num();
@@ -703,6 +708,11 @@ void AScalebornPopulationCharacter::TickPose()
 void AScalebornPopulationCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	ON_SCOPE_EXIT
+	{
+		AmbientSmoking->Update(DeltaSeconds, Role != ERole::Animal && Action == EAction::Idle
+			&& !ExecutionRider.IsValid() && !ChainRider.IsValid() && (IsFriendly() || AggroTime <= 0.f));
+	};
 	if (ExecutionRider.IsValid()) return;
 	if (ExecutionRider.IsStale()) EndExecutionVictim();
 	if (ChainRider.IsValid()) return;

@@ -12,6 +12,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/PhysicsVolume.h"
 #include "GameFramework/PlayerController.h"
+#include "ScalebornPlayerController.h"
 #include "Materials/MaterialInterface.h"
 #include "Kismet/GameplayStatics.h"
 #include "NiagaraComponent.h"
@@ -486,7 +487,7 @@ bool UScalebornFlightAnimComponent::TickFire(float DeltaTime)
 	const UCharacterMovementComponent* Move = Dragon->GetCharacterMovement();
 	const APlayerController* PC = Cast<APlayerController>(Dragon->GetController());
 	const bool bKeyDown = Move->IsFlying() && PC
-		&& (PC->IsInputKeyDown(EKeys::G) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Right));
+		&& (PC->IsInputKeyDown(EKeys::G) || (Cast<AScalebornPlayerController>(PC) && Cast<AScalebornPlayerController>(PC)->IsGamepadActionDown(EKeys::Gamepad_RightShoulder)));
 	// A release only counts once it lasts a moment, so a one-frame dropout doesn't cut the breath short.
 	FireReleaseTime = bKeyDown ? 0.f : FireReleaseTime + DeltaTime;
 	const bool bHeld = Move->IsFlying() && (bKeyDown || (FireState != EFire::Off && FireReleaseTime < FireReleaseGrace));
@@ -790,11 +791,11 @@ void UScalebornFlightAnimComponent::TickVerticalInput()
 		return;
 	}
 	float Vertical = 0.f;
-	if (PC->IsInputKeyDown(EKeys::SpaceBar) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Bottom))
+	if (PC->IsInputKeyDown(EKeys::SpaceBar) || (Cast<AScalebornPlayerController>(PC) && Cast<AScalebornPlayerController>(PC)->IsGamepadActionDown(EKeys::Gamepad_FaceButton_Bottom, true)))
 	{
 		Vertical += 1.f;
 	}
-	if (PC->IsInputKeyDown(EKeys::LeftControl) || PC->IsInputKeyDown(EKeys::C) || PC->IsInputKeyDown(EKeys::Gamepad_RightShoulder))
+	if (PC->IsInputKeyDown(EKeys::LeftControl) || PC->IsInputKeyDown(EKeys::C) || (Cast<AScalebornPlayerController>(PC) && Cast<AScalebornPlayerController>(PC)->IsGamepadActionDown(EKeys::Gamepad_FaceButton_Right, true)))
 	{
 		Vertical -= 1.f;
 	}

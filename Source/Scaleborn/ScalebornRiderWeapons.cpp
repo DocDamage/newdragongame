@@ -921,6 +921,7 @@ void UScalebornRiderActionComponent::TickBow(float Progress, float DeltaTime)
 			bImpactApplied = true;
 			FireBow();
 		}
+		if (bImpactApplied && Progress >= 0.62f && UsePendingQuickSwap()) return;
 		if (!bChargedBow && bImpactApplied && Progress >= 0.62f)
 		{
 			if (UseBufferedCombatInput(true))

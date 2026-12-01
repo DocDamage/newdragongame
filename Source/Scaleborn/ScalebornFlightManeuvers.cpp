@@ -14,6 +14,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PhysicsVolume.h"
 #include "GameFramework/PlayerController.h"
+#include "ScalebornPlayerController.h"
 
 namespace
 {
@@ -28,7 +29,7 @@ namespace
 
 	const TArray<FKey>& DiveKeys()
 	{
-		static const TArray<FKey> Keys = { EKeys::LeftControl, EKeys::C, EKeys::Gamepad_RightShoulder };
+		static const TArray<FKey> Keys = { EKeys::LeftControl, EKeys::C, EKeys::Gamepad_FaceButton_Right };
 		return Keys;
 	}
 
@@ -49,7 +50,8 @@ bool UScalebornFlightAnimComponent::IsKeyHeld(const TArray<FKey>& Keys) const
 	}
 	for (const FKey& Key : Keys)
 	{
-		if (PC->IsInputKeyDown(Key))
+		const auto* Player = Cast<AScalebornPlayerController>(PC);
+		if (Key.IsGamepadKey() ? Player && Player->IsGamepadActionDown(Key, true) : PC->IsInputKeyDown(Key))
 		{
 			return true;
 		}
@@ -85,9 +87,9 @@ bool UScalebornFlightAnimComponent::HandleTrickKeys()
 	}
 	struct FBinding { FKey Key; EScalebornTrick Trick; };
 	static const FBinding Bindings[] = {
-		{ EKeys::B, EScalebornTrick::Loop },          { EKeys::Gamepad_DPad_Up, EScalebornTrick::Loop },
-		{ EKeys::One, EScalebornTrick::AileronRoll }, { EKeys::Gamepad_DPad_Left, EScalebornTrick::AileronRoll },
-		{ EKeys::Two, EScalebornTrick::BarrelRoll },  { EKeys::Gamepad_DPad_Right, EScalebornTrick::BarrelRoll },
+		{ EKeys::B, EScalebornTrick::Loop },
+		{ EKeys::One, EScalebornTrick::AileronRoll },
+		{ EKeys::Two, EScalebornTrick::BarrelRoll },
 		{ EKeys::Three, EScalebornTrick::Immelmann }, { EKeys::Four, EScalebornTrick::SplitS },
 		{ EKeys::Five, EScalebornTrick::Hammerhead },
 	};

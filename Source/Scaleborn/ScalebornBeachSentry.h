@@ -9,6 +9,7 @@ class AScalebornBallista;
 class UAnimSequence;
 class UStaticMeshComponent;
 class UScalebornRiderAnimationLibrary;
+class UScalebornNpcSmokingComponent;
 
 UENUM(BlueprintType)
 enum class EScalebornBeachRole : uint8 { Sentry, Shield, Archer, Charger, Lookout, Drummer };
@@ -57,6 +58,9 @@ protected:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
+	UPROPERTY(VisibleAnywhere, Category = "Scaleborn|Ambient")
+	TObjectPtr<UScalebornNpcSmokingComponent> AmbientSmoking;
+
 	enum class EState : uint8 { Patrol, Alert, Signal, Chase, Attack, React, Guard, Dead, Investigate,
 		Entrance, BowDraw, BowAim, BowFire, ChargeReady, ChargeRun, ChargeRecover, Overhead };
 

@@ -13,10 +13,10 @@ namespace
 	const FName Neck(TEXT("neck_01"));
 	const FName Thighs[] = {TEXT("thigh_l"), TEXT("thigh_r")};
 	const FName Calves[] = {TEXT("calf_l"), TEXT("calf_r")};
-	const FName Feet[] = {TEXT("foot_l"), TEXT("foot_r")};
+	const FName CatchFootBones[] = {TEXT("foot_l"), TEXT("foot_r")};
 	const FName UpperArms[] = {TEXT("upperarm_l"), TEXT("upperarm_r")};
 	const FName Forearms[] = {TEXT("lowerarm_l"), TEXT("lowerarm_r")};
-	const FName Hands[] = {TEXT("hand_l"), TEXT("hand_r")};
+	const FName CatchHandBones[] = {TEXT("hand_l"), TEXT("hand_r")};
 	const FName Fingers[2][4][3] = {
 		{{TEXT("index_01_l"), TEXT("index_02_l"), TEXT("index_03_l")},
 		 {TEXT("middle_01_l"), TEXT("middle_02_l"), TEXT("middle_03_l")},
@@ -222,10 +222,10 @@ void UScalebornRiderAnimationComponent::ApplyAerialPose()
 		const double Sign = SideIndex == 0 ? -1.0 : 1.0;
 		const int32 Thigh = Pose.Find(Thighs[SideIndex]);
 		const int32 Calf = Pose.Find(Calves[SideIndex]);
-		const int32 Foot = Pose.Find(Feet[SideIndex]);
+		const int32 Foot = Pose.Find(CatchFootBones[SideIndex]);
 		const int32 Shoulder = Pose.Find(UpperArms[SideIndex]);
 		const int32 ElbowBoneIndex = Pose.Find(Forearms[SideIndex]);
-		const int32 Hand = Pose.Find(Hands[SideIndex]);
+		const int32 Hand = Pose.Find(CatchHandBones[SideIndex]);
 		if (Thigh == INDEX_NONE || Calf == INDEX_NONE || Foot == INDEX_NONE || Shoulder == INDEX_NONE || ElbowBoneIndex == INDEX_NONE || Hand == INDEX_NONE)
 		{
 			continue;

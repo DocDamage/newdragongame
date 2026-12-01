@@ -17,7 +17,9 @@ void AScalebornHUD::DrawHUD()
 		return;
 	}
 	Controller->GetFabGameplay()->DrawStats(*this);
-	DrawOathShardNotice(*Controller);
+	if (GetWorld()->GetTimeSeconds() < ExpeditionNoticeExpiresAt)
+		DrawOathNoticeCard(ExpeditionTitle, ExpeditionDetail);
+	else DrawOathShardNotice(*Controller);
 	if (const APawn* Pawn = Controller->GetPawn())
 	{
 		const AScalebornWorldBoss* ActiveBoss = nullptr;
@@ -103,6 +105,13 @@ void AScalebornHUD::NotifyOathShardClaimed(int32 Count)
 {
 	OathClaimNoticeCount = Count;
 	OathNoticeExpiresAt = 0.0;
+}
+
+void AScalebornHUD::NotifyExpedition(const FString& Title, const FString& Detail)
+{
+	ExpeditionTitle = FText::FromString(Title);
+	ExpeditionDetail = FText::FromString(Detail);
+	ExpeditionNoticeExpiresAt = GetWorld()->GetTimeSeconds() + 7.5;
 }
 
 void AScalebornHUD::DrawOathShardNotice(const AScalebornPlayerController& Controller)

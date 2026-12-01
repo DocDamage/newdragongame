@@ -4,6 +4,7 @@
 #include "ItemData.h"
 #include "ItemInstance.h"
 #include "NativeGameplayTags.h"
+#include "ScalebornHomestead.h"
 #include "ScalebornRiderActionComponent.h"
 
 namespace
@@ -52,13 +53,28 @@ FName ScalebornArmory::EquippedItem(EWeapon Weapon, bool bDrawnKatana, bool bSta
 	return NAME_None;
 }
 
+const FScalebornArmoryItem* ScalebornArmory::FindLoadout(FName Id)
+{
+	static const FScalebornArmoryItem SingleKatana{
+		EWeapon::None, TEXT("SingleKatana"), TEXT("Katana"), TEXT("Sword"), false, true
+	};
+	if (Id == SingleKatana.Id) return &SingleKatana;
+	return Items().FindByPredicate([Id](const FScalebornArmoryItem& Item) { return Id == Item.Id; });
+}
+
+FName ScalebornArmory::InventoryItemForLoadout(FName Id)
+{
+	return Id == TEXT("SingleKatana") ? FName(TEXT("Katana")) : Id;
+}
+
 UItemData* UScalebornInventoryComponent::GetNativeItem(const FPrimaryAssetId& Id)
 {
 	if (Id.PrimaryAssetType != FPrimaryAssetType(ItemType)) return nullptr;
 	if (const auto* Existing = NativeItems.Find(Id)) return Existing->Get();
 	const FName Name = Id.PrimaryAssetName;
 	const auto* Weapon = ScalebornArmory::Items().FindByPredicate([Name](const FScalebornArmoryItem& Item) { return Name == Item.Id; });
-	if (!Weapon && Name != Milk && Name != OathHilt) return nullptr;
+	const auto* Supply = ScalebornHomestead::FindSupply(Name);
+	if (!Weapon && !Supply && Name != Milk && Name != OathHilt) return nullptr;
 
 	UItemData* Item = NewObject<UItemData>(this, Name);
 	if (Weapon)
@@ -70,6 +86,12 @@ UItemData* UScalebornInventoryComponent::GetNativeItem(const FPrimaryAssetId& Id
 			const FString Icon = FString(TEXT("T_RW_Icon_")) + Weapon->Icon;
 			Item->ItemIcon = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/RadialWeaponWheel/UI/Icons/") + Icon + TEXT(".") + Icon));
 		}
+	}
+	else if (Supply)
+	{
+		Item->ItemName = FText::FromString(Supply->Name);
+		Item->Weight = Supply->Weight;
+		Item->MaxStackCount = 24;
 	}
 	else if (Name == Milk)
 	{
@@ -220,4 +242,36 @@ int32 UScalebornInventoryComponent::CountMilk() const
 		if (Item->GetItemData() && Item->GetItemData()->GetPrimaryAssetId() == FPrimaryAssetId(ItemType, Milk)) Count += Item->GetCount();
 	}
 	return Count;
+}
+
+int32 UScalebornInventoryComponent::AddHomeSupply(FName Id, int32 Count)
+{
+	if (Count <= 0 || !ScalebornHomestead::FindSupply(Id)) return 0;
+	int32 Remainder = Count;
+	AddItem(GetNativeItem(FPrimaryAssetId(ItemType, Id)), Count, Remainder);
+	return Count - Remainder;
+}
+
+int32 UScalebornInventoryComponent::CountHomeSupply(FName Id) const
+{
+	const FPrimaryAssetId Key(ItemType, Id);
+	int32 Count = 0;
+	for (const UItemInstance* Item : GetAllItems())
+		if (Item->GetItemData() && Item->GetItemData()->GetPrimaryAssetId() == Key) Count += Item->GetCount();
+	return Count;
+}
+
+bool UScalebornInventoryComponent::SpendHomeSupply(FName Id, int32 Count)
+{
+	if (Count <= 0 || !GetOwner() || !GetOwner()->HasAuthority() || !ScalebornHomestead::FindSupply(Id) || CountHomeSupply(Id) < Count) return false;
+	const FPrimaryAssetId Key(ItemType, Id);
+	for (UItemInstance* Item : GetAllItems())
+	{
+		if (!Item->GetItemData() || Item->GetItemData()->GetPrimaryAssetId() != Key) continue;
+		const int32 Removed = FMath::Min(Count, Item->GetCount());
+		if (!RemoveItem(Item, Removed)) return false;
+		Count -= Removed;
+		if (Count == 0) return true;
+	}
+	return false;
 }

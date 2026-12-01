@@ -574,6 +574,11 @@ void UScalebornFabGameplay::RestoreAtCamp()
 	}
 }
 
+void UScalebornFabGameplay::HealScarlett(float Amount)
+{
+	if (RiderIsControlled() && Amount > 0.f) Health = FMath::Min(MaxHealth, Health + Amount);
+}
+
 void UScalebornFabGameplay::AwardDefeat()
 {
 	CallFab(Leveling, TEXT("increaseupgradecurrency"), [](UFunction* Fn, void* Params)

@@ -8,6 +8,7 @@ class UAnimSequence;
 class UMaterialInstanceDynamic;
 class UPointLightComponent;
 class UStaticMeshComponent;
+class UScalebornNpcSmokingComponent;
 
 UENUM(BlueprintType)
 enum class EScalebornBoss : uint8
@@ -73,9 +74,13 @@ public:
 	FText GetEncounterLine() const;
 
 	FString GetBossName() const;
+	void SetBossDisplayName(const FString& Name) { DisplayName = Name; }
 	FString GetAttackName() const;
 
 private:
+	UPROPERTY(VisibleAnywhere, Category = "Scaleborn|Ambient")
+	TObjectPtr<UScalebornNpcSmokingComponent> AmbientSmoking;
+
 	void Play(EScalebornBossAction Next);
 	bool HasClip(EScalebornBossAction Clip) const;
 	void StartStrike(ACharacter& Target, EScalebornBossAction Strike);
@@ -110,6 +115,8 @@ private:
 	TArray<TObjectPtr<UAnimSequence>> Clips;
 
 	FVector Home = FVector::ZeroVector;
+	FString DisplayName;
+	bool bRouteDormant = false;
 	FVector StrikeCenter = FVector::ZeroVector;
 	FVector StepDirection = FVector::ZeroVector;
 	FVector SignatureOrigin = FVector::ZeroVector;

@@ -15,6 +15,9 @@ class UScalebornFabGameplay;
 class UScalebornOathProgress;
 class UScalebornInventoryComponent;
 class UScalebornPauseMenu;
+class AScalebornHyperSite;
+struct FScalebornHomeSiteSave;
+class UScalebornFabWeaponWheel;
 class UItemInstance;
 class SWidget;
 class AScalebornPopulationCharacter;
@@ -50,6 +53,51 @@ public:
 
 	bool ShouldShowRiderReticle() const;
 	bool IsWeaponWheelOpen() const;
+	bool IsGamepadGameplayAvailable() const;
+	bool IsSaddleCombatActive() const { return bSaddleCombat && IsControllingDragon(); }
+	bool IsGamepadActionDown(FKey DefaultKey, bool bAllowSaddle = false) const;
+	bool WasGamepadActionPressed(FKey DefaultKey, bool bAllowSaddle = false) const;
+	FString GamepadButtonLabel(FKey DefaultKey) const;
+	bool IsDragonStalking() const { return bDragonStalking; }
+	bool ConsumeDragonControl(FKey Key) const;
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Controller")
+	FName GetQuickSwapSlot(int32 Slot) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Controller")
+	bool SetQuickSwapSlot(int32 Slot, FName Loadout);
+	void RecordManualOathEquip();
+	bool HasManuallyEquippedOath() const;
+	bool DiscoverExpeditionSite(FName Id, FVector Location);
+	TOptional<FVector> GetExpeditionDiscovery(FName Id) const;
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Expeditions")
+	int32 GetExpeditionSteps(FName Id) const;
+
+	void SetExpeditionSteps(FName Id, int32 Steps);
+	int32 GetTradeCredits() const;
+	void AwardTradeCredit();
+	bool OpenSettlementShop(const FString& Name);
+	bool BuySettlementSupply(bool bMedicine);
+	FScalebornHomeSiteSave GetHomeSiteState(FName Site) const;
+	void SetHomeSiteState(FName Site, const FScalebornHomeSiteSave& State);
+	bool OpenHomeStorage(AScalebornHyperSite& Site);
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Homestead")
+	int32 GetHomeSupplyCount(FName Item) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Homestead")
+	bool ConsumeHomeSupply(FName Item);
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Homestead")
+	int32 GetCannabisPuffsRemaining() const;
+	bool ConsumeCannabisPuff();
+	void MarkCannabisJointLit();
+
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Homestead")
+	bool TransferHomeSupply(FName Item, bool bDeposit);
+
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Expeditions")
+	bool IsOathRouteUnlocked(FName GateId) const;
 	UInteractionComponent* GetRiderInteraction() const;
 	bool OpenResidentDialogue(const AScalebornPopulationCharacter& Resident);
 	void SetNavigationWaypoint(TOptional<FVector> Point);
@@ -191,6 +239,7 @@ protected:
 
 private:
 	friend class UScalebornPauseMenu;
+	friend class UScalebornFabWeaponWheel;
 	void ClosePauseMenu();
 	bool HasProgressSave() const;
 	bool CanLoadProgress() const;
@@ -222,6 +271,48 @@ private:
 	void CancelFabInteraction();
 	void ToggleDynamicRope();
 	void SetDynamicRopePull(bool bPressed);
+	void TickGamepad(float DeltaTime);
+	void ResetGamepadHolds();
+	void RecenterGamepadCamera();
+	void LoadGamepadSettings();
+	void SaveGamepadSettings();
+	void RebindGamepadButton(FKey Action, FKey Key);
+	FKey GetBoundGamepadButton(FKey DefaultKey) const;
+	bool UseWheelAction(uint8 Mode, FName Action);
+	UScalebornFabWeaponWheel* EnsureGamepadWheel(APawn& Pawn);
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UInputMappingContext>> ActiveGameplayContexts;
+
+	TOptional<double> SwapPressed;
+	TOptional<double> TechniquePressed;
+	TOptional<double> RecallPressed;
+	TOptional<double> CrouchPressed;
+	TOptional<double> ReloadPressed;
+	mutable TMap<FKey, uint64> PendingDragonControls;
+	TSet<FKey> HeldThroughMenu;
+	TMap<FKey, FKey> GamepadBindings;
+	float GamepadDeadZone = .22f;
+	float GamepadLookSensitivity = 1.f;
+	bool bInvertGamepadLook = false;
+	bool bPlayStationPrompts = false;
+	bool bToggleGamepadAim = false;
+	bool bToggleGamepadSprint = true;
+	bool bGamepadAimToggled = false;
+	bool bGamepadWheelWasOpen = false;
+	bool bLockGamepadTurnHeld = false;
+	bool bSaddleCombat = false;
+	bool bDragonStalking = false;
+	bool bGamepadSprinting = false;
+	bool bGamepadCrouching = false;
+	bool bGamepadHeavyHeld = false;
+	bool bGamepadGuardHeld = false;
+	bool bGamepadJumpHeld = false;
+	bool bGamepadCrawlTriggered = false;
+	FName PinnedTechnique = TEXT("Grapple");
+	FName FavoriteAerobatic = TEXT("AileronRoll");
+	mutable double NextFishingPromptProbe = 0.0;
+	mutable bool bFishingPromptAvailable = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCometforgeDialogueWidget> ResidentDialogue;

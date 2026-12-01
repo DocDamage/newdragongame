@@ -10,6 +10,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "ScalebornBeachSentry.h"
+#include "ScalebornExpedition.h"
 #include "ScalebornFabLocationDoor.h"
 #include "ScalebornFabRegions.h"
 #include "ScalebornPopulation.h"
@@ -169,6 +170,7 @@ void AScalebornGameMode::StartPlay()
 		ScalebornSiegeSites::PlaceBeach(*GetWorld());
 		ScalebornPopulation::PlaceRegion(*GetWorld(), *GetWorld()->PersistentLevel, TEXT("PirateBeach"));
 		ScalebornArchiveArchitecture::PlaceRegion(*GetWorld(), *GetWorld()->PersistentLevel, TEXT("PirateBeach"));
+		ScalebornExpedition::PlaceRegion(*GetWorld(), *GetWorld()->PersistentLevel, TEXT("PirateBeach"));
 	}
 }
 

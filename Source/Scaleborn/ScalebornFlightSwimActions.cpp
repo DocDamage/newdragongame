@@ -8,6 +8,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PhysicsVolume.h"
 #include "GameFramework/PlayerController.h"
+#include "ScalebornPlayerController.h"
 #include "ScalebornDragonActionComponent.h"
 #include "ScalebornFishGroup.h"
 #include "ScalebornFishSchool.h"
@@ -185,7 +186,8 @@ void UScalebornFlightAnimComponent::TickUnderwaterActions(ACharacter& Dragon, UC
 		return;
 	}
 
-	const bool bBraking = PC->IsInputKeyDown(EKeys::Tab);
+	const auto* Player = Cast<AScalebornPlayerController>(PC);
+	const bool bBraking = PC->IsInputKeyDown(EKeys::Tab) || (Player && Player->IsGamepadActionDown(EKeys::Gamepad_LeftTrigger));
 	const bool bNewBrake = bBraking && !bSwimBrakeHeld;
 	bSwimBrakeHeld = bBraking;
 	if (!bBraking)
@@ -217,7 +219,7 @@ void UScalebornFlightAnimComponent::TickUnderwaterActions(ACharacter& Dragon, UC
 			Dragon.SetActorRotation(FRotator(0.f, Dragon.GetActorRotation().Yaw + 98.f * Sign * DeltaTime, 0.f));
 		}
 	}
-	if (!IsTraversalAnimationPlaying() && PC->WasInputKeyJustPressed(EKeys::Z))
+	if (!IsTraversalAnimationPlaying() && (PC->WasInputKeyJustPressed(EKeys::Z) || (Player && Player->ConsumeDragonControl(EKeys::Z))))
 	{
 		BeginFishCatch(Dragon);
 	}

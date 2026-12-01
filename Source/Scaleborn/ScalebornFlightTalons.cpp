@@ -1,4 +1,4 @@
-// Talons for UScalebornFlightAnimComponent: in flight, T (gamepad left stick press) grabs the nearest small object below
+// Talons for UScalebornFlightAnimComponent: in flight, T grabs the nearest small object below
 // the feet like a bird of prey and carries it in the hind feet (legs hanging down gripping); pressing again drops it,
 // and it falls away with the dragon's speed. Landing, splashing down or plunging lets go of it.
 
@@ -162,7 +162,7 @@ void UScalebornFlightAnimComponent::TickTalons(float DeltaTime)
 	const UCharacterMovementComponent* Move = Dragon->GetCharacterMovement();
 	const APlayerController* PC = Cast<APlayerController>(Dragon->GetController());
 	if (PC && Phase == EPhase::None && Move->IsFlying()
-		&& (PC->WasInputKeyJustPressed(EKeys::T) || PC->WasInputKeyJustPressed(EKeys::Gamepad_LeftThumbstick)))
+		&& PC->WasInputKeyJustPressed(EKeys::T))
 	{
 		ToggleTalons();
 	}

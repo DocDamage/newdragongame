@@ -23,12 +23,14 @@ public:
 	void BindInput(UInputComponent& Input);
 	void DrawStats(AScalebornHUD& HUD);
 	void RestoreAtCamp();
+	void HealScarlett(float Amount);
 	void AwardDefeat();
 	void OnRiderCombatAnimation(UAnimInstance& Animation, UAnimMontage& Montage);
 	static void SpawnBlood(AActor& Victim, const AActor* Source, TOptional<FVector> Point = {});
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Combat")
 	AActor* GetLockedTarget() const { return LockedTarget.Get(); }
+	void ToggleLock();
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Stats")
 	float GetHealth() const { return Health; }
@@ -53,7 +55,6 @@ private:
 	bool RiderIsControlled() const;
 	void RespawnRider();
 	void EnsurePackComponents();
-	void ToggleLock();
 	void CycleLeft();
 	void CycleRight();
 	void ChooseTarget(int32 Direction);

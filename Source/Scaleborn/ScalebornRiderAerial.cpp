@@ -288,6 +288,7 @@ void AScalebornPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
 	InitializeInventoryProgress();
+	TickGamepad(DeltaTime);
 	if (!IsRiderAerialDismount())
 	{
 		EndAerialDismount();
@@ -356,7 +357,7 @@ FString AScalebornPlayerController::GetAerialPrompt() const
 	}
 	if (bLandingRollWindow)
 	{
-		return TEXT("Roll on landing   Q / LB");
+		return TEXT("Roll on landing   Q / B");
 	}
 	if (bCatchRequested)
 	{
@@ -365,6 +366,6 @@ FString AScalebornPlayerController::GetAerialPrompt() const
 	const ACharacter* Dragon = AerialDragon.Get();
 	const UScalebornDragonActionComponent* Actions = Dragon ? Dragon->FindComponentByClass<UScalebornDragonActionComponent>() : nullptr;
 	return Dragon && Dragon->GetCharacterMovement()->IsFlying() && (!Actions || !Actions->IsDowned())
-		? TEXT("Air roll   Q / LB     Flip   Space / A     Dive   C / R3     Call dragon   E / Y")
-		: TEXT("Air roll   Q / LB     Flip   Space / A     Dive   C / R3");
+		? TEXT("Air roll   Q / B     Flip   Space / A     Dive   C     Call dragon   E / Y")
+		: TEXT("Air roll   Q / B     Flip   Space / A     Dive   C");
 }

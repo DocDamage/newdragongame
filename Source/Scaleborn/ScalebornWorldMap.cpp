@@ -1,4 +1,5 @@
 #include "ScalebornWorldMap.h"
+#include "ScalebornExpedition.h"
 
 #include "Engine/GameViewportClient.h"
 #include "Engine/Level.h"
@@ -154,14 +155,20 @@ public:
 					continue;
 				}
 				const bool bWaypoint = Marker.Kind == EScalebornMapMarkerKind::Waypoint;
-				const bool bEntrance = Marker.Kind == EScalebornMapMarkerKind::Entrance || bWaypoint;
+				const bool bCave = Marker.Kind == EScalebornMapMarkerKind::Cave;
+				const bool bSettlement = Marker.Kind == EScalebornMapMarkerKind::Settlement;
+				const bool bEntrance = Marker.Kind == EScalebornMapMarkerKind::Entrance || bWaypoint || bCave;
 				const float Radius = bMinimap ? 4.5f : 6.5f;
-				const FLinearColor MarkerColor = bWaypoint ? FLinearColor(.48f, .85f, 1.f) : Gold;
+				const FLinearColor MarkerColor = bWaypoint ? FLinearColor(.48f, .85f, 1.f)
+					: bCave ? FLinearColor(.63f, .82f, 1.f) : Gold;
 				if (bEntrance)
 					Polygon(Out, MarkLayer, Geometry, At, { {0, -1.45}, {1.1, 0}, {0, 1.45}, {-1.1, 0} }, Radius * 1.25f, 0.f, MarkerColor);
+				else if (bSettlement)
+					Polygon(Out, MarkLayer, Geometry, At, { {-1,.7}, {-1,-.05}, {0,-1.25}, {1,-.05}, {1,.7} }, Radius, 0.f, Gold);
 				else
 					Polygon(Out, MarkLayer, Geometry, At, Circle(), Radius, 0.f, Ember);
-				const bool bLabel = bWaypoint || (bMinimap ? bEntrance && MetresAcross < 1500.0 : MetresAcross < (bEntrance ? 7000.0 : 2500.0));
+				const bool bLabel = bWaypoint || (bMinimap ? (bEntrance || bSettlement) && MetresAcross < 1500.0
+					: MetresAcross < (bEntrance || bSettlement ? 7000.0 : 2500.0));
 				if (bLabel)
 					DrawLabel(Out, MarkLayer + 1, Geometry, Marker.Label, At + FVector2D(0, Radius + 9.0), Font(bMinimap ? 8 : 11, false),
 						bEntrance ? MarkerColor : FLinearColor(1.f, .75f, .55f), 0.0);
@@ -454,6 +461,8 @@ TArray<FScalebornMapMarker> UScalebornWorldMapLibrary::CollectLiveMarkers(const 
 		if (Hearth->IsHearth() && !InInterior(**Hearth))
 			Found.Add({ EScalebornMapMarkerKind::Hearth, TEXT("Hearth"), Hearth->GetActorLocation() });
 	}
+	if (const auto* Controller = Cast<AScalebornPlayerController>(World->GetFirstPlayerController()))
+		ScalebornExpedition::AppendMapMarkers(*Controller, Found);
 	return Found;
 }
 
@@ -629,7 +638,8 @@ void UScalebornWorldMapSubsystem::UpdateMarkers()
 	{
 		const bool bKnown = Markers.ContainsByPredicate([&](const FScalebornMapMarker& Baked)
 		{
-			return Baked.Kind == Live.Kind && FVector::DistSquared2D(Baked.Location, Live.Location) < FMath::Square(3000.0);
+			return Baked.Kind == Live.Kind && (Live.Kind == EScalebornMapMarkerKind::Settlement || Live.Kind == EScalebornMapMarkerKind::Cave
+				? Baked.Label == Live.Label : FVector::DistSquared2D(Baked.Location, Live.Location) < FMath::Square(3000.0));
 		});
 		if (!bKnown) Markers.Add(Live);
 	}

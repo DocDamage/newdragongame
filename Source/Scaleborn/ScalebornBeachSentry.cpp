@@ -1,4 +1,7 @@
 #include "ScalebornBeachSentry.h"
+
+#include "Misc/ScopeExit.h"
+#include "ScalebornNpcSmokingComponent.h"
 #include "ScalebornBallista.h"
 
 #include "Animation/AnimSequence.h"
@@ -23,6 +26,7 @@
 
 AScalebornBeachSentry::AScalebornBeachSentry()
 {
+	AmbientSmoking = CreateDefaultSubobject<UScalebornNpcSmokingComponent>(TEXT("AmbientSmoking"));
 	PrimaryActorTick.bCanEverTick = true;
 	Tags.Add(TEXT("ScalebornDamageable"));
 	GetCapsuleComponent()->InitCapsuleSize(38.f, 90.f);
@@ -260,6 +264,7 @@ void AScalebornBeachSentry::Play(const TCHAR* Clip, bool bLoop, float Rate)
 
 void AScalebornBeachSentry::ChangeState(EState NewState)
 {
+	if (NewState != EState::Patrol) AmbientSmoking->Stop();
 	State = NewState;
 	ActiveClip = NAME_None;
 	Elapsed = 0.f;
@@ -290,6 +295,7 @@ void AScalebornBeachSentry::Move(const FVector& Direction, float Speed)
 
 void AScalebornBeachSentry::Patrol()
 {
+	if (AmbientSmoking->IsSmoking()) return;
 	const FVector Destination = Home + (bPatrolReturn ? -PatrolOffset : PatrolOffset);
 	const FVector Direction = Destination - GetActorLocation();
 	if (Direction.SizeSquared2D() < FMath::Square(30.f))
@@ -600,6 +606,12 @@ void AScalebornBeachSentry::FightAsSpecialist(ACharacter& Target, const FVector&
 void AScalebornBeachSentry::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	ON_SCOPE_EXIT
+	{
+		const bool bIdleClip = ActiveClip == TEXT("Fab/Paragon/SentryIdle") || ActiveClip == TEXT("Fab/Paragon/DeckBowIdle");
+		AmbientSmoking->Update(DeltaSeconds, Health > 0.f && State == EState::Patrol
+			&& !PairedRider.IsValid() && bIdleClip);
+	};
 	if (PairedRider.IsValid()) return;
 	if (PairedRider.IsStale()) EndExecutionVictim();
 	Elapsed += DeltaSeconds;

@@ -1,6 +1,7 @@
 #include "ScalebornFabRegions.h"
 #include "ScalebornArchiveArchitecture.h"
 #include "ScalebornBeachSentry.h"
+#include "ScalebornExpedition.h"
 #include "ScalebornFabLocationDoor.h"
 #include "ScalebornPopulation.h"
 #include "ScalebornReferenceCoast.h"
@@ -281,6 +282,12 @@ void AScalebornFabRegions::UpdateStreaming()
 					AScalebornFabLocationDoor::PlaceRegional(*GetWorld(), *Level, Region.Name, SitePlacement);
 					ScalebornPopulation::PlaceRegion(*GetWorld(), *Level, Region.Name, SitePlacement);
 					ScalebornArchiveArchitecture::PlaceRegion(*GetWorld(), *Level, Region.Name, SitePlacement);
+					ScalebornExpedition::PlaceRegion(*GetWorld(), *Level, Region.Name);
+					if (Region.Name == TEXT("NativeAmericanVillage"))
+					{
+						ScalebornExpedition::PlaceRegion(*GetWorld(), *Level, TEXT("NorthwestIsland"));
+						ScalebornExpedition::PlaceRegion(*GetWorld(), *Level, TEXT("SouthwestIsland"));
+					}
 					Region.bSitesPlaced = true;
 				}
 			}

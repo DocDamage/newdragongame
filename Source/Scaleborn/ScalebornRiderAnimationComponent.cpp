@@ -1068,9 +1068,9 @@ FName UScalebornRiderAnimationComponent::GetAutomaticClip(float DeltaTime)
 	if (Movement->IsSwimming())
 	{
 		const FVector Velocity = Rider->GetVelocity();
-		const double Side = FVector::DotProduct(Velocity.GetSafeNormal2D(), Rider->GetActorRightVector());
+		const double LateralDirection = FVector::DotProduct(Velocity.GetSafeNormal2D(), Rider->GetActorRightVector());
 		const FName DefaultSwim = Velocity.SizeSquared2D() < FMath::Square(15.0) ? RiderClips::SwimIdle
-			: Side > 0.65 ? RiderClips::SwimRight : Side < -0.65 ? RiderClips::SwimLeft : RiderClips::SwimForward;
+			: LateralDirection > 0.65 ? RiderClips::SwimRight : LateralDirection < -0.65 ? RiderClips::SwimLeft : RiderClips::SwimForward;
 		return Actions ? Actions->ResolveGameplayAnimation(DefaultSwim) : DefaultSwim;
 	}
 	if (Movement->IsFalling() && bStylishDescent && !TrickMeshTransform.IsSet())

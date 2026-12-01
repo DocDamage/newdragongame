@@ -2,9 +2,12 @@
 
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/Character.h"
 #include "ItemInstance.h"
 #include "Kismet/GameplayStatics.h"
 #include "ScalebornFabWeaponWheel.h"
+#include "ScalebornExpedition.h"
+#include "ScalebornHyperSite.h"
 #include "ScalebornInventory.h"
 #include "ScalebornOathShard.h"
 #include "ScalebornRiderActionComponent.h"
@@ -19,6 +22,69 @@ namespace
 	{
 		return World.WorldType == EWorldType::PIE ? EditorProgressSlot : ProgressSlot;
 	}
+}
+
+bool AScalebornPlayerController::DiscoverExpeditionSite(FName Id, FVector Location)
+{
+	if (!OathProgress || Id.IsNone() || OathProgress->Discoveries.Contains(Id)) return false;
+	OathProgress->Discoveries.Add(Id, Location);
+	QueueProgressSave();
+	return true;
+}
+
+TOptional<FVector> AScalebornPlayerController::GetExpeditionDiscovery(FName Id) const
+{
+	if (const auto* Location = OathProgress ? OathProgress->Discoveries.Find(Id) : nullptr) return *Location;
+	return {};
+}
+
+int32 AScalebornPlayerController::GetExpeditionSteps(FName Id) const
+{
+	return OathProgress ? OathProgress->ExpeditionSteps.FindRef(Id) : 0;
+}
+
+void AScalebornPlayerController::SetExpeditionSteps(FName Id, int32 Steps)
+{
+	const int32 Previous = GetExpeditionSteps(Id);
+	if (!OathProgress || Id.IsNone() || Steps == Previous) return;
+	OathProgress->ExpeditionSteps.Add(Id, Steps);
+	if ((Previous ^ Steps) & ScalebornExpedition::CompletionFlag) ScalebornExpedition::RefreshSettlementChanges(*this, Id);
+	QueueProgressSave();
+}
+
+int32 AScalebornPlayerController::GetTradeCredits() const
+{
+	return OathProgress ? OathProgress->TradeCredits : 0;
+}
+
+FScalebornHomeSiteSave AScalebornPlayerController::GetHomeSiteState(FName Site) const
+{
+	return OathProgress ? OathProgress->Homestead.FindRef(Site) : FScalebornHomeSiteSave{};
+}
+
+void AScalebornPlayerController::SetHomeSiteState(FName Site, const FScalebornHomeSiteSave& State)
+{
+	if (!OathProgress || Site.IsNone()) return;
+	OathProgress->Homestead.Add(Site, State);
+	QueueProgressSave();
+}
+
+void AScalebornPlayerController::AwardTradeCredit()
+{
+	if (!OathProgress || OathProgress->TradeCredits >= 999) return;
+	++OathProgress->TradeCredits;
+	QueueProgressSave();
+}
+
+bool AScalebornPlayerController::IsOathRouteUnlocked(FName GateId) const
+{
+	if (GateId == TEXT("Oath.Keep"))
+		return IsOathBossDefeated(GateId) || HasOathShard(2)
+			|| (GetExpeditionSteps(TEXT("Frostbound")) & ScalebornExpedition::CompletionFlag) != 0;
+	if (GateId == TEXT("Oath.Desert"))
+		return IsOathBossDefeated(GateId) || HasOathShard(3)
+			|| (GetExpeditionSteps(TEXT("SealedCistern")) & ScalebornExpedition::CompletionFlag) != 0;
+	return true;
 }
 
 void AScalebornPlayerController::LoadOathProgress()
@@ -66,16 +132,52 @@ bool AScalebornPlayerController::ApplyProgress(UScalebornOathProgress& Loaded)
 
 	const TGuardValue<bool> SuppressSave(bRestoringProgress, true);
 	if (!Inventory->Restore(Loaded.Inventory)) return false;
+	Equipment->StowCannabis(true);
 	OathProgress = &Loaded;
 	Inventory->SetOathRestored(GetOathShardCount() == ScalebornOath::ShardCount);
 	const FScalebornEquipmentSave& Saved = Loaded.Inventory.Equipped;
+	if (Saved.ItemId == TEXT("ShatteredOath") && GetOathShardCount() == ScalebornOath::ShardCount)
+		Loaded.Inventory.bOathManuallyEquipped = true;
 	Equipment->RestoreEquipment(Inventory->Owns(Saved.ItemId) ? Saved : FScalebornEquipmentSave{});
 	if (auto* Wheel = Rider->FindComponentByClass<UScalebornFabWeaponWheel>())
 	{
 		Wheel->RefreshRestoredInventory(Equipment->CaptureEquipment().ItemId);
 	}
 	for (TActorIterator<AScalebornOathShard> Shard(GetWorld()); Shard; ++Shard) Shard->RefreshGate();
+	ScalebornExpedition::RefreshSettlementChanges(*this);
+	AScalebornHyperSite::RestoreHomestead(*this);
 	return true;
+}
+
+FName AScalebornPlayerController::GetQuickSwapSlot(int32 Slot) const
+{
+	if (!OathProgress || Slot < 0 || Slot > 1) return NAME_None;
+	return Slot == 0 ? OathProgress->Inventory.QuickSwapPrimary : OathProgress->Inventory.QuickSwapSecondary;
+}
+
+bool AScalebornPlayerController::SetQuickSwapSlot(int32 Slot, FName Loadout)
+{
+	const auto* Inventory = TrackedInventory.Get();
+	if (!OathProgress || Slot < 0 || Slot > 1 || (!Loadout.IsNone() && (!Inventory || !ScalebornArmory::FindLoadout(Loadout)
+		|| !Inventory->Owns(ScalebornArmory::InventoryItemForLoadout(Loadout))))) return false;
+	FName& Target = Slot == 0 ? OathProgress->Inventory.QuickSwapPrimary : OathProgress->Inventory.QuickSwapSecondary;
+	FName& Other = Slot == 0 ? OathProgress->Inventory.QuickSwapSecondary : OathProgress->Inventory.QuickSwapPrimary;
+	if (!Loadout.IsNone() && Other == Loadout) Other = Target;
+	Target = Loadout;
+	QueueProgressSave();
+	return true;
+}
+
+void AScalebornPlayerController::RecordManualOathEquip()
+{
+	if (!OathProgress || HasManuallyEquippedOath() || GetOathShardCount() != ScalebornOath::ShardCount) return;
+	OathProgress->Inventory.bOathManuallyEquipped = true;
+	QueueProgressSave();
+}
+
+bool AScalebornPlayerController::HasManuallyEquippedOath() const
+{
+	return OathProgress && OathProgress->Inventory.bOathManuallyEquipped;
 }
 
 void AScalebornPlayerController::OnScalebornInventoryUpdated()
@@ -115,6 +217,9 @@ bool AScalebornPlayerController::WriteProgress(const FString& Slot)
 			const FScalebornEquipmentSave Equipped = Equipment->CaptureEquipment();
 			if (Inventory->Owns(Equipped.ItemId)) Snapshot.Equipped = Equipped;
 		}
+		Snapshot.QuickSwapPrimary = GetQuickSwapSlot(0);
+		Snapshot.QuickSwapSecondary = GetQuickSwapSlot(1);
+		Snapshot.bOathManuallyEquipped = HasManuallyEquippedOath();
 		OathProgress->Inventory = MoveTemp(Snapshot);
 	}
 	GetWorldTimerManager().ClearTimer(ProgressSaveTimer);
@@ -158,6 +263,7 @@ bool AScalebornPlayerController::ScalebornLoad()
 	const bool bLoaded = Loaded && ApplyProgress(*Loaded);
 	if (bLoaded)
 	{
+		if (auto* Traveller = Cast<ACharacter>(Rider.Get())) AScalebornExpeditionSite::ResetInteriors(*Traveller);
 		bProgressSaveBlocked = bProgressDirty = false;
 		GetWorldTimerManager().ClearTimer(ProgressSaveTimer);
 	}

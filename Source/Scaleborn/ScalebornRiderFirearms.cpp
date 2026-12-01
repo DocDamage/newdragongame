@@ -137,7 +137,7 @@ FString UScalebornRiderActionComponent::GetFirearmAmmoPrompt() const
 void UScalebornRiderActionComponent::RequestFirearmShot(bool bVolley)
 {
 	using namespace ScalebornFirearm;
-	if (!CanUseActions() || !IsOnFoot() || FishingPhase != EScalebornFishingPhase::Idle) return;
+	if (!CanUseActions() || (!IsOnFoot() && !CanUseSaddleEquipment()) || FishingPhase != EScalebornFishingPhase::Idle) return;
 	if (EquippedWeapon == EScalebornRiderWeapon::DualPistols)
 	{
 		if (CombatAction == ECombatAction::GunFire)
@@ -153,13 +153,13 @@ void UScalebornRiderActionComponent::RequestFirearmShot(bool bVolley)
 		const TCHAR* Posture = bSneakHeld ? (bFirearmAimHeld ? TEXT("CrouchAim") : TEXT("Crouch"))
 			: bFirearmAimHeld ? TEXT("Aim") : TEXT("");
 		const FName Default = GetDualWieldClip(*FString::Printf(TEXT("%s%s%s"), Loaded ? TEXT("Fire") : TEXT("Dry"), HandSuffix(Hands), Posture));
-		const FVector AimForward = FRotator(0.f, Rider->GetControlRotation().Yaw, 0.f).Vector();
+		const FVector AimForward = FRotator(0.f, GetRiderCombatController()->GetControlRotation().Yaw, 0.f).Vector();
 		const bool bAdvancing = Hands == BothPistols && !bSneakHeld && FVector::DotProduct(Rider->GetVelocity(), AimForward) > 105.f;
 		const FName Clip = bAdvancing ? PreferRiderClip(GetDualWieldClip(TEXT("FireAdvance")), Default) : Default;
 		if (BeginCombat(Loaded ? ECombatAction::GunFire : ECombatAction::GunDryFire, Clip, false, 1.f, true))
 		{
 			PendingPistolHands = Loaded ? Hands : 0;
-			Rider->SetActorRotation(AimForward.Rotation());
+			if (IsOnFoot()) Rider->SetActorRotation(AimForward.Rotation());
 			if (Clip != Default) Rider->GetCharacterMovement()->StopMovementImmediately();
 		}
 		return;
@@ -169,14 +169,14 @@ void UScalebornRiderActionComponent::RequestFirearmShot(bool bVolley)
 	const FName Clip = GetFirearmClip(bLoaded ? TEXT("Fire") : TEXT("DryFire"));
 	if (BeginCombat(bLoaded ? ECombatAction::GunFire : ECombatAction::GunDryFire, Clip, false, 1.2f, true))
 	{
-		Rider->SetActorRotation(FRotator(0, Rider->GetController()->GetControlRotation().Yaw, 0));
+		if (IsOnFoot()) Rider->SetActorRotation(FRotator(0, Rider->GetControlRotation().Yaw, 0));
 	}
 }
 
 bool UScalebornRiderActionComponent::ReloadFirearm()
 {
 	if (!HasFirearm()) return false;
-	if (!CanUseActions() || !IsOnFoot() || CombatAction != ECombatAction::None) return true;
+	if (!CanUseActions() || (!IsOnFoot() && !CanUseSaddleEquipment()) || CombatAction != ECombatAction::None) return true;
 	using namespace ScalebornFirearm;
 	if (EquippedWeapon == EScalebornRiderWeapon::DualPistols)
 	{
@@ -254,6 +254,7 @@ void UScalebornRiderActionComponent::TickFirearmAction(float Progress, float Del
 		bImpactApplied = true;
 		FireRound();
 	}
+	if (CombatAction == ECombatAction::GunFire && bImpactApplied && Progress >= .62f && UsePendingQuickSwap()) return;
 	if (!bImpactApplied && CombatAction == ECombatAction::GunReload && Progress >= 0.78f)
 	{
 		bImpactApplied = true;
@@ -274,7 +275,7 @@ void UScalebornRiderActionComponent::TickFirearmAction(float Progress, float Del
 
 void UScalebornRiderActionComponent::FireRound(bool bLeft)
 {
-	APlayerController* Controller = Cast<APlayerController>(Rider->GetController());
+	APlayerController* Controller = GetRiderCombatController();
 	const UStaticMeshComponent* Weapon = bLeft ? OffHandWeapon.Get() : HeldWeapon.Get();
 	const bool bPistol = EquippedWeapon != EScalebornRiderWeapon::Rifle;
 	int32& Rounds = bLeft ? OffHandRounds : bPistol ? PistolRounds : RifleRounds;
@@ -289,6 +290,7 @@ void UScalebornRiderActionComponent::FireRound(bool bLeft)
 	TArray<AActor*> Attached;
 	Rider->GetAttachedActors(Attached);
 	Query.AddIgnoredActors(Attached);
+	if (AActor* Mount = Rider->GetAttachParentActor()) Query.AddIgnoredActor(Mount);
 	FHitResult AimResult;
 	const FVector AimEnd = View + Look.Vector() * Reach;
 	const FVector AimPoint = GetWorld()->LineTraceSingleByChannel(AimResult, View, AimEnd, ECC_Visibility, Query) ? AimResult.ImpactPoint : AimEnd;
@@ -311,7 +313,8 @@ void UScalebornRiderActionComponent::FireRound(bool bLeft)
 
 void UScalebornRiderActionComponent::UpdateFirearmGrip()
 {
-	if (!HasFirearm() || !HeldWeapon || !Rider || !Rider->GetMesh() || !Rider->GetController()) return;
+	const auto* Controller = GetRiderCombatController();
+	if (!HasFirearm() || !HeldWeapon || !Rider || !Rider->GetMesh() || !Controller) return;
 	if (EquippedWeapon == EScalebornRiderWeapon::DualPistols)
 	{
 		using namespace ScalebornFirearm;
@@ -325,10 +328,10 @@ void UScalebornRiderActionComponent::UpdateFirearmGrip()
 			UStaticMeshComponent* Weapon = bLeft ? OffHandWeapon.Get() : HeldWeapon.Get();
 			if (!Weapon) continue;
 			const FTransform Hand = Rider->GetMesh()->GetSocketTransform(bLeft ? TEXT("hand_l") : TEXT("hand_r"));
-			FRotator Aim = Rider->GetController()->GetControlRotation();
+			FRotator Aim = Controller->GetControlRotation();
 			const bool bFiring = CombatAction == ECombatAction::GunFire && (PendingPistolHands & Side);
 			FQuat Rotation = (bLeft ? LeftWrist : RightWrist).Inverse() * GunFacing;
-			if (bFiring || (bFirearmAimHeld && CombatAction == ECombatAction::None && IsOnFoot()))
+			if (bFiring || (bFirearmAimHeld && CombatAction == ECombatAction::None))
 			{
 				Rotation = Hand.GetRotation().Inverse() * Aim.Quaternion();
 			}
@@ -338,7 +341,7 @@ void UScalebornRiderActionComponent::UpdateFirearmGrip()
 	}
 	if (CombatAction == ECombatAction::GunReload || CombatAction == ECombatAction::EquipmentDraw) return;
 	const FTransform Hand = Rider->GetMesh()->GetSocketTransform(TEXT("hand_r"));
-	FRotator Aim = Rider->GetController()->GetControlRotation();
+	FRotator Aim = Controller->GetControlRotation();
 	if (!bFirearmAimHeld && CombatAction != ECombatAction::GunFire && CombatAction != ECombatAction::GunDryFire)
 	{
 		Aim = FRotator(-22.f, Rider->GetActorRotation().Yaw, 0.f);

@@ -346,6 +346,11 @@ void AScalebornFabLocationDoor::OnInteriorShown()
 	Exit->bExit = true;
 	Exit->Location = Location;
 	Exit->ExteriorDoor = this;
+	if (Location == ELocation::Home)
+	{
+		if (auto* Rider = WaitingRider.Get())
+			AScalebornHyperSite::PrepareHomestead(*Level, *Rider, FTransform(GetActorLocation() + FVector(0,0,GetSite(Location).HeightOffset)));
+	}
 	if (EncounterGate.IsValid() && TempleLock.IsValid())
 		TempleLock->SetTempleSeal(*EncounterGate);
 	if (EncounterGate.IsValid() && !EncounterGuards.IsEmpty())

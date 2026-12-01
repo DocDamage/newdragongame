@@ -12,6 +12,8 @@
 #include "GameFramework/PlayerController.h"
 #include "GameplayTagContainer.h"
 #include "InputCoreTypes.h"
+#include "ScalebornPlayerController.h"
+#include "TimerManager.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -211,32 +213,60 @@ bool AScalebornHyperSite::IsPicking(const APlayerController& Controller)
 
 FString AScalebornHyperSite::GetUsePrompt() const
 {
+	if (!HomeId.IsNone()) return GetHomesteadPrompt();
 	const AActor* Actor = VendorActor.Get();
 	switch (SiteKind)
 	{
 	case EScalebornHyperSiteType::Building:
-		return Actor ? TEXT("E Rotate   Ctrl+E Dismantle")
-			: FString::Printf(TEXT("E Build %s   Shift+E Select piece"), HomePieces[PieceIndex].Label);
+		return Actor ? TEXT("E / Y Rotate   Ctrl+E / D-pad Left Dismantle")
+			: FString::Printf(TEXT("E / Y Build %s   Shift+E / D-pad Right Select piece"), HomePieces[PieceIndex].Label);
 	case EScalebornHyperSiteType::Farming:
-		if (!Actor) return FString::Printf(TEXT("E Plant %s"), *Crop.ToString().ToLower());
-		if (GetBool(*Actor, TEXT("Can_Be_Harvested"))) return TEXT("E Harvest crop");
-		return GetNumber(*Actor, TEXT("Current Amount of Water")) > 8.0 ? TEXT("Crop is growing") : TEXT("E Water crop");
+		if (!Actor) return FString::Printf(TEXT("E / Y Plant %s"), *Crop.ToString().ToLower());
+		if (GetBool(*Actor, TEXT("Can_Be_Harvested"))) return TEXT("E / Y Harvest crop");
+		return GetNumber(*Actor, TEXT("Current Amount of Water")) > 8.0 ? TEXT("Crop is growing") : TEXT("E / Y Water crop");
 	case EScalebornHyperSiteType::Lock:
 		if (PickingPlayer.IsValid()) return FString();
-		return bLockEnabled ? TEXT("E Pick the sanctum lock") : TEXT("Defeat both temple guards to reach the lock");
+		return bLockEnabled ? TEXT("E / Y Pick the sanctum lock") : TEXT("Defeat both temple guards to reach the lock");
+	case EScalebornHyperSiteType::Woodpile: break;
 	}
 	return FString();
+}
+
+bool AScalebornHyperSite::UseBuildingShortcut(bool bDismantle)
+{
+	if (!IsBuildingSite()) return false;
+	if (!HomeId.IsNone())
+	{
+		auto* Player = Cast<AScalebornPlayerController>(GetWorld()->GetFirstPlayerController());
+		if (!Player) return false;
+		UseHomeShortcut(*Player, bDismantle);
+		return true;
+	}
+	if (auto* Build = VendorActor.Get())
+	{
+		if (bDismantle) DestroyHomeBuild(*Build);
+		return bDismantle;
+	}
+	if (bDismantle) return false;
+	PieceIndex = (PieceIndex + 1) % UE_ARRAY_COUNT(HomePieces);
+	return true;
 }
 
 bool AScalebornHyperSite::Use(ACharacter& Rider)
 {
 	auto* Player = Cast<APlayerController>(Rider.GetController());
 	if (!Player || !Rider.GetCharacterMovement()->IsMovingOnGround()) return false;
+	if (!HomeId.IsNone())
+	{
+		auto* Scaleborn = Cast<AScalebornPlayerController>(Player);
+		return Scaleborn && UseHomestead(Rider, *Scaleborn);
+	}
 	switch (SiteKind)
 	{
 	case EScalebornHyperSiteType::Building: return UseBuilding(Rider, *Player);
 	case EScalebornHyperSiteType::Farming: return UseFarming(Rider, *Player);
 	case EScalebornHyperSiteType::Lock: return !bLockEnabled || IsPicking(*Player) || StartLockpick(*Player);
+	case EScalebornHyperSiteType::Woodpile: break;
 	}
 	return false;
 }
@@ -247,44 +277,60 @@ bool AScalebornHyperSite::UseBuilding(ACharacter& Rider, APlayerController& Play
 	{
 		if (Player.IsInputKeyDown(EKeys::LeftControl) || Player.IsInputKeyDown(EKeys::RightControl))
 		{
-			FHyperCall(*Build, TEXT("Destroy Buildable")).Execute();
+			DestroyHomeBuild(*Build);
 			return true;
 		}
-		if (USceneComponent* Root = Build->GetRootComponent(); Root && Root->Mobility != EComponentMobility::Movable)
-			Root->SetMobility(EComponentMobility::Movable);
-		if (!Build->SetActorRotation(Build->GetActorRotation() + FRotator(0, 90, 0))) return false;
-		FHyperCall(*Build, TEXT("Store All Snapping Transforms")).Execute();
-		return true;
+		return RotateHomeBuild(*Build);
 	}
 	if (Player.IsInputKeyDown(EKeys::LeftShift) || Player.IsInputKeyDown(EKeys::RightShift))
 	{
 		PieceIndex = (PieceIndex + 1) % UE_ARRAY_COUNT(HomePieces);
 		return true;
 	}
+	const FTransform Transform(GetActorRotation(), GetActorTransform().TransformPosition(PlacementOffset));
+	VendorActor = SpawnVendorBuild(Rider, HomePieces[PieceIndex].Row, Transform);
+	return VendorActor.IsValid();
+}
+
+bool AScalebornHyperSite::RotateHomeBuild(AActor& Build)
+{
+	if (USceneComponent* Root = Build.GetRootComponent(); Root && Root->Mobility != EComponentMobility::Movable)
+		Root->SetMobility(EComponentMobility::Movable);
+	if (!Build.SetActorRotation(Build.GetActorRotation() + FRotator(0, 90, 0))) return false;
+	if (Build.ActorHasTag(TEXT("ScalebornHomeHyperBuildable"))) FHyperCall(Build, TEXT("Store All Snapping Transforms")).Execute();
+	return true;
+}
+
+void AScalebornHyperSite::DestroyHomeBuild(AActor& Build)
+{
+	if (Build.ActorHasTag(TEXT("ScalebornHomeHyperBuildable"))) FHyperCall(Build, TEXT("Destroy Buildable")).Execute();
+	if (IsValid(&Build) && !Build.IsActorBeingDestroyed()) Build.Destroy();
+}
+
+AActor* AScalebornHyperSite::SpawnVendorBuild(ACharacter& Rider, FName Row, const FTransform& Transform)
+{
 	const auto* Table = LoadObject<UDataTable>(nullptr, BuildTable);
-	const FName Row(HomePieces[PieceIndex].Row);
 	const uint8* Data = Table ? Table->FindRowUnchecked(Row) : nullptr;
 	auto* Builder = Data ? GetOrAdd(Rider, BuilderClass) : nullptr;
-	if (!Builder) return false;
+	if (!Builder) return nullptr;
 	FDataTableRowHandle Handle;
 	Handle.DataTable = Table;
 	Handle.RowName = Row;
-	const FTransform Transform(GetActorRotation(), GetActorTransform().TransformPosition(PlacementOffset));
 	FHyperCall Place(*Builder, TEXT("Spawn_Buildable"));
 	if (!SetBool(Place.Function, Place.Memory(), TEXT("Is buildmode on"), true)
 		|| !SetBool(Place.Function, Place.Memory(), TEXT("Can Build"), true)
 		|| !CopyStruct(Place.Function, Place.Memory(), TEXT("transform"), TBaseStructure<FTransform>::Get(), &Transform)
 		|| !CopyStruct(Place.Function, Place.Memory(), TEXT("selected buildable"), Table->GetRowStruct(), Data)
 		|| !CopyStruct(Place.Function, Place.Memory(), TEXT("buildable data table row"), FDataTableRowHandle::StaticStruct(), &Handle))
-		return false;
+		return nullptr;
 	Place.Execute();
-	VendorActor = Cast<AActor>(GetObject(Place.Function, Place.Memory(), TEXT("Spawned Buildable")));
-	if (AActor* Build = VendorActor.Get())
+	AActor* Build = Cast<AActor>(GetObject(Place.Function, Place.Memory(), TEXT("Spawned Buildable")));
+	if (Build)
 	{
 		Build->Tags.AddUnique(TEXT("ScalebornHomeHyperBuildable"));
 		FHyperCall(*Build, TEXT("Set Builable to finished")).Execute();
 	}
-	return VendorActor.IsValid();
+	return Build;
 }
 
 bool AScalebornHyperSite::UseFarming(ACharacter& Rider, APlayerController& Player)
@@ -300,32 +346,39 @@ bool AScalebornHyperSite::UseFarming(ACharacter& Rider, APlayerController& Playe
 			if (!GetBool(*Plant, TEXT("Can_Be_Harvested"))) SiteMessage(Player, TEXT("Harvest stored in Scarlett's inventory"));
 			return true;
 		}
-		if (GetNumber(*Plant, TEXT("Current Amount of Water")) <= 8.0)
-		{
-			FHyperCall Water(*Plant, TEXT("Try_Add_Water"));
-			if (const auto* Amount = Field<FDoubleProperty>(Water.Function, TEXT("Amount")))
-				Amount->SetPropertyValue_InContainer(Water.Memory(), 100.0);
-			SetObject(Water.Function, Water.Memory(), TEXT("Controller"), &Player);
-			Water.Execute();
-		}
+		if (GetNumber(*Plant, TEXT("Current Amount of Water")) <= 8.0) WaterVendorCrop(*Plant, Player);
 		return true;
 	}
-	const auto* Table = LoadObject<UDataTable>(nullptr, CropTable);
-	UClass* Class = Table && Table->FindRowUnchecked(Crop) ? LoadClass<AActor>(nullptr, PlantClass) : nullptr;
-	if (!Class) return false;
 	const FTransform Transform(GetActorRotation(), GetActorTransform().TransformPosition(PlacementOffset));
+	VendorActor = SpawnVendorCrop(Rider, Crop, Transform);
+	return VendorActor.IsValid();
+}
+
+bool AScalebornHyperSite::WaterVendorCrop(AActor& Plant, APlayerController& Player)
+{
+	FHyperCall Water(Plant, TEXT("Try_Add_Water"));
+	if (const auto* Amount = Field<FDoubleProperty>(Water.Function, TEXT("Amount")))
+		Amount->SetPropertyValue_InContainer(Water.Memory(), 100.0);
+	SetObject(Water.Function, Water.Memory(), TEXT("Controller"), &Player);
+	return Water.Execute();
+}
+
+AActor* AScalebornHyperSite::SpawnVendorCrop(ACharacter& Rider, FName PlantRow, const FTransform& Transform)
+{
+	const auto* Table = LoadObject<UDataTable>(nullptr, CropTable);
+	UClass* Class = Table && Table->FindRowUnchecked(PlantRow) ? LoadClass<AActor>(nullptr, PlantClass) : nullptr;
+	if (!Class) return nullptr;
 	AActor* Plant = GetWorld()->SpawnActorDeferred<AActor>(Class, Transform, this, &Rider,
 		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-	if (!Plant) return false;
+	if (!Plant) return nullptr;
 	FDataTableRowHandle Handle;
 	Handle.DataTable = Table;
-	Handle.RowName = Crop;
+	Handle.RowName = PlantRow;
 	CopyStruct(Class, Plant, TEXT("Plant"), FDataTableRowHandle::StaticStruct(), &Handle);
 	Plant->Tags.AddUnique(TEXT("ScalebornHomeHyperPlant"));
 	Plant->FinishSpawning(Transform);
 	FHyperCall(*Plant, TEXT("Manually_Place_In_World")).Execute();
-	VendorActor = Plant;
-	return true;
+	return Plant;
 }
 
 bool AScalebornHyperSite::StartLockpick(APlayerController& Player)
@@ -360,7 +413,11 @@ bool AScalebornHyperSite::StartLockpick(APlayerController& Player)
 	Lock->FinishSpawning(Transform);
 	if (!Lock->InputComponent) Lock->EnableInput(&Player);
 	if (Lock->InputComponent)
+	{
 		Lock->InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &AScalebornHyperSite::CancelLockpick);
+		Lock->InputComponent->BindKey(EKeys::Gamepad_FaceButton_Right, IE_Pressed, this, &AScalebornHyperSite::CancelLockpick);
+	}
+	SiteMessage(Player, TEXT("Right stick positions the pick   A or RT turns   B backs out"));
 	return true;
 }
 
@@ -406,6 +463,8 @@ void AScalebornHyperSite::OnLockpickCanceled()
 
 void AScalebornHyperSite::EndPlay(const EEndPlayReason::Type Reason)
 {
+	GetWorldTimerManager().ClearTimer(HomeCropVisualTimer);
+	if (auto* Plant = CropActor.Get(); IsValid(Plant) && Reason == EEndPlayReason::RemovedFromWorld) Plant->Destroy();
 	if (auto* Actor = VendorActor.Get(); IsValid(Actor) && Reason == EEndPlayReason::RemovedFromWorld)
 	{
 		if (SiteKind == EScalebornHyperSiteType::Lock) CancelLockpick();

@@ -259,7 +259,7 @@ def run():
         yield from place(takeoff, facing)
         yield from tap("Gamepad_LeftThumbstick")
         yield from until(lambda: clip() == "Traversal/RopeHang", f"Beach rope cannot be grabbed, active clip {clip()}")
-        yield from tap("Gamepad_LeftShoulder")
+        yield from tap("Gamepad_FaceButton_Right")
         yield from until(move.is_falling, "LB did not release the beach rope")
         return {"anchor": [round(n) for n in rope.get_actor_location().to_tuple()], "L3_and_LB": True}
 

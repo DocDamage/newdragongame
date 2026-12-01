@@ -26,7 +26,7 @@ Pirate Beach sits at the center of the map. The other regions lie in every direc
 | Region | Where | What's there |
 | --- | --- | --- |
 | **Pirate Beach** | Center, the starting area | Beaches, sand dunes you can slide down, a wreck and a ridge that each hold a boss, fish schools in the bay, sea ambience, and the timber doorway to Scarlett's home. The ruins of Atlantis lie off Pirate Bay. |
-| **Scarlett's Home** | Entered from Pirate Beach | Fantasy alchemist house with a hearth for rest and resupply, Hyper Farming berry planters, and two Hyper Building construction bays. |
+| **Scarlett's Home** | Entered from Pirate Beach | Alchemist house with a resting hearth, porch planters, two carpentry bays, and a work yard for farming, storage, and provisions. |
 | **Dragon Cave** | Northeast | Cave dungeon and the Demonic Spider's arena. An arch leads to the **Dwarven Citadel**, a dungeon with a chasm bridge, guard encounters, and a treasury. |
 | **Volcano Land** | Northeast, beyond Dragon Cave | Volcanic peaks, lava, and ash slopes you can slide down, starting just north of the Dragon Cave. Home of the Infernal Dragon Demon. A stone doorway leads to the **Roman Volcanic Temple**, a guarded dungeon with a lockpicking puzzle at its inner sanctum. |
 | **Medieval Kingdom** | Southeast | Castle town and keep, guarded by the Bloodfrost Revenant. An arch leads to the **Elven Winter Watchtower**, with spiral stairs, guards, and an outlook balcony. |
@@ -53,12 +53,20 @@ Each boss challenges Scarlett on approach, taunts her when she evades, and gestu
 
 More optional encounters: the Tideback, Hollow Tollkeeper, and Ironhide of the Mist in Northeast Reach, and Briarbreaker and the Ashbound Marksman on the Southeast Coast.
 
+### Villages and caves
+
+Scarlett can discover 16 settlements. Speak with the locals for jobs, rumors, and services. The **Expedition Journal** in the pause menu keeps their directions. Settlements are added to the map and minimap after Scarlett visits. Cave entrances are added when she finds them.
+
+Samira at Three Wells can open the path to the Sealed Cistern. Odel at Keep Market can direct Scarlett to Frostbound Undercroft. Clearing these caves allows Scarlett to reach Ammit's Bloodline and the Bloodfrost Revenant. Six optional caves include the Tide Cave near Tidemark and the ice caves above Rimeharbor.
+
+Return to Three Wells after clearing the Sealed Cistern to find water in the trough and the water carriers back in the square. Rest at the spring inn with your dragon landed nearby to restore its health. After recovering the tide journal, Tidemark relights its beacon and the fishing crews bring their catch back to shore.
+
 ## Features
 
 - **Streamed open world.** Seven regions around Pirate Beach load and unload as you travel, with authored dungeons behind doorways.
 - **World map and minimap.** A north-up minimap zooms out from 700 m on foot to 2.6 km in flight. The full-screen map pauses the game and shows the whole world rendered from above, with region names, entrances, hearths, Scarlett, and the dragon. Mark a waypoint and it also appears on the compass.
 - **Sliding on sand, ash, and snow.** Run straight down a 15–45° slope of sand, volcanic ash, or snow and Scarlett drops into a slide, picking up speed, leaning into turns, and kicking up dust or snow spray. It works on the Ashen Wastes dunes, Pirate Beach's sand, Volcano Land's ash, and the Southeast Coast snow. Rock, grass, lava, and paved ground don't slide.
-- **Snow.** The south of the Southeast Coast is snowed over. Scarlett leaves boot prints that fade after about two minutes, and sliding leaves a groove. Snow falls around her, snow caps rocks, roofs, and fences, and grass shows through at the edge of the snowfield. Steep ground turns to snowy stone and ice.
+- **Snow.** Snow covers Rimeharbor, its sheltered cove, and the Southwest Island highlands. On the Southeast Coast it gathers in the uplands and breaks into patches along exposed docks and cliffs. Scarlett leaves boot prints that fade after about two minutes, and sliding leaves a groove. Snow falls around her and caps rocks, roofs, and fences. Steep ground turns to snowy stone and ice.
 - **Water.** Scarlett and the dragon both swim. The dragon dives underwater at reduced speed, catches fish, skims the surface, and takes off from water. Fish schools move through Pirate Bay, and the shore has layered wave ambience.
 - **Weather.** A volumetric storm can form over the player's position (`ScalebornStorm 1` and `ScalebornStorm 0` in the console, or from Blueprint weather events).
 - **Combat depth.** Directional and aerial chains, parries, heavy and charged moves, lock-on, cover shooting, stealth takedowns, chain-knife grapples, paired executions, and a boss kill cam. Enemies brace before heavy hits, sidestep, and react to the direction they're struck from.
@@ -80,16 +88,16 @@ More optional encounters: the Tideback, Hollow Tollkeeper, and Ironhide of the M
 | --- | --- |
 | Move, jump, and swim | **WASD** or left stick to move, mouse or right stick to look, **Space / gamepad A** to jump. Enter the water to swim. |
 | Sprint, sneak, crawl, and skip | Hold **Left Shift** to sprint, or double-tap and hold it for Run Like Hell. Hold **Left Ctrl** to sneak, press **X** to toggle crawling, or hold **Right Shift+W** to skip. When aiming at a grapple point, **X** can grapple to it. |
-| Vault, mantle, and climb | Press **Z / L3** near a valid obstacle, ledge, or rope. On a ledge, **A/D** shimmies, **A/D+Space** hops sideways, **W / Space** climbs, and **S / Q** drops. Face out and press **Left Ctrl+Z** to climb down to a reachable lower surface. |
+| Vault, mantle, and climb | Press **Z / gamepad A** near a valid obstacle, ledge, or rope. On a ledge, **A/D** shimmies, **A/D+Space** hops sideways, **W / Space** climbs, and **S / Q / gamepad B** drops. Face out and press **Left Ctrl+Z** to climb down to a reachable lower surface. |
 | Swing on a rope | **W/S** pumps the swing, **Space** jumps off, and **Q** lets go. |
 | Slide | Run straight down a slope of sand, ash, or snow for about half a second. The slide ends when the ground flattens out. |
 | Take stairs | Walk up or down to trigger the matching stair animation. Hold **Left Shift** for the faster versions. |
-| Dodge and recover | **Q / LB** evades or rolls. From a standstill with weapons stowed, **Left Shift+Q** flips. Add **A/D** for a cartwheel or **W** for a parkour roll. In the default stance, **Left Ctrl+Q** with **A/D** side-skips. Time **Q / LB** near touchdown to roll out of a fall. Attack during the early knockdown window for a ground counter. |
-| Jump from the dragon | Press **E / gamepad Y** in flight. While falling, **Q / LB** rolls, **Space / gamepad A** flips, **C / R3** dives, **Shift+C** uses the shield dive, **H** casts an air brake, and **5** flourishes. Press **E / gamepad Y** again to call the airborne dragon back for a catch. |
+| Dodge and recover | **Q / gamepad B** evades or rolls. From a standstill with weapons stowed, **Left Shift+Q** flips. Add **A/D** for a cartwheel or **W** for a parkour roll. In the default stance, **Left Ctrl+Q** with **A/D** side-skips. Time **Q / B** near touchdown to roll out of a fall. Attack during the early knockdown window for a ground counter. |
+| Jump from the dragon | Press **E / gamepad Y** in flight. While falling, **Q / gamepad B** rolls, **Space / gamepad A** flips, **C** dives, **Shift+C** uses the shield dive, **H** casts an air brake, and **5** flourishes. Press **E / gamepad Y** again to call the airborne dragon back for a catch. |
 
 ### Combat and equipment
 
-Use **left click / gamepad X or RT** to attack, **V / gamepad B** to kick or use the equipped weapon's secondary move, and **right click / LT** to guard or aim. Time a guard to parry. **Left Alt** performs a weapon-specific heavy move or charges the bow. Direction, sprinting, and being airborne change the available attacks. Click the mouse wheel to lock on and use **[** or **]** to switch targets.
+Use **left click / RT** to attack, **V / gamepad X** to kick or use the equipped weapon's secondary move, and **right click / LT** to guard or aim. Time a guard to parry. **Left Alt / RB** performs a weapon-specific heavy move or charges the bow. Hold **gamepad X** to reload a firearm. Click the mouse wheel or press **R3** to lock on. Use **[** or **]** to switch targets.
 
 | Loadout | Equip or stow | In play |
 | --- | --- | --- |
@@ -119,7 +127,9 @@ With chain knives equipped, aim at an eligible enemy within **4.8 m** and press 
 
 | Action | Controls |
 | --- | --- |
-| Weapon wheel | Hold **F4 / gamepad Menu**, point with the mouse or stick, and release to equip. Select **Next set** and reopen the wheel to browse the other weapons. |
+| Weapon wheel | Hold **F11 / LB**, point with the mouse or right stick, and release to equip. Select **Next set** and reopen the wheel to browse the other weapons. |
+| Quick-swap weapons | Choose two owned weapons in Pause → **Inventory**. Tap **LB** to swap. When the quick-swap combo prompt appears during an attack, **LB** queues the next weapon's follow-up. |
+| Controller settings | Pause → **Controller Settings** lets you remap gameplay buttons, change the stick deadzone and camera sensitivity, invert vertical camera movement, and choose Xbox or PlayStation prompts and hold or toggle settings. |
 | Crowd spin | With twin katanas drawn, press **V / B** without a movement direction. |
 | Heavy sword sweep | Press **Left Alt** with the greatsword or single katana drawn on the ground. |
 | Dash slash | With twin katanas drawn, sprint forward and press **left click / X or RT**. |
@@ -140,7 +150,7 @@ The weapon wheel reads equipped and carried weapons from the Advanced Inventory 
 
 ### Fatal executions
 
-- **LMB / gamepad X or RT** can trigger a paired execution when a strike would kill a compatible enemy. Automatic executions share a 20-second cooldown and are less frequent when other enemies are close.
+- **LMB / RT** can trigger a paired execution when a strike would kill a compatible enemy. Automatic executions share a 20-second cooldown and are less frequent when other enemies are close.
 - Press **E / gamepad Y** when **Execute** appears on a staggered enemy or one at 25% health or below. Some moves require a rear approach.
 - A boss's final hit can start a camera-only shot. Use the console command `ScalebornKillCam 0` to turn off the camera and slow motion, or `ScalebornKillCam 1` to enable them. The setting is saved in your game user settings.
 
@@ -156,10 +166,22 @@ The weapon wheel reads equipped and carried weapons from the Advanced Inventory 
 | Use objects and talk | **E / gamepad Y** handles doors, levers, villagers, crops, and ready objects. Villagers answer through Cometforge dialogue with their own identity and the bundled on-device model. Pick up and place crates with the interaction key or throw a carried crate with left click. |
 | Fish | Use **F / D-pad Down** at the water. Use the same input to cast and reel when the bite prompt appears. **Q** packs up the rod. |
 | Milk and haul supplies | Stow weapons and use **E** at a cow to milk it. Press **E** with a crate at an empty wheelbarrow to load it. Press **E** to start pushing or to park it, and left click while pushing to dump the load. |
-| Farm and build at home | Use **E** at the planters to plant, water, and harvest strawberries or blackberries, and near the hearth to rest and resupply. In the construction bays, **Shift+E** selects a growing plot, timber foundation, or timber railing, **E** places or rotates it, and **Ctrl+E** dismantles it. |
+| Farm and build at home | Use **E** or **Y** to use a station. In the carpentry bays, build a growing plot, timber foundation, or railing. In the work yard, gather timber at the woodpile and build beds, rain barrels, storage chests, and drying racks. **Shift+E** or **D-pad Right** cycles pieces, seeds, and recipes. **Ctrl+E** or **D-pad Left** dismantles an empty station. |
 | Pick locks | At the Roman Volcanic Temple's sanctum seal, press **E**, move the mouse to position the pick, hold **left mouse button** to turn the lock, or press **Esc** to cancel. |
 | Rest, advance, and recover | **U** warms up at camp and **Shift+U** rests. **Tab** opens stats, **Page Up / Page Down** select an attribute, and **Enter** upgrades it. Scarlett has hit, knockdown, recovery, and defeat states and respawns after defeat. |
 | Animation browser | **F2** opens Scarlett's animation browser and **F3** replays the selected clip. **F8 / F9** cycle weapon animation groups and clips. **Ctrl+F8 / Ctrl+F9** do the same for Mixamo, and **F10** plays or stops the Mixamo selection. Hold **Shift** to cycle backward. |
+
+### Scarlett's homestead
+
+Water a planted bed by hand or build a rain barrel nearby. The porch planters grow berries. In the yard, choose strawberries, blackberries, hemp, or cannabis. Hemp yields fiber that replaces one timber when building a drying rack or smoker. Cannabis shows its mature plant when ready, yields flower, and can be cured at the rack.
+
+Choose **Smoke cured cannabis** in Inventory to equip and light a joint. Press **E / Y** to take a puff and **Q / B** to put it away. Scarlett can walk with it and puts it away before sprinting, fighting, or mounting. Each joint gives ten puffs. **Resume joint** in Inventory takes out a partly used joint, and its remaining puffs carry across saves. New joints alternate between the Mixamo and UE4 mannequin animation sets.
+
+Humanoid residents, sentries, and enemies occasionally play a smoking routine while idle. Conversation, patrols, and combat take priority, and the joint is put away when the routine is interrupted.
+
+Use the drying rack to make berry trail rations or dried fish. Fish caught with Scarlett's rod go into her pack. Restoring the Three Wells spring unlocks a bed that waters itself and grows crops faster. Relighting Tidemark's beacon unlocks the fish smoker. Eat provisions from Inventory to recover health or store supplies in a chest. Save progress to keep placed structures, crops, chest contents, and batches in progress. Watered crops and batches continue to mature while you're away.
+
+The mature crop uses [Marijuana Plant by Jota_542](https://sketchfab.com/3d-models/marijuana-plant-751ec505a35044cab280f48233871ac2) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with the source meshes combined, simplified, and repositioned for the garden bed.
 
 ## Ride the dragon
 
@@ -171,9 +193,9 @@ Press **E / gamepad Y** near the dragon to mount from land or water. A running a
 | --- | --- |
 | Walk, stalk, back away, or charge | Steer with movement controls. Hold **Left Ctrl** to stalk, add **S** to back up while facing forward, or press **Left Shift** while moving to charge. |
 | Take off and land | **Space / gamepad A** takes off from land or the surface. A suitable ledge gives a cliff launch. Fly down toward terrain for a normal, hard, or dive landing, or toward water to skim or enter a swim. Approach speed and angle affect the transition. |
-| Climb, dive, boost, and hover | **Space / gamepad A** climbs in flight. **Left Ctrl / C / RB** descends or dives. Hold **Left Shift** to boost or **Tab** to brake. Ease off to hover, then steer to strafe. Turns bank, and flying level can transition into a glide. At altitude, a dive can become a high-speed stoop. |
+| Climb, dive, boost, and hover | **Space / gamepad A** climbs in flight. **Left Ctrl / C / gamepad B** descends or dives. Hold **Left Shift / L3** to boost or **Tab / LT** to brake. Ease off to hover, then steer to strafe. Turns bank, and flying level can transition into a glide. At altitude, a dive can become a high-speed stoop. |
 | Fly aerobatics | **B / D-pad Up** loops, **1 / D-pad Left** aileron-rolls, **2 / D-pad Right** barrel-rolls, **3** performs an Immelmann, **4** performs a Split-S, and **5** performs a hammerhead, with room to complete the move. Double-tap **A/D** for a hard roll at speed or press **O** to evade. |
-| Swim, dive, and rise | Steer with movement controls. Hold **Left Ctrl / C / RB** to dive and **Space / gamepad A** to rise. Underwater, **Tab** brakes, **Tab+A/D** pivots, and **Z** catches a nearby fish. Surface before taking off, or approach a walkable bank to return to land. |
+| Swim, dive, and rise | Steer with movement controls. Hold **Left Ctrl / C / gamepad B** to dive and **Space / gamepad A** to rise. Underwater, **Tab / LT** brakes, steer while braking to pivot, and **Z / gamepad X** catches a nearby fish. Surface before taking off, or approach a walkable bank to return to land. |
 | Grab and carry with talons | In flight and in reach, **T / L3** grabs a small object or character below the dragon. Press again to drop from a hover or fling while flying. |
 
 ### Dragon combat and behavior
@@ -181,7 +203,8 @@ Press **E / gamepad Y** near the dragon to mount from land or water. A running a
 | Action | Controls |
 | --- | --- |
 | Ground melee | Tap **Z** for bites and tap again for a follow-up, or hold for a heavy bite. **J** claws, **K** tail-whips, **[** stomps, and **]** uses a wing buffet. **P** pounces and pins, **L** leaps, and **O** dodges. |
-| Fire breath and fireballs | Hold **G** to breathe fire on the ground or in flight. **Left Shift+G** sweeps the flame on the ground. Press **N** for a fireball. In flight, **gamepad B** also breathes fire. Fire sets things alight. |
+| Fire breath and fireballs | Hold **G / RB** to breathe fire on the ground or in flight. **Left Shift+G** sweeps the flame on the ground. Press **N** or select Fireball from the **D-pad Down** dragon actions wheel. Fire sets things alight. |
+| Saddle combat | Press **D-pad Right** while mounted to switch between direct dragon attacks and Scarlett's weapon controls. |
 | Aerial melee and roar | **Z** bites in flight, **J** claws from a hover, and **Y** roars. On the ground, tap **Y** to roar, hold it for a rage roar, or use **U** to taunt. |
 | Defend and recover | Hold **I** for a wing shield on the ground. Hits can cause directional reactions, staggering, knockdown, or a downed state followed by recovery. |
 | Rest and interact | On the ground, **M** lies down or wakes, **Comma** bows, **Period** nuzzles, **/** shows a happy reaction, and **Apostrophe** eats or drinks according to what is ahead. The dragon also uses automatic idle, rider-check, and landing reactions. |
@@ -222,12 +245,15 @@ Run the Unreal scripts in the Unreal 5.9 editor's Python environment (`-ExecuteP
 | Executions | `build_executions.py` generates `DA_ScarlettExecutions`. Register extra clips through a JSON manifest in `SCALEBORN_EXECUTION_FBX`. |
 | Bosses and encounters | `prepare_boss_animations.py` (Blender) and `import_boss_animations.py`. `install_fab_encounters.ps1` and `import_paragon_encounters.py` for the Paragon encounters. `prepare_siege_equipment.py` (Blender) for the ballistae. |
 | Locations | `import_hyper_locations.py`, `setup_hyper_location_data.py`, and `setup_fab_locations.py` for the home and temple. `install_fab_outposts.ps1` and `setup_fab_outposts.py` for the Citadel and Watchtower. `setup_southeast_coast.py` and the Northeast Reach scripts build the two island regions. |
+| Homestead crops | Keep `../cannabis plant/marijuana_plant.glb` and the supplied Quixel texture packs beside the project. Run `prepare_cannabis_meshes.py` in Blender, then run `import_homestead_cannabis.py` in the Unreal editor with rendering enabled and `-InterchangeDisableFbx`. |
+| Homestead smoking | Keep `Smoking.fbx`, `anim-ue4-smoking-01.zip`, and `cannabis-joint-pre-rolled.zip` in `../cannabis plant/`. Run `prepare_smoking_prop.py` in Blender, then `import_homestead_smoking.py` in the Unreal editor with rendering enabled. |
 | Population | Keep `Fantasy_Villagers_And_NPCs_20_GLB.zip` and `RPG_Enemies_Vol2_29_GLB.zip` beside the project folder or set `SCALEBORN_CHARACTER_ARCHIVES`. Run `prepare_world_population.py`, then `import_world_population.py` and `build_population_animations.py`. `build_bitpart_population.ps1` adds the Bitpart fidgets. |
 | Archive landmarks and encounters | Keep `RPG_Monsters_And_Characters_14_GLB.zip` beside the project and the three `Fantasy_Architecture_Vol2_83_GLB` ZIPs in `Architecture to add to game`. Run `python Scripts/prepare_archive_world.py`, then run `Scripts/import_archive_world.py` in the UE 5.9 Python commandlet. Set `SCALEBORN_ARCHITECTURE_ARCHIVES` or `SCALEBORN_CHARACTER_ARCHIVES` for alternate archive locations. Set `SCALEBORN_BLENDER` if Blender is installed outside its default location. |
 | Appearance | `prepare_rider_appearance.py` builds the Mutable torso, hair, and cape graphs from the Mutable Sample project next to `ScalebornUnreal` (or `SCALEBORN_MUTABLE_SAMPLE`). Then run `import_fab_scarlett_armor.py` with `-AllowCommandletRendering` to fit and import the armor and build the headwear graph. It uses Blender on `PATH` (or `SCALEBORN_BLENDER`) and the original packs in `../new animations/new armor` (or `SCALEBORN_ARMOR_SOURCES`). |
 | World map | `bash Scripts/run_world_map_capture.sh` renders every region from above in Play In Editor, stitches the tiles, and imports `DA_WorldMap`. Re-run it after changing the world. |
 | Sand and ash sliding | `setup_sand_slide.py` retargets the slide animations onto Scarlett and marks the Ashen Wastes as sand. `setup_beach_sand_slide.py` and `setup_volcano_ash_slide.py` mark Pirate Beach's sand layer and Volcano Land's ash layer. |
 | Snow | `convert_snow_textures.py` turns the 8K Megascans EXRs into 2K textures (it decodes them through Blender), `make_snow_print_textures.py` draws the boot print and groove, and `build_snow_materials.py` imports everything and builds the snow materials. |
+| Three Wells spring | `build_spring_material.py` builds the trough's animated water material in the Unreal editor with rendering enabled. |
 
 Most systems have a matching `test_*.py` playtest and some a `record_*.py` review recorder. The [development status](Docs/Development%20Status.md) lists what each one covers.
 

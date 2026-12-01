@@ -737,6 +737,7 @@ void UScalebornRiderActionComponent::SetSprinting(bool bHeld)
 {
 	if (bHeld && !bSprintHeld)
 	{
+		StowCannabis(true);
 		const double Now = GetWorld()->GetTimeSeconds();
 		bRunLikeHellHeld = Now - LastSprintPressTime <= 0.33;
 		LastSprintPressTime = Now;

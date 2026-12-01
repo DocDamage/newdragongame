@@ -19,6 +19,7 @@
 #include "Misc/ScopeExit.h"
 #include "ScalebornRiderAnimationComponent.h"
 #include "ScalebornGuardBreakDamage.h"
+#include "ScalebornInventory.h"
 #include "ScalebornWorldBoss.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -266,6 +267,7 @@ void UScalebornRiderActionComponent::EndPlay(const EEndPlayReason::Type EndPlayR
 {
 	if (Rider)
 	{
+		StowCannabis(true);
 		Rider->OnTakeAnyDamage.RemoveDynamic(this, &UScalebornRiderActionComponent::OnOwnerDamaged);
 		Rider->LandedDelegate.RemoveDynamic(this, &UScalebornRiderActionComponent::OnOwnerLanded);
 		FinishTechnique(false);
@@ -403,6 +405,7 @@ void UScalebornRiderActionComponent::ClearCombo()
 
 bool UScalebornRiderActionComponent::BeginCombat(ECombatAction Action, FName Clip, bool bLoop, float PlayRate, bool bDisableRootMotion, float BlendIn)
 {
+	StowCannabis(true);
 	if (IsOnFoot() && !bChargedBow && (Action == ECombatAction::BowDraw || Action == ECombatAction::BowAim
 		|| Action == ECombatAction::BowFire))
 	{
@@ -925,13 +928,14 @@ void UScalebornRiderActionComponent::Attack(bool bKick, const FVector2D& Stick)
 
 void UScalebornRiderActionComponent::SetGuarding(bool bHeld)
 {
+	if (bHeld) StowCannabis(true);
 	if (bHeld && TechniqueAction == ETechniqueAction::Emote)
 	{
 		FinishTechnique();
 	}
 	if (HasFirearm())
 	{
-		bFirearmAimHeld = bHeld && CanUseActions() && IsOnFoot();
+		bFirearmAimHeld = bHeld && CanUseActions() && (IsOnFoot() || CanUseSaddleEquipment());
 		return;
 	}
 	if (EquippedWeapon == EScalebornRiderWeapon::Bow)
@@ -1297,6 +1301,7 @@ void UScalebornRiderActionComponent::OnOwnerDamaged(AActor*, float Damage, const
 	{
 		return;
 	}
+	StowCannabis(true);
 	if (FishingPhase != EScalebornFishingPhase::Idle)
 	{
 		ClearFishing();
@@ -1584,6 +1589,7 @@ void UScalebornRiderActionComponent::TickCombat(float DeltaTime)
 	}
 	if (CombatAction == ECombatAction::None)
 	{
+		if (UsePendingQuickSwap()) return;
 		if (TickParagonLocomotion(DeltaTime))
 		{
 			return;
@@ -1720,7 +1726,8 @@ void UScalebornRiderActionComponent::TickCombat(float DeltaTime)
 		}
 	}
 	else if (CombatAction == ECombatAction::Attack && ActiveMove && !bImpactApplied
-		&& Progress >= ActiveMove->Impact && Progress < FMath::Min(ActiveMove->Link, ActiveMove->Impact + 0.26f))
+		&& Progress >= ActiveMove->Impact && ((Elapsed - DeltaTime) / FMath::Max(PhaseLength, .01f) < ActiveMove->Impact
+			|| Progress < FMath::Min(ActiveMove->Link, ActiveMove->Impact + 0.26f)))
 	{
 		// A lunge may carry Scarlett past a target before the end of the swing.
 		bImpactApplied = ActiveMove->HitArcDegrees > 0.f ? ApplySweepingImpact() : ApplyAttackImpact(false);
@@ -1738,7 +1745,7 @@ void UScalebornRiderActionComponent::TickCombat(float DeltaTime)
 		|| (CombatAction == ECombatAction::Evade && Progress >= 0.58f)
 		|| (CombatAction == ECombatAction::HeavyRecovery && Progress >= 0.48f)
 		|| (CanDaggerRiposte() && Progress >= 0.64f))
-		&& UseBufferedCombatInput(CombatAction == ECombatAction::Attack || IsMovingBladeStrike()))
+		&& (UsePendingQuickSwap() || UseBufferedCombatInput(CombatAction == ECombatAction::Attack || IsMovingBladeStrike())))
 	{
 		return;
 	}
@@ -1828,6 +1835,13 @@ bool UScalebornRiderActionComponent::FindFishingSpot(FVector& Spot, FVector& Ban
 		}
 	}
 	return false;
+}
+
+bool UScalebornRiderActionComponent::CanStartFishing() const
+{
+	FVector Spot;
+	FVector Facing;
+	return CanUseActions() && IsOnFoot() && CombatAction == ECombatAction::None && FindFishingSpot(Spot, Facing);
 }
 
 void UScalebornRiderActionComponent::Fish()
@@ -2017,10 +2031,15 @@ void UScalebornRiderActionComponent::TickFishing()
 		SetFishingPhase(EScalebornFishingPhase::Landing, FishingClip(TEXT("A_PullOut1")));
 		break;
 	case EScalebornFishingPhase::Landing:
+	{
 		++FishCaught;
-		ShowMessage(FString::Printf(TEXT("Fish caught: %d"), FishCaught));
+		auto* Inventory = Rider->FindComponentByClass<UScalebornInventoryComponent>();
+		const bool bKept = Inventory && Inventory->AddHomeSupply(TEXT("FreshFish"), 1) == 1;
+		ShowMessage(bKept ? FString::Printf(TEXT("Fresh fish packed. Fish caught: %d"), FishCaught)
+			: TEXT("You caught a fish, but your pack is full."));
 		SetFishingPhase(EScalebornFishingPhase::Stowing, FishingClip(TEXT("A_TakingOffRodVar1")));
 		break;
+	}
 	case EScalebornFishingPhase::Lost:
 		SetFishingPhase(EScalebornFishingPhase::Stowing, FishingClip(TEXT("A_TakingOffRodVar1")));
 		break;
@@ -2035,6 +2054,8 @@ void UScalebornRiderActionComponent::TickFishing()
 
 void UScalebornRiderActionComponent::ResetActions()
 {
+	StowCannabis(true);
+	PendingQuickSwap = NAME_None;
 	ReleaseCarriedCrate();
 	ReleaseWheelbarrow();
 	StopCatalogAnimation();
@@ -2099,6 +2120,7 @@ void UScalebornRiderActionComponent::TickComponent(float DeltaTime, ELevelTick T
 	{
 		return;
 	}
+	TickSmoking(DeltaTime);
 	if (bAirEvadeUsed && IsOnFoot())
 	{
 		bAirEvadeUsed = false;
@@ -2190,6 +2212,7 @@ void UScalebornRiderActionComponent::TickComponent(float DeltaTime, ELevelTick T
 		|| FishingPhase == EScalebornFishingPhase::Waiting;
 	if (bInAction && CombatAction != ECombatAction::Technique && (bLooping || Elapsed + 0.22f < PhaseLength) && Animation->GetActiveRiderAnimation() != ActionClip)
 	{
+		PendingQuickSwap = NAME_None;
 		if (CombatAction == ECombatAction::MountedBowEquip || CombatAction == ECombatAction::MountedBowStow)
 		{
 			SetEquippedWeapon(EScalebornRiderWeapon::None);

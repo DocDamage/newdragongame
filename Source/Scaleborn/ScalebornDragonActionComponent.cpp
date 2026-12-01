@@ -22,6 +22,18 @@
 
 namespace
 {
+	bool DragonPadDown(const APlayerController* PC, FKey Key, bool bAllowSaddle = false)
+	{
+		const auto* Player = Cast<AScalebornPlayerController>(PC);
+		return Player && Player->IsGamepadActionDown(Key, bAllowSaddle);
+	}
+
+	bool DragonControlPressed(const APlayerController& PC, FKey Key)
+	{
+		const auto* Player = Cast<AScalebornPlayerController>(&PC);
+		return Player && Player->ConsumeDragonControl(Key);
+	}
+
 	const FName DragonActionSlot(TEXT("DefaultSlot"));
 	constexpr int32 LoopForever = 100000;
 
@@ -350,7 +362,7 @@ void UScalebornDragonActionComponent::TickAction(float DeltaTime)
 	case EKind::Fire:
 	{
 		// Start (jaws open, flame lights) -> loop while G is held -> end.
-		const bool bHeld = PC && PC->IsInputKeyDown(EKeys::G);
+		const bool bHeld = PC && (PC->IsInputKeyDown(EKeys::G) || DragonPadDown(PC, EKeys::Gamepad_RightShoulder));
 		UScalebornFlightAnimComponent* F = Flight();
 		if (Current.Clip == TEXT("Fire_Start"))
 		{
@@ -382,14 +394,14 @@ void UScalebornDragonActionComponent::TickAction(float DeltaTime)
 		D->AddMovementInput(D->GetActorForwardVector(), 1.f);
 		break;
 	case EKind::Stalk:
-		if (!PC || !PC->IsInputKeyDown(EKeys::LeftControl) || PC->IsInputKeyDown(EKeys::S)) StopAction(0.2f);
+		if (!PC || (!(PC->IsInputKeyDown(EKeys::LeftControl) || (Cast<AScalebornPlayerController>(PC) && Cast<AScalebornPlayerController>(PC)->IsDragonStalking()))) || PC->IsInputKeyDown(EKeys::S)) StopAction(0.2f);
 		break;
 	case EKind::BackUp:
 		D->AddMovementInput(-D->GetActorForwardVector(), 1.f);
 		if (!PC || !PC->IsInputKeyDown(EKeys::LeftControl) || !PC->IsInputKeyDown(EKeys::S)) StopAction(0.2f);
 		break;
 	case EKind::Shield:
-		if (!PC || !PC->IsInputKeyDown(EKeys::I)) StopAction(0.35f);
+		if (!PC || (!PC->IsInputKeyDown(EKeys::I) && !DragonPadDown(PC, EKeys::Gamepad_LeftTrigger))) StopAction(0.35f);
 		break;
 	case EKind::Turn:
 	{
@@ -584,7 +596,7 @@ void UScalebornDragonActionComponent::TickInput(float DeltaTime)
 void UScalebornDragonActionComponent::TickGroundInput(const APlayerController& PC, float DeltaTime)
 {
 	ACharacter* D = Dragon();
-	auto Pressed = [&PC](const FKey& K) { return PC.WasInputKeyJustPressed(K); };
+	auto Pressed = [&PC](const FKey& K) { return PC.WasInputKeyJustPressed(K) || DragonControlPressed(PC, K); };
 	auto Down = [&PC](const FKey& K) { return PC.IsInputKeyDown(K); };
 	auto Melee = [this](FName Clip, int32 P, std::initializer_list<FHit> Hits) -> bool
 	{
@@ -598,7 +610,7 @@ void UScalebornDragonActionComponent::TickGroundInput(const APlayerController& P
 	};
 
 	// Any deliberate key wakes a sleeping dragon.
-	if (Current.Kind == EKind::Sleep && (HasMoveInput() || Pressed(EKeys::M) || Pressed(EKeys::SpaceBar)))
+	if (Current.Kind == EKind::Sleep && (HasMoveInput() || Pressed(EKeys::M) || Pressed(EKeys::SpaceBar) || DragonPadDown(&PC, EKeys::Gamepad_FaceButton_Bottom, true)))
 	{
 		Start(TEXT("Get_Up"), EKind::Plain, 2);
 		return;
@@ -627,12 +639,13 @@ void UScalebornDragonActionComponent::TickGroundInput(const APlayerController& P
 	if (bBitePending)
 	{
 		BiteHeld += DeltaTime;
-		if (Down(EKeys::Z) && BiteHeld >= 0.32f)
+		const bool bHoldingBite = Down(EKeys::Z) || DragonPadDown(&PC, EKeys::Gamepad_RightTrigger);
+		if (bHoldingBite && BiteHeld >= 0.32f)
 		{
 			bBitePending = false;
 			Melee(TEXT("Bite_Heavy"), 1, { { 0.42f, 75.f, 460.f, 250.f, 300.f } });
 		}
-		else if (!Down(EKeys::Z))
+		else if (!bHoldingBite)
 		{
 			bBitePending = false;
 			Melee(TEXT("Bite_Fast"), 1, { { 0.4f, 30.f, 420.f, 220.f } });
@@ -701,7 +714,7 @@ void UScalebornDragonActionComponent::TickGroundInput(const APlayerController& P
 	// --- held stances
 	if (Pressed(EKeys::I) && CanAct(1)) Start(TEXT("Wing_Shield"), EKind::Shield, 1, 1.f, true);
 	// Left Ctrl: stalk low and slow; Left Ctrl + S: back away still facing forward.
-	const bool bCrouchKey = Down(EKeys::LeftControl);
+	const bool bCrouchKey = Down(EKeys::LeftControl) || (SPC && SPC->IsDragonStalking());
 	const bool bBackKey = bCrouchKey && Down(EKeys::S);
 	if (bCrouchKey && !bBackKey && CanAct(1) && Current.Kind != EKind::Stalk && Start(TEXT("Stalk"), EKind::Stalk, 1, 1.f, true))
 	{
@@ -740,13 +753,13 @@ void UScalebornDragonActionComponent::TickAirInput(const APlayerController& PC, 
 	ACharacter* D = Dragon();
 	UCharacterMovementComponent* M = Move();
 	UScalebornFlightAnimComponent* F = Flight();
-	auto Pressed = [&PC](const FKey& K) { return PC.WasInputKeyJustPressed(K); };
+	auto Pressed = [&PC](const FKey& K) { return PC.WasInputKeyJustPressed(K) || DragonControlPressed(PC, K); };
 	const float Speed = M->Velocity.Size();
 	const bool bFast = F && Speed > F->FlySpeed + 150.f;
 
 	// Boost and air brake: held keys the flight code turns into speed and wing-beat clips.
-	const bool bBoost = PC.IsInputKeyDown(EKeys::LeftShift);
-	const bool bBrake = PC.IsInputKeyDown(EKeys::Tab);
+	const bool bBoost = PC.IsInputKeyDown(EKeys::LeftShift) || DragonPadDown(&PC, EKeys::Gamepad_LeftThumbstick, true);
+	const bool bBrake = PC.IsInputKeyDown(EKeys::Tab) || DragonPadDown(&PC, EKeys::Gamepad_LeftTrigger);
 	if (F) F->SetFlightInputModifiers(bBoost, bBrake && !bBoost);
 	if (Pressed(EKeys::LeftShift) && F && Speed < F->FlySpeed + 200.f && CanAct(1))
 	{
@@ -1174,6 +1187,13 @@ void UScalebornDragonActionComponent::ApplyDragonDamage(float Amount, FVector Fr
 	React(Amount, FromWorld);
 }
 
+bool UScalebornDragonActionComponent::RestAtWateringTrough()
+{
+	if (bDowned) return false;
+	Health = MaxHealth;
+	return true;
+}
+
 bool UScalebornDragonActionComponent::HasRiderWard() const
 {
 	return GetWorld() && GetWorld()->GetTimeSeconds() < RiderWardUntil;
@@ -1317,6 +1337,11 @@ void UScalebornDragonActionComponent::OnRiderMounting(bool bFromLeft)
 			Current.MoveScale = 0.f;
 		}
 	}
+}
+
+void UScalebornDragonActionComponent::OnRiderMounted()
+{
+	if (Current.Kind == EKind::Mount) StopAction(.22f);
 }
 
 void UScalebornDragonActionComponent::OnRiderDismounting(bool bLeftSide, bool bInAir)

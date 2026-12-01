@@ -1,4 +1,5 @@
 #include "ScalebornRiderActionComponent.h"
+#include "ScalebornExpedition.h"
 
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
@@ -63,6 +64,7 @@ AScalebornRiderInteractable* UScalebornRiderActionComponent::FindWorldInteractio
 
 FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 {
+	if (IsSmokingCannabis()) return GetSmokingPrompt();
 	if (IsPlayingExecution()) return {};
 	if (TechniqueAction == ETechniqueAction::ChainGrapple) return GetChainGrapplePrompt();
 	if (TechniqueAction == ETechniqueAction::Cover) return TEXT("A / D Slide along cover   W Peek   E / Q Leave cover");
@@ -82,6 +84,7 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 	}
 	if (CanUseFabEquipment())
 	{
+		if (const auto* Site = AScalebornExpeditionSite::FindNearby(*Rider)) return Site->GetUsePrompt();
 		if (const auto* PC = Cast<AScalebornPlayerController>(Rider->GetController()))
 		{
 			const auto* Interaction = PC->GetRiderInteraction();
@@ -112,6 +115,11 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 
 bool UScalebornRiderActionComponent::TryWorldInteraction()
 {
+	if (IsSmokingCannabis())
+	{
+		if (SmokingStage == ESmokingStage::HoldIdle) SetSmokingStage(ESmokingStage::Inhale);
+		return true;
+	}
 	if (IsPlayingExecution()) return true;
 	if (TechniqueAction == ETechniqueAction::Cover) return TryCover();
 	if (TechniqueAction == ETechniqueAction::PairedAction) return TryPairedAction();
@@ -157,6 +165,7 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 	}
 	if (CanUseFabEquipment())
 	{
+		if (auto* Site = AScalebornExpeditionSite::FindNearby(*Rider)) return Site->Use(*Rider);
 		if (auto* PC = Cast<AScalebornPlayerController>(Rider->GetController()))
 		{
 			if (auto* Interaction = PC->GetRiderInteraction())

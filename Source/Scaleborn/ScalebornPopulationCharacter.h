@@ -7,6 +7,7 @@
 
 class UAnimSequence;
 class UStaticMeshComponent;
+class UScalebornNpcSmokingComponent;
 
 enum class EScalebornPopulationRole : uint8 { Resident, Animal, Quick, Heavy, Mystic };
 enum class EScalebornChainReaction : uint8 { Pull, Hold, Slam, Throw, Release, Count };
@@ -50,6 +51,7 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
 	FString GetResidentGreeting() const { return Role == EScalebornPopulationRole::Resident ? Greeting : FString(); }
+	void SetResidentGreeting(const FString& Text) { Greeting = Text; }
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
 	float GetPopulationHealth() const { return Health; }
@@ -66,6 +68,9 @@ protected:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
+	UPROPERTY(VisibleAnywhere, Category = "Scaleborn|Ambient")
+	TObjectPtr<UScalebornNpcSmokingComponent> AmbientSmoking;
+
 	enum class EAction : uint8
 	{
 		Idle, Walk, Run, Observe, Routine, Talk, Explain, Listen, Alert, Strike, AltStrike, FollowUp,

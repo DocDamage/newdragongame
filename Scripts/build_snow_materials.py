@@ -1,4 +1,4 @@
-"""Import the snow textures and build the Southeast Coast snow assets (full editor, -RenderOffscreen).
+"""Import the snow textures and build the southern islands' snow assets (full editor, -RenderOffscreen).
 
 /Game/Scaleborn/Environment/Snow:
   Textures/T_SB_*          from SourceArt/Snow (convert_snow_textures.py, make_snow_print_textures.py)
@@ -34,7 +34,18 @@ float2 D = normalize(Region.zw);
 float along = dot(L, D);
 float across = dot(L, float2(-D.y, D.x));
 float sbNoise = Shape.z * (0.6 * sin(across / 2300.0) + 0.4 * sin(across / 870.0 + 1.3) + 0.3 * sin((across + along) / 1300.0));
-float snow = smoothstep(Shape.x - Shape.y, Shape.x + Shape.y, along + sbNoise) * (1.0 - smoothstep(Shape.w * 0.87, Shape.w, length(L)));
+float distanceSE = length(L);
+float exposed = lerp(0.48, 1.0, smoothstep(40.0, 1150.0, WP.z));
+float shore = smoothstep(Shape.x - Shape.y, Shape.x + Shape.y, along + sbNoise)
+            * (1.0 - smoothstep(Shape.w * 0.87, Shape.w, distanceSE)) * exposed;
+float highlands = smoothstep(2150.0, 5400.0, WP.z + sbNoise * 0.25)
+                * (1.0 - smoothstep(36040.0, 53000.0, distanceSE));
+float2 sw = WP.xy - Southwest.xy;
+float drift = 980.0 * sin(sw.x / 11700.0) * cos(sw.y / 9900.0);
+float southwest = Southwest.w * smoothstep(550.0, 3400.0, WP.z + drift)
+                * (1.0 - smoothstep(Southwest.z * 0.88, Southwest.z, length(sw)));
+float cove = SouthwestCove.w * (1.0 - smoothstep(SouthwestCove.z * 0.68, SouthwestCove.z, distance(WP.xy, SouthwestCove.xy)));
+float snow = max(max(shore, highlands), max(southwest, cove)) * (1.0 - step(56000.0, WP.z));
 """
 
 SAMPLE_HLSL = """
@@ -127,8 +138,10 @@ def mask_inputs(mat, mpc, x, y):
     wp = node(mat, unreal.MaterialExpressionWorldPosition, x, y)
     region = node(mat, unreal.MaterialExpressionCollectionParameter, x, y + 120, collection=mpc, parameter_name="Region")
     shape = node(mat, unreal.MaterialExpressionCollectionParameter, x, y + 240, collection=mpc, parameter_name="Shape")
-    vn = node(mat, unreal.MaterialExpressionVertexNormalWS, x, y + 360)
-    return wp, region, shape, vn
+    sw = node(mat, unreal.MaterialExpressionCollectionParameter, x, y + 360, collection=mpc, parameter_name="Southwest")
+    cove = node(mat, unreal.MaterialExpressionCollectionParameter, x, y + 480, collection=mpc, parameter_name="SouthwestCove")
+    vn = node(mat, unreal.MaterialExpressionVertexNormalWS, x, y + 600)
+    return [("WP", wp), ("Region", region), ("Shape", shape), ("Southwest", sw), ("SouthwestCove", cove), ("VN", vn)]
 
 
 def connect_out(expr, output, prop):
@@ -140,7 +153,7 @@ def build_mpc():
     mpc = unreal.load_asset(path) if ASSETS.does_asset_exist(path) else \
         TOOLS.create_asset("MPC_SB_Snow", FOLDER, unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
     params = []
-    for name, value in (("Region", REGION), ("Shape", SHAPE)):
+    for name, value in (("Region", REGION), ("Shape", SHAPE), ("Southwest", (0, 0, 1, 0)), ("SouthwestCove", (0, 0, 1, 0))):
         p = unreal.CollectionVectorParameter()
         p.set_editor_property("parameter_name", name)
         p.set_editor_property("default_value", unreal.LinearColor(*value))
@@ -165,8 +178,7 @@ def build_ground(mpc):
     mat = new_asset("M_SB_SnowGround", unreal.Material, unreal.MaterialFactoryNew())
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
     mat.set_editor_property("opacity_mask_clip_value", 0.5)
-    wp, region, shape, vn = mask_inputs(mat, mpc, -1800, 0)
-    inputs = [("WP", wp), ("Region", region), ("Shape", shape), ("VN", vn)]
+    inputs = mask_inputs(mat, mpc, -1800, 0)
     y = 500
     for surface, key in zip(surfaces, keys):
         for kind in ("BC", "N", "ORD"):
@@ -225,9 +237,8 @@ return bc;
     connect_out(c, "AO", unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
     connect_out(c, "Opacity", unreal.MaterialProperty.MP_OPACITY_MASK)
     # Lift the layer off the grass terrain: deeper where the snow is full.
-    wp2, region2, shape2, vn2 = mask_inputs(mat, mpc, -1800, -700)
     lift = custom(mat, -900, -600, SNOW_MASK_HLSL + "return normalize(VN) * (2.5 + 7.0 * snow);",
-                  [("WP", wp2), ("Region", region2), ("Shape", shape2), ("VN", vn2)], out.CMOT_FLOAT3)
+                  mask_inputs(mat, mpc, -1800, -700), out.CMOT_FLOAT3)
     connect_out(lift, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
     MEL.layout_material_expressions(mat)
     MEL.recompile_material(mat)
@@ -239,8 +250,7 @@ def build_cap(mpc):
     mat = new_asset("M_SB_SnowCap", unreal.Material, unreal.MaterialFactoryNew())
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
     mat.set_editor_property("opacity_mask_clip_value", 0.5)
-    wp, region, shape, vn = mask_inputs(mat, mpc, -1800, 0)
-    inputs = [("WP", wp), ("Region", region), ("Shape", shape), ("VN", vn)]
+    inputs = mask_inputs(mat, mpc, -1800, 0)
     for i, kind in enumerate(("BC", "N", "ORD")):
         inputs.append((f"Snow{kind}", tex_object(mat, texture("T_SB_WindsweptSnow", kind), -1800, 500 + i * 130, normal=kind == "N")))
     code = SAMPLE_HLSL + SNOW_MASK_HLSL + """
@@ -262,9 +272,8 @@ return saturate(SB_S(SnowBC, uv).rgb * float3(1.0, 1.04, 1.12) + 0.04);
     connect_out(c, "Normal", unreal.MaterialProperty.MP_NORMAL)
     connect_out(c, "Roughness", unreal.MaterialProperty.MP_ROUGHNESS)
     connect_out(c, "Opacity", unreal.MaterialProperty.MP_OPACITY_MASK)
-    wp2, region2, shape2, vn2 = mask_inputs(mat, mpc, -1800, -700)
     lift = custom(mat, -900, -600, SNOW_MASK_HLSL + "float3 nW = normalize(VN); return nW * (1.5 + 3.0 * smoothstep(0.42, 0.8, nW.z) * snow);",
-                  [("WP", wp2), ("Region", region2), ("Shape", shape2), ("VN", vn2)], out.CMOT_FLOAT3)
+                  mask_inputs(mat, mpc, -1800, -700), out.CMOT_FLOAT3)
     connect_out(lift, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
     MEL.layout_material_expressions(mat)
     MEL.recompile_material(mat)

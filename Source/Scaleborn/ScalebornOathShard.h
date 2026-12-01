@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/SaveGame.h"
 #include "ScalebornInventory.h"
+#include "ScalebornHomestead.h"
 #include "ScalebornOathShard.generated.h"
 
 class AScalebornPlayerController;
@@ -32,10 +33,10 @@ class UScalebornOathProgress : public USaveGame
 	GENERATED_BODY()
 
 public:
-	UPROPERTY(SaveGame)
+	UPROPERTY(SaveGame, BlueprintReadWrite, Category = "Scaleborn|Save")
 	int32 CollectedMask = 0;
 
-	UPROPERTY(SaveGame)
+	UPROPERTY(SaveGame, BlueprintReadWrite, Category = "Scaleborn|Save")
 	TSet<FName> DefeatedGates;
 
 	UPROPERTY(SaveGame)
@@ -43,6 +44,27 @@ public:
 
 	UPROPERTY(SaveGame)
 	FScalebornInventorySave Inventory;
+
+	UPROPERTY(SaveGame)
+	TMap<FName, FVector> Discoveries;
+
+	UPROPERTY(SaveGame, BlueprintReadWrite, Category = "Scaleborn|Save")
+	TMap<FName, int32> ExpeditionSteps;
+
+	UPROPERTY(SaveGame)
+	int32 TradeCredits = 2;
+
+	UPROPERTY(SaveGame)
+	TMap<FName, FScalebornHomeSiteSave> Homestead;
+
+	UPROPERTY(SaveGame)
+	int32 CannabisPuffsRemaining = 0;
+
+	UPROPERTY(SaveGame)
+	bool bCannabisJointLit = false;
+
+	UPROPERTY(SaveGame)
+	bool bUseMannequinForNextJoint = false;
 };
 
 UCLASS()

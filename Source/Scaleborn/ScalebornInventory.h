@@ -14,12 +14,15 @@ struct FScalebornArmoryItem
 	const TCHAR* Name;
 	const TCHAR* Icon;
 	bool bStaff = false;
+	bool bSingleKatana = false;
 };
 
 namespace ScalebornArmory
 {
 	TConstArrayView<FScalebornArmoryItem> Items();
 	FName EquippedItem(EScalebornRiderWeapon Weapon, bool bDrawnKatana, bool bStaff);
+	const FScalebornArmoryItem* FindLoadout(FName Id);
+	FName InventoryItemForLoadout(FName Id);
 }
 
 USTRUCT()
@@ -57,6 +60,15 @@ struct FScalebornInventorySave
 
 	UPROPERTY(SaveGame)
 	FScalebornEquipmentSave Equipped;
+
+	UPROPERTY(SaveGame)
+	FName QuickSwapPrimary = TEXT("SingleKatana");
+
+	UPROPERTY(SaveGame)
+	FName QuickSwapSecondary = TEXT("Katana");
+
+	UPROPERTY(SaveGame)
+	bool bOathManuallyEquipped = false;
 };
 
 UCLASS()
@@ -73,6 +85,9 @@ public:
 	bool Owns(FName ItemId) const;
 	bool CollectMilk();
 	int32 CountMilk() const;
+	int32 AddHomeSupply(FName Id, int32 Count);
+	int32 CountHomeSupply(FName Id) const;
+	bool SpendHomeSupply(FName Id, int32 Count);
 
 private:
 	UItemData* GetNativeItem(const FPrimaryAssetId& Id);

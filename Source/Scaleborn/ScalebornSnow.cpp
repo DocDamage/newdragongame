@@ -73,6 +73,16 @@ namespace ScalebornSnow
 	{
 		return FVector2D(ScalebornWorldLayout::MoveLegacyPosition(TEXT("SoutheastCoast"), FVector(LegacyOrigin, 0)));
 	}
+
+	constexpr double SouthwestRadius = 177000.0;
+	constexpr double CoveRadius = 8650.0;
+	constexpr double SoutheastHighlandsRadius = 53000.0;
+	const FVector2D CoveOffset(-15733, 120896);
+
+	double SnowRadius(double Distance, double Radius, double Inner)
+	{
+		return 1.0 - FMath::SmoothStep(Radius * Inner, Radius, Distance);
+	}
 }
 
 void UScalebornSnowLibrary::ApplyWorldLayout(UWorld& World)
@@ -84,15 +94,23 @@ void UScalebornSnowLibrary::ApplyWorldLayout(UWorld& World)
 		const FVector2D Origin = LayoutOrigin(M.Origin);
 		UKismetMaterialLibrary::SetVectorParameterValue(&World, Collection, TEXT("Region"),
 			FLinearColor(Origin.X, Origin.Y, M.Dir.X, M.Dir.Y));
+		const FVector2D Southwest(ScalebornWorldLayout::RegionCenter(TEXT("SouthwestIsland")));
+		const FVector2D Cove = Southwest + CoveOffset;
+		UKismetMaterialLibrary::SetVectorParameterValue(&World, Collection, TEXT("Southwest"),
+			FLinearColor(Southwest.X, Southwest.Y, SouthwestRadius, 1));
+		UKismetMaterialLibrary::SetVectorParameterValue(&World, Collection, TEXT("SouthwestCove"),
+			FLinearColor(Cove.X, Cove.Y, CoveRadius, 1));
 	}
 }
 
 float UScalebornSnowLibrary::GetSnowAmount(const UObject* WorldContext, FVector Location)
 {
 	using namespace ScalebornSnow;
+	if (Location.Z > 56000.0) return 0.f;
 	const FMask& M = Mask();
 	const UWorld* World = WorldContext ? WorldContext->GetWorld() : nullptr;
-	const FVector2D Origin = World && World->GetMapName().EndsWith(TEXT("LV_PirateBeach")) ? LayoutOrigin(M.Origin) : M.Origin;
+	const bool bWorldLayout = World && World->GetMapName().EndsWith(TEXT("LV_PirateBeach"));
+	const FVector2D Origin = bWorldLayout ? LayoutOrigin(M.Origin) : M.Origin;
 	const FVector2D Local = FVector2D(Location) - Origin;
 	const double Along = FVector2D::DotProduct(Local, M.Dir);
 	const double Across = FVector2D::DotProduct(Local, FVector2D(-M.Dir.Y, M.Dir.X));
@@ -101,7 +119,20 @@ float UScalebornSnowLibrary::GetSnowAmount(const UObject* WorldContext, FVector 
 		+ 0.3 * FMath::Sin((Across + Along) / 1300.0));
 	const double Snow = FMath::SmoothStep<double>(M.Line - M.Width, M.Line + M.Width, Along + Noise);
 	const double Fade = 1.0 - FMath::SmoothStep<double>(M.Radius * 0.87, M.Radius, Local.Size());
-	return static_cast<float>(Snow * Fade);
+	const double Highlands = FMath::SmoothStep(2150.0, 5400.0, Location.Z + Noise * .25)
+		* SnowRadius(Local.Size(), SoutheastHighlandsRadius, .68);
+	const double SeaExposure = FMath::Lerp(.48, 1.0, FMath::SmoothStep(40.0, 1150.0, Location.Z));
+	double Amount = FMath::Max(Snow * Fade * SeaExposure, Highlands);
+	if (bWorldLayout)
+	{
+		const FVector2D Southwest(ScalebornWorldLayout::RegionCenter(TEXT("SouthwestIsland")));
+		const FVector2D SwLocal = FVector2D(Location) - Southwest;
+		const double Drift = 980.0 * FMath::Sin(SwLocal.X / 11700.0) * FMath::Cos(SwLocal.Y / 9900.0);
+		const double Elevation = FMath::SmoothStep(550.0, 3400.0, Location.Z + Drift);
+		Amount = FMath::Max(Amount, Elevation * SnowRadius(SwLocal.Size(), SouthwestRadius, .88));
+		Amount = FMath::Max(Amount, SnowRadius((SwLocal - CoveOffset).Size(), CoveRadius, .68));
+	}
+	return static_cast<float>(Amount);
 }
 
 UPhysicalMaterial* UScalebornSnowLibrary::GetSnowPhysMaterial()
@@ -307,44 +338,14 @@ void UScalebornSnowSubsystem::SnowLevelActors()
 {
 	using namespace ScalebornSnow;
 	UWorld* World = GetWorld();
-	// Find the Southeast Coast terrain once its level has streamed in; everything else snowed sits in that level.
-	UStaticMeshComponent* Terrain = nullptr;
-	for (TActorIterator<AActor> It(World); It; ++It)
-	{
-		if (It->ActorHasTag(SnowedTag))
-		{
-			continue;
-		}
-		TArray<UStaticMeshComponent*> Meshes;
-		It->GetComponents(Meshes);
-		const bool bReshapedCoast = It->ActorHasTag(TEXT("ScalebornReferenceTerrain")) && It->ActorHasTag(TEXT("MedievalKingdom"));
-		for (UStaticMeshComponent* Mesh : Meshes)
-		{
-			if (Mesh->GetStaticMesh() && (Mesh->GetStaticMesh()->GetFName() == TerrainMesh || bReshapedCoast)
-				&& !Mesh->ComponentHasTag(LayerTag))
-			{
-				Terrain = Mesh;
-				break;
-			}
-		}
-		if (Terrain)
-		{
-			break;
-		}
-	}
-	if (!Terrain)
-	{
-		return;
-	}
+	const bool bWorldLayout = World->GetMapName().EndsWith(TEXT("LV_PirateBeach"));
 	UMaterialInterface* Ground = LoadSnowAsset<UMaterialInterface>(TEXT("MI_SB_SnowGround"));
 	UMaterialInterface* Cap = LoadSnowAsset<UMaterialInterface>(TEXT("MI_SB_SnowCap"));
 	if (!Ground || !Cap)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("ScalebornSnow: snow materials missing (run Scripts/build_snow_materials.py)"));
-		Terrain->GetOwner()->Tags.AddUnique(SnowedTag);
 		return;
 	}
-	ULevel* Level = Terrain->GetOwner()->GetLevel();
 
 	auto AddLayer = [&](UStaticMeshComponent* Source, UMaterialInterface* Material)
 	{
@@ -368,26 +369,37 @@ void UScalebornSnowSubsystem::SnowLevelActors()
 		++SnowedMeshes;
 	};
 
-	// The terrain: a snow layer over it, and the snow physical material (the slide accepts it only where it snows).
-	AddLayer(Terrain, Ground);
-	Terrain->SetPhysMaterialOverride(UScalebornSnowLibrary::GetSnowPhysMaterial());
-	Terrain->GetOwner()->Tags.AddUnique(SnowedTag);
-	bTerrainSnowed = true;
-
-	// Snow caps on the opaque props, rocks, roads and roofs that stand in the snow.
-	for (AActor* Actor : Level->Actors)
+	for (TActorIterator<AActor> It(World); It; ++It)
 	{
-		if (!Actor || Actor->ActorHasTag(SnowedTag))
+		AActor* Actor = *It;
+		if (Actor->ActorHasTag(SnowedTag) || Actor->IsHidden()) continue;
+		const bool bReferenceTerrain = Actor->ActorHasTag(TEXT("ScalebornReferenceTerrain"));
+		const bool bSouthernTerrain = bReferenceTerrain && (Actor->ActorHasTag(TEXT("MedievalKingdom"))
+			|| Actor->ActorHasTag(TEXT("SouthwestIsland")));
+		if (bReferenceTerrain && !bSouthernTerrain) continue;
+
+		TInlineComponentArray<UStaticMeshComponent*> Meshes(Actor);
+		const auto IsTerrain = [bSouthernTerrain, bWorldLayout](const UStaticMeshComponent* Part)
 		{
-			continue;
-		}
+			return Part->GetStaticMesh() && (bSouthernTerrain
+				|| (!bWorldLayout && Part->GetStaticMesh()->GetFName() == TerrainMesh)
+				|| FName(TEXT("SM_SouthwestIsland")) == Part->GetStaticMesh()->GetFName());
+		};
+		const bool bTerrain = Meshes.ContainsByPredicate(IsTerrain);
 		Actor->Tags.AddUnique(SnowedTag);
-		TArray<UStaticMeshComponent*> Meshes;
-		Actor->GetComponents(Meshes);
+		if (!bTerrain && !Meshes.ContainsByPredicate([this](const UStaticMeshComponent* Part)
+			{ return UScalebornSnowLibrary::GetSnowAmount(this, Part->Bounds.Origin) >= .2f; })) continue;
 		for (UStaticMeshComponent* Mesh : Meshes)
 		{
 			if (!Mesh->GetStaticMesh() || Mesh->ComponentHasTag(LayerTag) || !Mesh->IsVisible() || Mesh->bHiddenInGame)
 			{
+				continue;
+			}
+			if (IsTerrain(Mesh))
+			{
+				AddLayer(Mesh, Ground);
+				Mesh->SetPhysMaterialOverride(UScalebornSnowLibrary::GetSnowPhysMaterial());
+				bTerrainSnowed = true;
 				continue;
 			}
 			const FBoxSphereBounds Bounds = Mesh->Bounds;
@@ -408,7 +420,6 @@ void UScalebornSnowSubsystem::SnowLevelActors()
 			}
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("ScalebornSnow: snowed the Southeast Coast (%d meshes)"), SnowedMeshes);
 }
 
 void UScalebornSnowSubsystem::UpdateSnowfall(APawn* Pawn)

@@ -11,6 +11,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
+#include "InputModifiers.h"
 #include "InputKeyEventArgs.h"
 #include "Misc/ConfigCacheIni.h"
 #include "ScalebornDragonActionComponent.h"
@@ -40,17 +41,19 @@ AScalebornPlayerController::AScalebornPlayerController()
 void AScalebornPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+	LoadGamepadSettings();
+	ApplyContexts(IsControllingDragon() ? DragonContexts : RiderContexts);
 	if (GConfig) GConfig->GetBool(TEXT("Scaleborn.Executions"), TEXT("bKillCamEnabled"), bKillCamEnabled, GGameUserSettingsIni);
 	if (IsLocalController() && GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 9.f, FColor::White,
 			TEXT("LMB Attack   V Kick   R Swords   2 Axe   3 Bow   4 Swap model   RMB Aim / guard   Q Dodge / cancel   E Mount   F Fish\n"
-			     "Gamepad   X / RT Attack   B Kick   RB Swords   D-pad Left Axe / Up Bow / Right Swap model / Down Fish\n"
-			     "LT Aim / guard   LB Dodge / cancel   Y Mount   A Jump / take off\n"
+			     "Gamepad   RT Attack   RB Heavy   LT Aim / guard   LB Swap / hold for weapon wheel\n"
+			     "A Jump / climb   B Dodge / drop   X Technique / reload   Y Interact   View Map\n"
 			     "Alt Heavy / charged bow   Ctrl Sneak   Shift Sprint   C Dive   G Ground cast   H Hover   T Sword throw\n"
 			     "X Grapple   B Recall   F5 Meditate   F6 Wait   F7 Quiet signal\n"
 			     "5 Air flourish   Shift+C Shield dive   6 Blade flourish   7 Bow balance   8 Salute   9 Celebrate\n"
-			     "Z / L3 Grab ledge or rope   A/D Shimmy   W / Space Climb   S / Q Drop from ledge\n"
+			     "Z Grab ledge or rope   A/D Shimmy   W / Space Climb   S / Q Drop from ledge\n"
 			     "W/S Pump rope swing   Space Jump off   Q Let go   Ctrl+E Grounded neck slide\n"
 			     "1 Spear / staff   0 Hammer   - Knife   = Greatsword   ] Sword and shield   L Torch\n"
 			     "Caps Lock Change spear grip   Hammer 4 selects move   Shift+4 changes hammer\n"
@@ -66,7 +69,7 @@ void AScalebornPlayerController::BeginPlay()
 			     "J Channel   K Ward dragon   N Distraction   P Plant / recall sword   Y Mark / strike   I Crew gesture   U Camp\n"
 			     "MMB Lock on   [ / ] Switch target   Hold M Psychokinesis   Tab Stats\n"
 			     "Dragon underwater   Tab Brake   Tab+A/D Pivot   Z Catch fish\n"
-			     "Jump off in flight   E / Y    Air roll   Q / LB    Flip   Space / A    Dive   C / R3"));
+			     "Jump off in flight   E / Y    Air roll   Q / B    Flip   Space / A    Dive   C"));
 	}
 }
 
@@ -96,19 +99,14 @@ void AScalebornPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &AScalebornPlayerController::TogglePauseMenu);
 	InputComponent->BindKey(EKeys::F4, IE_Pressed, this, &AScalebornPlayerController::TogglePauseMenu);
 	InputComponent->BindKey(EKeys::Gamepad_Special_Right, IE_Pressed, this, &AScalebornPlayerController::TogglePauseMenu);
-	for (const FKey Key : {EKeys::E, EKeys::Gamepad_FaceButton_Top})
-	{
-		InputComponent->BindKey(Key, IE_Released, this, &AScalebornPlayerController::CancelFabInteraction).bConsumeInput = false;
-	}
+	InputComponent->BindKey(EKeys::E, IE_Released, this, &AScalebornPlayerController::CancelFabInteraction).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::Insert, IE_Pressed, this, &AScalebornPlayerController::ToggleDynamicRope);
 	InputComponent->BindKey(EKeys::F2, IE_Pressed, this, &AScalebornPlayerController::ToggleRiderAnimationBrowser);
 	InputComponent->BindKey(EKeys::F3, IE_Pressed, this, &AScalebornPlayerController::ReplayRiderCatalogAnimation);
 	InputComponent->BindKey(EKeys::E, IE_Pressed, this, &AScalebornPlayerController::ToggleDragon);
-	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Top, IE_Pressed, this, &AScalebornPlayerController::ToggleDragon);
 	// Same keys as the dragon's IA_Jump. The pack's jump never reaches flight from the keyboard, so take-off
 	// (ground or water) is handled here; switching to flying straight away also cancels the pack's jump.
 	InputComponent->BindKey(EKeys::SpaceBar, IE_Pressed, this, &AScalebornPlayerController::OnJumpPressed);
-	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Bottom, IE_Pressed, this, &AScalebornPlayerController::OnJumpPressed);
 	InputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &AScalebornPlayerController::OnRiderAttack).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::V, IE_Pressed, this, &AScalebornPlayerController::OnRiderKick).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::R, IE_Pressed, this, &AScalebornPlayerController::OnRiderToggleBlades).bConsumeInput = false;
@@ -120,19 +118,7 @@ void AScalebornPlayerController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::RightMouseButton, IE_Released, this, &AScalebornPlayerController::OnRiderGuardReleased).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::Q, IE_Pressed, this, &AScalebornPlayerController::OnRiderEvade).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::C, IE_Pressed, this, &AScalebornPlayerController::OnRiderDive).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_RightThumbstick, IE_Pressed, this, &AScalebornPlayerController::OnRiderDive).bConsumeInput = false;
 	InputComponent->BindKey(EKeys::F, IE_Pressed, this, &AScalebornPlayerController::OnRiderFish).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_RightTrigger, IE_Pressed, this, &AScalebornPlayerController::OnRiderAttack).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Left, IE_Pressed, this, &AScalebornPlayerController::OnRiderAttack).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Right, IE_Pressed, this, &AScalebornPlayerController::OnRiderKick).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_RightShoulder, IE_Pressed, this, &AScalebornPlayerController::OnRiderToggleBlades).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_LeftTrigger, IE_Pressed, this, &AScalebornPlayerController::OnRiderGuardPressed).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_LeftTrigger, IE_Released, this, &AScalebornPlayerController::OnRiderGuardReleased).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_LeftShoulder, IE_Pressed, this, &AScalebornPlayerController::OnRiderEvade).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_DPad_Down, IE_Pressed, this, &AScalebornPlayerController::OnRiderFish).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_DPad_Left, IE_Pressed, this, &AScalebornPlayerController::OnRiderToggleAxe).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_DPad_Up, IE_Pressed, this, &AScalebornPlayerController::OnRiderToggleBow).bConsumeInput = false;
-	InputComponent->BindKey(EKeys::Gamepad_DPad_Right, IE_Pressed, this, &AScalebornPlayerController::OnRiderCycleWeaponModel).bConsumeInput = false;
 
 	const auto BindHeld = [this](FKey Key, auto Callback, bool bBindRelease)
 	{
@@ -166,7 +152,11 @@ void AScalebornPlayerController::SetupInputComponent()
 	BindHeld(EKeys::RightBracket, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::SwordShield); }, false);
 	BindHeld(EKeys::L, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::Torch); }, false);
 	BindHeld(EKeys::Slash, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleStaff(); }, false);
-	BindHeld(EKeys::O, [](UScalebornRiderActionComponent& Actions, bool) { Actions.ToggleWeapon(EScalebornRiderWeapon::ShatteredOath); }, false);
+	BindHeld(EKeys::O, [](UScalebornRiderActionComponent& Actions, bool)
+	{
+		if (Actions.GetEquippedWeapon() == EScalebornRiderWeapon::ShatteredOath) Actions.ToggleWeapon(EScalebornRiderWeapon::ShatteredOath);
+		else if (Actions.CanUseFabEquipment()) Actions.EquipLoadout(TEXT("ShatteredOath"), true);
+	}, false);
 	BindHeld(EKeys::Comma, [this](UScalebornRiderActionComponent& Actions, bool)
 	{
 		const bool bPair = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
@@ -209,7 +199,6 @@ void AScalebornPlayerController::SetupInputComponent()
 		if (IsInputKeyDown(EKeys::LeftControl) && Actions.TryClimbDown()) return;
 		Traverse(Actions, bHeld);
 	}, false);
-	BindHeld(EKeys::Gamepad_LeftThumbstick, Traverse, false);
 	const auto BindTechnique = [&BindHeld](FKey Key, EScalebornRiderTechnique Technique, bool bBindRelease = false)
 	{
 		BindHeld(Key, [Technique](UScalebornRiderActionComponent& Actions, bool bPressed)
@@ -291,6 +280,9 @@ FVector2D AScalebornPlayerController::GetRiderMovementInput() const
 
 void AScalebornPlayerController::OnPossess(APawn* InPawn)
 {
+	ResetGamepadHolds();
+	PendingDragonControls.Reset();
+	bSaddleCombat = bDragonStalking = false;
 	CloseRiderAnimationBrowser();
 	ClearFabRiderInput();
 	Super::OnPossess(InPawn);
@@ -344,11 +336,41 @@ void AScalebornPlayerController::ApplyContexts(const TArray<TSoftObjectPtr<UInpu
 			if (UInputMappingContext* Loaded = Context.Get()) Input->RemoveMappingContext(Loaded);
 		}
 	}
+	for (UInputMappingContext* Previous : ActiveGameplayContexts) Input->RemoveMappingContext(Previous);
+	ActiveGameplayContexts.Reset();
 	for (const TSoftObjectPtr<UInputMappingContext>& Ctx : Contexts)
 	{
 		if (UInputMappingContext* Loaded = Ctx.LoadSynchronous())
 		{
-			Input->AddMappingContext(Loaded, 0);
+			auto* Gameplay = DuplicateObject<UInputMappingContext>(Loaded, this);
+			TArray<FEnhancedActionKeyMapping> Mappings = Gameplay->GetMappings();
+			for (const FEnhancedActionKeyMapping& Mapping : Mappings)
+			{
+				const FKey Key = Mapping.Key;
+				if (Key.IsGamepadKey() && (!Key.IsAnalog() || Key == EKeys::Gamepad_LeftTriggerAxis || Key == EKeys::Gamepad_RightTriggerAxis))
+				{
+					Gameplay->UnmapKey(Mapping.Action, Key);
+				}
+			}
+			for (int32 Index = 0; Index < Gameplay->GetMappings().Num(); ++Index)
+			{
+				auto& Mapping = Gameplay->GetMapping(Index);
+				const FKey Key = Mapping.Key;
+				if (!Key.IsGamepadKey() || !Key.IsAnalog()) continue;
+				Mapping.Modifiers.RemoveAll([](const UInputModifier* Modifier) { return Modifier && Modifier->IsA<UInputModifierDeadZone>(); });
+				auto* DeadZone = NewObject<UInputModifierDeadZone>(Gameplay);
+				DeadZone->LowerThreshold = GamepadDeadZone;
+				Mapping.Modifiers.Insert(DeadZone, 0);
+				if (Key == EKeys::Gamepad_Right2D || Key == EKeys::Gamepad_RightX || Key == EKeys::Gamepad_RightY)
+				{
+					const float Pitch = bInvertGamepadLook ? -GamepadLookSensitivity : GamepadLookSensitivity;
+					auto* LookScale = NewObject<UInputModifierScalar>(Gameplay);
+					LookScale->Scalar = Key == EKeys::Gamepad_RightY ? FVector(Pitch) : FVector(GamepadLookSensitivity, Pitch, 1.f);
+					Mapping.Modifiers.Insert(LookScale, 1);
+				}
+			}
+			ActiveGameplayContexts.Add(Gameplay);
+			Input->AddMappingContext(Gameplay, 0);
 		}
 	}
 }
@@ -411,8 +433,12 @@ void AScalebornPlayerController::ToggleDragon()
 	}
 
 	const bool bDismount = IsControllingDragon();
-	if (!bDismount && Actions && Actions->TryWorldInteraction()) return;
 	APawn* Next = bDismount ? Rider.Get() : FindDragonNear(Current);
+	if (!bDismount && Actions)
+	{
+		if (Next && Actions->IsSmokingCannabis()) Actions->StowCannabis(true);
+		else if (Actions->TryWorldInteraction()) return;
+	}
 	ACharacter* Dragon = Cast<ACharacter>(bDismount ? Current : Next);
 	if (!Dragon)
 	{
@@ -515,6 +541,7 @@ void AScalebornPlayerController::FinishRideSwitch(APawn* NewPawn, ACharacter* De
 	SetIgnoreMoveInput(false);
 	if (bCompleted && IsValid(NewPawn))
 	{
+		if (auto* DragonActions = EnsureDragonActions(NewPawn)) DragonActions->OnRiderMounted();
 		SetControlRotation(NewPawn->GetActorRotation());
 		SwitchTo(NewPawn);
 		if (ACharacter* RiderCharacter = Cast<ACharacter>(NewPawn); RiderCharacter && DepartedDragon)
@@ -615,7 +642,15 @@ FString AScalebornPlayerController::GetWeaponPackPrompt() const
 	{
 		return FString();
 	}
+	const FName Primary = GetQuickSwapSlot(0);
+	const FName Secondary = GetQuickSwapSlot(1);
+	const FName Next = Actions->GetCurrentLoadout() == Primary || Primary.IsNone() ? Secondary : Primary;
 	const FString Ammo = Actions->GetFirearmAmmoPrompt();
+	if (Actions->CanComboToQuickSwap(Next))
+	{
+		const FString Combo = GamepadButtonLabel(EKeys::Gamepad_LeftShoulder) + TEXT("  Quick-swap combo");
+		return Ammo.IsEmpty() ? Combo : Ammo + TEXT("   ") + Combo;
+	}
 	if (!Ammo.IsEmpty()) return Ammo;
 	const FString Mixamo = Actions->GetMixamoPrompt();
 	return Mixamo.IsEmpty() ? Actions->GetWeaponPackPrompt() : Mixamo;
@@ -625,8 +660,31 @@ FString AScalebornPlayerController::GetTraversalPrompt() const
 {
 	const UScalebornRiderActionComponent* Actions = GetRiderActions();
 	if (!Actions) return FString();
+	const FString InteractButton = GamepadButtonLabel(EKeys::Gamepad_FaceButton_Top);
+	if (IsControllingDragon()) return FString::Printf(TEXT("E / %s Dismount"), *InteractButton);
+	if (Actions->IsSmokingCannabis() && FindDragonNear(GetPawn()))
+		return FString::Printf(TEXT("E / %s Put away joint and mount"), *InteractButton);
 	const FString Interaction = Actions->GetWorldInteractionPrompt();
-	return Interaction.IsEmpty() ? Actions->GetTraversalPrompt() : Interaction;
+	FString Prompt = Interaction.IsEmpty() ? Actions->GetTraversalPrompt() : Interaction;
+	if (Prompt.IsEmpty() && Actions->CanUseFabEquipment())
+	{
+		if (FindDragonNear(GetPawn())) Prompt = TEXT("E / Y Mount");
+		else if (GetWorld())
+		{
+			const double Now = GetWorld()->GetTimeSeconds();
+			if (Now >= NextFishingPromptProbe)
+			{
+				NextFishingPromptProbe = Now + .30;
+				bFishingPromptAvailable = Actions->CanStartFishing();
+			}
+			if (bFishingPromptAvailable) Prompt = TEXT("F / Y Fish");
+		}
+	}
+	if (Actions->GetFishingPhase() == EScalebornFishingPhase::Bite) Prompt = TEXT("F / Y Reel in");
+	Prompt.ReplaceInline(TEXT("E / Y"), *(TEXT("E / ") + InteractButton));
+	Prompt.ReplaceInline(TEXT("F / Y"), *(TEXT("F / ") + InteractButton));
+	Prompt.ReplaceInline(TEXT("Q / B"), *(TEXT("Q / ") + GamepadButtonLabel(EKeys::Gamepad_FaceButton_Right)));
+	return Prompt;
 }
 
 void AScalebornPlayerController::OnRiderCycleWeaponModel()
@@ -661,6 +719,7 @@ void AScalebornPlayerController::OnRiderEvade()
 	}
 	if (UScalebornRiderActionComponent* Actions = GetRiderActions())
 	{
+		if (Actions->StowCannabis()) return;
 		const bool bKeyboard = WasInputKeyJustPressed(EKeys::Q);
 		const bool bSideSkip = bKeyboard && (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl));
 		const bool bAcrobatics = bKeyboard && IsInputKeyDown(EKeys::LeftShift) && !bSideSkip;

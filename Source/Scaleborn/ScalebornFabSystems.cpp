@@ -18,6 +18,7 @@
 #include "ScalebornFabWeaponWheel.h"
 #include "ScalebornInventory.h"
 #include "ScalebornPopulationCharacter.h"
+#include "ScalebornResidentDialogue.h"
 #include "ScalebornRiderActionComponent.h"
 #include "ScalebornWorldMap.h"
 #include "ScreenSpaceIndicatorWidget.h"
@@ -173,7 +174,7 @@ bool AScalebornPlayerController::OpenResidentDialogue(const AScalebornPopulation
 	const FString Greeting = Resident.GetResidentGreeting();
 	if (Greeting.IsEmpty() || !IsLocalController() || GetPawn() != Rider.Get() || !GetWorld()->IsGameWorld()) return false;
 	if (ResidentDialogue && ResidentDialogue->IsInViewport()) return true;
-	ResidentDialogue = CreateWidget<UCometforgeDialogueWidget>(this, UCometforgeDialogueWidget::StaticClass());
+	ResidentDialogue = CreateWidget<UScalebornResidentDialogue>(this, UScalebornResidentDialogue::StaticClass());
 	if (!ResidentDialogue) return false;
 	const FString Region = Resident.GetPopulationRegion().ToString();
 	ResidentDialogue->NpcId = Region + TEXT("/") + Resident.GetPopulationId().ToString();

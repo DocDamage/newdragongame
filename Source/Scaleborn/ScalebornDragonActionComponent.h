@@ -60,6 +60,7 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Dragon|Health")
 	float GetHealth() const { return Health; }
+	bool RestAtWateringTrough();
 
 	void ApplyRiderWard(float Duration);
 
@@ -75,6 +76,7 @@ public:
 
 	// --- called by the controller / flight code
 	void OnRiderMounting(bool bFromLeft);
+	void OnRiderMounted();
 	void OnRiderDismounting(bool bLeftSide, bool bInAir);
 	void OnTalonsReleased(bool bThrow);
 	bool AtDropEdge() const;

@@ -1,5 +1,8 @@
 #include "ScalebornWorldBoss.h"
 
+#include "Misc/ScopeExit.h"
+#include "ScalebornNpcSmokingComponent.h"
+
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Components/CapsuleComponent.h"
@@ -309,6 +312,7 @@ namespace
 
 AScalebornWorldBoss::AScalebornWorldBoss()
 {
+	AmbientSmoking = CreateDefaultSubobject<UScalebornNpcSmokingComponent>(TEXT("AmbientSmoking"));
 	PrimaryActorTick.bCanEverTick = true;
 	Tags.Add(TEXT("ScalebornDamageable"));
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
@@ -403,7 +407,7 @@ FName AScalebornWorldBoss::GetActiveBossClip() const
 
 FString AScalebornWorldBoss::GetBossName() const
 {
-	return Profile(Kind).Name;
+	return DisplayName.IsEmpty() ? FString(Profile(Kind).Name) : DisplayName;
 }
 
 FString AScalebornWorldBoss::GetAttackName() const
@@ -467,6 +471,7 @@ bool AScalebornWorldBoss::HasClip(EAction Clip) const
 
 void AScalebornWorldBoss::Play(EAction Next)
 {
+	if (Next != EAction::Idle) AmbientSmoking->Stop();
 	Action = Next;
 	Age = 0.f;
 	UAnimSequence* Clip = Clips[static_cast<int32>(Next)];
@@ -808,7 +813,28 @@ bool AScalebornWorldBoss::TryCombatFootwork(const ACharacter& Target)
 void AScalebornWorldBoss::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	bool bTargetInsideArena = false;
+	ON_SCOPE_EXIT
+	{
+		AmbientSmoking->Update(DeltaSeconds, Health > 0.f && !bRouteDormant && !bTargetInsideArena && !bEngaged && Action == EAction::Idle);
+	};
 	if (Health <= 0.f) return;
+	APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	const auto* ScarlettController = Cast<AScalebornPlayerController>(Player);
+	const bool bRouteBlocked = ScarlettController && !ScarlettController->IsOathRouteUnlocked(DefeatId);
+	if (bRouteBlocked != bRouteDormant)
+	{
+		bRouteDormant = bRouteBlocked;
+		SetActorHiddenInGame(bRouteBlocked);
+		SetActorEnableCollision(!bRouteBlocked);
+	}
+	if (bRouteBlocked)
+	{
+		GetCharacterMovement()->StopMovementImmediately();
+		ClearStrike();
+		bEngaged = false;
+		return;
+	}
 	Age += DeltaSeconds;
 	AttackDelay -= DeltaSeconds;
 	StaggerDelay -= DeltaSeconds;
@@ -819,7 +845,6 @@ void AScalebornWorldBoss::Tick(float DeltaSeconds)
 	AerialCooldown -= DeltaSeconds;
 	TauntCooldown -= DeltaSeconds;
 	const FBossProfile& Boss = Profile(Kind);
-	APlayerController* Player = GetWorld()->GetFirstPlayerController();
 	ACharacter* Target = Player ? Cast<ACharacter>(Player->GetPawn()) : nullptr;
 	const UScalebornRiderActionComponent* Rider = Target ? Target->FindComponentByClass<UScalebornRiderActionComponent>() : nullptr;
 	const UScalebornDragonActionComponent* Dragon = Target ? Target->FindComponentByClass<UScalebornDragonActionComponent>() : nullptr;
@@ -827,6 +852,7 @@ void AScalebornWorldBoss::Tick(float DeltaSeconds)
 	const FVector ToTarget = bActiveTarget ? Target->GetActorLocation() - GetActorLocation() : FVector::ZeroVector;
 	const bool bInsideArena = bActiveTarget && ToTarget.SizeSquared() < FMath::Square(Boss.Aggro)
 		&& FVector::DistSquared2D(Home, Target->GetActorLocation()) < FMath::Square(Boss.Aggro * 1.20f);
+	bTargetInsideArena = bInsideArena;
 	if (SequenceStep(Action))
 	{
 		// The leash limits pursuit. A committed attack resolves against its marked area.
@@ -1133,7 +1159,7 @@ void AScalebornWorldBoss::Tick(float DeltaSeconds)
 float AScalebornWorldBoss::TakeDamage(float Damage, const FDamageEvent& Event, AController* DamageInstigator, AActor* Causer)
 {
 	auto* Player = Cast<AScalebornPlayerController>(GetWorld()->GetFirstPlayerController());
-	if (!Player || Health <= 0.f || Damage <= 0.f || DamageInstigator != Player) return 0.f;
+	if (!Player || !Player->IsOathRouteUnlocked(DefeatId) || Health <= 0.f || Damage <= 0.f || DamageInstigator != Player) return 0.f;
 	const bool bGuardBreak = Event.DamageTypeClass && Event.DamageTypeClass->IsChildOf(UScalebornGuardBreakDamage::StaticClass());
 	float Taken = Super::TakeDamage(Damage, Event, DamageInstigator, Causer);
 	if (Taken <= 0.f) return 0.f;

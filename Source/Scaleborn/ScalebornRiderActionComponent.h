@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "ScalebornExecutionTypes.h"
+#include "ScalebornSmoking.h"
 #include "ScalebornRiderActionComponent.generated.h"
 
 class ACharacter;
@@ -10,6 +11,7 @@ class AController;
 class APlayerController;
 class AScalebornBeachSentry;
 class AScalebornSwingRope;
+class UAnimSequence;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class UDamageType;
@@ -89,10 +91,23 @@ public:
 	void Attack(bool bKick, const FVector2D& Stick);
 	void ToggleBlades();
 	bool CanUseFabEquipment() const;
+	bool StartSmokingCannabis(bool bMannequin, bool bLight);
+	bool StowCannabis(bool bImmediate = false);
+	bool IsSmokingCannabis() const;
+	UFUNCTION(BlueprintPure, Category = "Scarlett|Homestead")
+	FName GetSmokingAnimation() const;
 	FScalebornEquipmentSave CaptureEquipment() const;
 	void RestoreEquipment(const FScalebornEquipmentSave& Saved);
 	FSimpleMulticastDelegate OnEquipmentChanged;
 	bool SelectFabEquipment(EScalebornRiderWeapon Weapon, bool bDrawKatana, bool bStaff);
+	bool EquipLoadout(FName Loadout, bool bManualEquip = false);
+	void QuickSwapLoadout(FName Primary, FName Secondary);
+	bool CanUseSaddleEquipment() const;
+	APlayerController* GetRiderCombatController() const;
+	UFUNCTION(BlueprintPure, Category = "Scarlett|Combat")
+	FName GetCurrentLoadout() const;
+	UFUNCTION(BlueprintPure, Category = "Scarlett|Combat")
+	bool CanComboToQuickSwap(FName Next) const;
 	bool IsStaffEquipped() const { return EquippedWeapon == EScalebornRiderWeapon::Polearm && PolearmModel >= 2; }
 	bool CanUseWorldInteractable(const AScalebornRiderInteractable& Target) const;
 	bool UseWorldInteractable(AScalebornRiderInteractable& Target);
@@ -211,6 +226,7 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Fishing")
 	EScalebornFishingPhase GetFishingPhase() const { return FishingPhase; }
+	bool CanStartFishing() const;
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Fishing")
 	int32 GetFishCaught() const { return FishCaught; }
@@ -240,6 +256,32 @@ private:
 	enum class EComboWeapon : uint8 { Unarmed, Blades, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, ShatteredOath };
 	enum class EBackJogPhase : uint8 { None, Start, Loop, Stop, Pivot, ToForward, FromForward };
 	enum class ECrawlPhase : uint8 { None, Entering, Idle, Start, Loop, Stop, Exiting };
+	using ESmokingStage = ScalebornSmoking::EStage;
+
+	void SetSmokingStage(ESmokingStage Stage);
+	void TickSmoking(float DeltaTime);
+	void ApplySmokingPose();
+	void SpawnCannabisSmoke();
+	FString GetSmokingPrompt() const;
+	struct FSmokingBone
+	{
+		int32 MeshIndex;
+		int32 SkeletonIndex;
+	};
+	TArray<FSmokingBone> SmokingBones;
+	FDelegateHandle SmokingPoseHandle;
+	ESmokingStage SmokingStage = ESmokingStage::None;
+	ESmokingStage PriorSmokingStage = ESmokingStage::None;
+	float SmokingElapsed = 0.f;
+	float PriorSmokingTime = 0.f;
+	bool bSmokingNeedsLight = false;
+	bool bSmokingCuePlayed = false;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UAnimSequence>> SmokingClips;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> SmokingJoint;
 
 	struct FAttackRequest
 	{
@@ -288,6 +330,7 @@ private:
 	bool QueueWeaponCombo(EComboWeapon Weapon);
 	bool UseBufferedCombatInput(bool bContinue);
 	bool BeginWeaponCombo(EComboWeapon Weapon);
+	bool UsePendingQuickSwap();
 	bool BeginEvade(const FVector& Input);
 	bool BeginAcrobaticEvade(const FVector2D& Stick, bool bAcrobatics, bool bSideSkip);
 	bool BeginUnarmedStyleEvade(const FVector2D& Stick, bool bAcrobatics, bool bSideSkip);
@@ -739,6 +782,8 @@ private:
 	bool bBladeDetached = false;
 	TOptional<FAttackRequest> QueuedAttack;
 	TOptional<EComboWeapon> QueuedWeapon;
+	FName PendingQuickSwap;
+	bool bQuickSwapFollowUp = false;
 	TOptional<FVector> QueuedEvade;
 	const FScalebornCombatMove* ActiveMove = nullptr;
 	FVector FishingSpot = FVector::ZeroVector;

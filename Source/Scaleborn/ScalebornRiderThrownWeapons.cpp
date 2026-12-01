@@ -53,6 +53,7 @@ void UScalebornRiderActionComponent::TickShurikenThrow(float Progress)
 			}
 		}
 	}
+	if (bImpactApplied && Progress >= .66f && UsePendingQuickSwap()) return;
 	if (Progress >= 1.f || (bImpactApplied && Animation->GetActiveRiderAnimation() != ActionClip))
 	{
 		CombatAction = ECombatAction::None;
