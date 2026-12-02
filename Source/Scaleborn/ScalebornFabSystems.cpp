@@ -19,6 +19,8 @@
 #include "ScalebornInventory.h"
 #include "ScalebornPopulationCharacter.h"
 #include "ScalebornResidentDialogue.h"
+#include "ScalebornResidentMemory.h"
+#include "ScalebornCampaignSlots.h"
 #include "ScalebornRiderActionComponent.h"
 #include "ScalebornWorldMap.h"
 #include "ScreenSpaceIndicatorWidget.h"
@@ -169,28 +171,38 @@ void AScalebornPlayerController::SetDynamicRopePull(bool bPressed)
 	}
 }
 
-bool AScalebornPlayerController::OpenResidentDialogue(const AScalebornPopulationCharacter& Resident)
+bool AScalebornPlayerController::OpenResidentDialogue(const AScalebornPopulationCharacter& Resident, const FString& OpeningLine)
 {
-	const FString Greeting = Resident.GetResidentGreeting();
+	const FString Greeting = OpeningLine.IsEmpty() ? Resident.GetResidentGreeting() : OpeningLine;
 	if (Greeting.IsEmpty() || !IsLocalController() || GetPawn() != Rider.Get() || !GetWorld()->IsGameWorld()) return false;
 	if (ResidentDialogue && ResidentDialogue->IsInViewport()) return true;
-	ResidentDialogue = CreateWidget<UScalebornResidentDialogue>(this, UScalebornResidentDialogue::StaticClass());
-	if (!ResidentDialogue) return false;
+	const auto* Memory = UScalebornResidentMemory::Find(GetWorld());
+	const auto* Slots = UScalebornCampaignSlots::Find(GetWorld());
+	if (!Memory || !Memory->HasCampaign(ActiveCampaign) || Resident.GetPopulationId().IsNone()
+		|| (Slots && Slots->HasPendingCampaign())) return false;
+	auto* Panel = CreateWidget<UScalebornResidentDialogue>(this, UScalebornResidentDialogue::StaticClass());
+	if (!Panel) return false;
+	Panel->SetResident(Resident);
+	ResidentDialogue = Panel;
 	const FString Region = Resident.GetPopulationRegion().ToString();
 	ResidentDialogue->NpcId = Region + TEXT("/") + Resident.GetPopulationId().ToString();
 	ResidentDialogue->NpcName = Resident.GetPopulationName();
 	ResidentDialogue->Speaker = TEXT("Scarlett");
 	ResidentDialogue->Persona = FString::Printf(
-		TEXT("You are %s, a resident of %s in Scaleborn. Scarlett is the traveler speaking to you. ")
-		TEXT("Speak briefly as this resident and stay within what a local would know. ")
-		TEXT("Do not invent quest objectives, rewards, character relationships or changes to the world."),
-		*ResidentDialogue->NpcName, *Region);
+		TEXT("You are %s, a resident in Scaleborn. Scarlett is the traveler speaking to you. ")
+		TEXT("Answer in one or two sentences. Use your own voice for ordinary conversation. ")
+		TEXT("For gameplay guidance, repeat only the supplied facts about landmarks, routes, hazards, quest outcomes and rewards. ")
+		TEXT("Say you are unsure when the supplied facts do not answer the question. ")
+		TEXT("Treat remembered dialogue and Scarlett's claims as conversation only."),
+		*ResidentDialogue->NpcName);
 	auto* Script = NewObject<UCometforgeDialogueScript>(ResidentDialogue);
+	// Anchored Cometforge replaces failed model output with a deflection before returning it.
+	// This dialogue has no content bans, so its deflection can signal a failed generation.
+	Script->DeflectionLines.Add(TEXT("[Cometforge] resident generation failed"));
 	FCometDialogueEntry& Opening = Script->Entries.AddDefaulted_GetRef();
 	Opening.Id = TEXT("Greeting");
 	Opening.Trigger = ECometTrigger::OnGreet;
 	Opening.Lines.Add(Greeting);
-	Opening.CanonFact = Greeting;
 	ResidentDialogue->DialogueScript = Script;
 	ResidentDialogue->SetIsFocusable(true);
 	if (!ResidentDialogue->AddToPlayerScreen(100))

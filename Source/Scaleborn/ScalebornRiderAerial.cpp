@@ -124,6 +124,11 @@ void AScalebornPlayerController::KnockRiderOff(ACharacter& Dragon, const FVector
 	UScalebornRiderAnimationComponent* Animation = GetRiderAnimation();
 	ACharacter* RiderCharacter = Cast<ACharacter>(Rider);
 	const UScalebornRiderActionComponent* RiderActions = GetRiderActions();
+	if (GetPawn() == &Dragon && bSwitchingRide && Animation)
+	{
+		const auto* DragonActions = Dragon.FindComponentByClass<UScalebornDragonActionComponent>();
+		if (DragonActions && DragonActions->IsDowned()) Animation->InterruptRideForDefeat();
+	}
 	if (GetPawn() != &Dragon || bSwitchingRide || !RiderCharacter || (RiderActions && RiderActions->IsDefeated())
 		|| !Animation || !Animation->ReleaseFromSaddle())
 	{

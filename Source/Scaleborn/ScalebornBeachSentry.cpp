@@ -10,6 +10,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DamageEvents.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -19,6 +20,7 @@
 #include "ScalebornArrow.h"
 #include "ScalebornFabGameplay.h"
 #include "ScalebornGuardBreakDamage.h"
+#include "ScalebornHitReaction.h"
 #include "ScalebornRiderActionComponent.h"
 #include "ScalebornRiderAnimationComponent.h"
 #include "ScalebornPlayerController.h"
@@ -772,9 +774,29 @@ float AScalebornBeachSentry::TakeDamage(float Damage, const FDamageEvent& Event,
 			GuardCooldown = 5.f;
 		}
 		ChangeState(EState::React);
-		Play(bFromSide ? (Side < 0.0 ? TEXT("SentryHitLeft") : TEXT("SentryHitRight"))
-			: (bFromFront ? TEXT("SentryHitFront") : TEXT("SentryHitBack")), false, 1.25f);
-		if (ActiveClip.IsNone()) Play(bFromFront ? TEXT("SentryHitFront") : TEXT("SentryHitBack"), false, 1.25f);
+		using namespace ScalebornHitReaction;
+		const FVector ImpactDirection = ScalebornHitReaction::Incoming(*this, Source, Event);
+		const double ImpactFront = FVector::DotProduct(ImpactDirection, GetActorForwardVector());
+		const EKind Direction = Directional(ImpactFront,
+			FVector::DotProduct(ImpactDirection, GetActorRightVector()));
+		const EKind Kind = Select(Direction, Taken, Event);
+		const TCHAR* Name = ClipNames[static_cast<int32>(Kind)];
+		const FString Path = FString::Printf(TEXT("/Game/Scaleborn/World/Population/Sentry/%s.%s"), Name, Name);
+		const USkeletalMesh* Body = GetMesh()->GetSkeletalMeshAsset();
+		if (UAnimSequence* Sequence = Kind != EKind::Front || ImpactFront >= 0.0
+			? LoadObject<UAnimSequence>(nullptr, *Path, nullptr, LOAD_Quiet | LOAD_NoWarn) : nullptr;
+			Sequence && Body && Sequence->GetSkeleton() == Body->GetSkeleton())
+		{
+			GetMesh()->PlayAnimation(Sequence, false);
+			GetMesh()->SetPlayRate(1.f);
+			ActiveClip = Sequence->GetFName();
+			ClipTime = Sequence->GetPlayLength();
+			return Taken;
+		}
+		const TCHAR* FacingClip = ImpactFront >= 0.0 ? TEXT("SentryHitFront") : TEXT("SentryHitBack");
+		Play(Direction == EKind::Left ? TEXT("SentryHitLeft")
+			: Direction == EKind::Right ? TEXT("SentryHitRight") : FacingClip, false, 1.25f);
+		if (ActiveClip.IsNone()) Play(FacingClip, false, 1.25f);
 	}
 	return Taken;
 }

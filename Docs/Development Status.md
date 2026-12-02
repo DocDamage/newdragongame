@@ -2,6 +2,8 @@
 
 The [README](../README.md) is the player guide and setup reference. This page records what is in the game, what has been exercised in Unreal Engine 5.9, and what remains. The project’s maps, vendor content, and generated assets depend on the local content snapshot.
 
+The [implementation checkpoint](Implementation%20Checkpoint.md) records completed work and the remaining acceptance gates across all four plans. The [master fix issue register](Master%20Fix%20Status.md) tracks individual repairs. See the [progress snapshot policy](Progress%20Snapshot.md) for save ownership and migration, and [ground locomotion dependencies](Locomotion/Dependencies.md) for the flagged animation pilot.
+
 ## Implemented gameplay
 
 | Area | Work in the game |
@@ -22,7 +24,7 @@ Scarlett’s twin handguns include independent rounds, alternating shots, reload
 
 ## Existing verification
 
-These are results from saved local runs. `Saved/` is generated on each machine. The linked scripts can recreate the relevant scenarios.
+These historical local runs used earlier project states. `Saved/` is generated on each machine. The linked scripts can recreate the relevant scenarios.
 
 | Area | Evidence and coverage |
 | --- | --- |

@@ -236,7 +236,8 @@ def run():
             assert support_max <= height * .002, f"Support hand moved {support_max:.2f} cm relative to the grip"
         unreal.GameplayStatics.apply_damage(enemy, 5, pc, rider, unreal.DamageType)
         reaction = str(enemy.get_population_clip())
-        assert reaction.startswith("A_GatherReact"), reaction
+        expected_reaction = "A_GatherReact" if "Hellhound" in name else "A_SuppliedHit"
+        assert reaction.startswith(expected_reaction), reaction
         unreal.GameplayStatics.apply_damage(enemy, 2000, pc, rider, unreal.DamageType)
         defeated = str(enemy.get_population_clip())
         assert enemy.get_population_health() == 0 and defeated in ("A_GatherFall", "A_GatherFallBack"), defeated

@@ -1,8 +1,13 @@
 #include "ScalebornRiderAnimationComponent.h"
+#include "ScalebornGroundMotion.h"
 
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "TwoBoneIK.h"
 
 namespace
@@ -167,10 +172,45 @@ bool UScalebornRiderAnimationComponent::ContinueDismountBackflip(float Duration,
 void UScalebornRiderAnimationComponent::ApplyAerialPose()
 {
 	const bool bCatching = CatchBlendRemaining > 0.f && Mount.IsValid();
+	if (auto* Driver = GetDriver())
+	{
+		auto* Animation = Driver->GetAnimInstance();
+		const auto* Rider = Cast<ACharacter>(GetOwner());
+		if (Animation && Rider)
+			if (auto* Ground = GetWorld()->GetSubsystem<UScalebornGroundMotion>())
+				Ground->SelectTemplateBlendSpace(*Animation, false, Rider->GetCharacterMovement()->IsMovingOnGround()
+					&& !bCatching && !bSeated && !IsRideTransitionActive() && !Animation->IsAnyMontagePlaying());
+	}
 	if (!bCatching && !TrickMeshTransform.IsSet())
 	{
+		if (FScalebornGroundFootLock::IsEnabled(false) && GroundPoseOwner.IsValid()
+			&& GroundPoseOwner.Get() == ActiveMontage && !bSeated && !IsRideTransitionActive())
+		{
+			auto* Driver = GetDriver();
+			auto* Anim = Driver ? Driver->GetAnimInstance() : nullptr;
+			auto* Instance = Anim ? Anim->GetActiveInstanceForMontage(ActiveMontage) : nullptr;
+			auto* Character = CastChecked<ACharacter>(GetOwner());
+			auto* Ground = GetWorld()->GetSubsystem<UScalebornGroundMotion>();
+			const auto* Sequence = Instance && Character->GetCharacterMovement()->IsMovingOnGround() ? ResolveClip(ActiveClip) : nullptr;
+			if (Sequence && Instance->GetWeight() < .75f)
+			{
+				if (GroundFootLock.IsRetainedFor(FSoftObjectPath(Sequence), GetWorld()->GetTimeSeconds())) return;
+				Sequence = nullptr;
+			}
+			if (const auto* Clip = Sequence && Ground ? Ground->FindClip(*Sequence) : nullptr)
+			{
+				static const FScalebornGroundLeg Legs[] = {
+					{TEXT("thigh_l"), TEXT("calf_l"), TEXT("foot_l")}, {TEXT("thigh_r"), TEXT("calf_r"), TEXT("foot_r")}
+				};
+				GroundFootLock.Apply(*Character, *Driver, *Clip, Instance->GetPosition(),
+					Instance->GetPlayRate(), Legs, false);
+				return;
+			}
+		}
+		GroundFootLock.Reset();
 		return;
 	}
+	GroundFootLock.Reset();
 	USkeletalMeshComponent* Mesh = GetDriver();
 	if (!Mesh || !Mesh->GetSkeletalMeshAsset() || Mesh->GetNumComponentSpaceTransforms() == 0)
 	{

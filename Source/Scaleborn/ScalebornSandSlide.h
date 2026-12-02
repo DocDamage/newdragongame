@@ -5,10 +5,20 @@
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "ScalebornSandSlide.generated.h"
-
+class FScalebornSandRenderPatch;
 class ALandscapeProxy;
 class UAnimMontage;
 class UAnimSequence;
+class UDecalComponent;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
+class UPhysicalMaterial;
+enum class EScalebornGroundSurface : uint8;
+
+namespace ScalebornFootstepBridge
+{
+	struct FPlantedFootstep;
+}
 
 /**
  * Gives a character the DynamicDesertSlide pack's sand slide: adds the pack's Comp_Slide (which does the physics on
@@ -51,8 +61,16 @@ protected:
 
 private:
 	bool ReadSliding() const;
+	void SetGroundListed(UPhysicalMaterial* Material, bool bListed);
 	void UpdateSnowGround(ACharacter* Character);
-	void UpdateSprayMaterial(bool bSnow);
+	void UpdateSprayMaterial(UMaterialInterface* Material);
+	void InitializeContactMarks();
+	void BindFootstepMarks(ACharacter& Character);
+	void DisconnectFootstepMarks();
+	void ReceiveFootstep(const ScalebornFootstepBridge::FPlantedFootstep& Step);
+	void UpdateContactMarks(ACharacter& Character, EScalebornGroundSurface SlideSurface, const FHitResult& Ground);
+	void StampContactMark(EScalebornGroundSurface Surface, int32 Kind, const FVector& Position,
+		const FVector& Normal, const FVector& Direction);
 	void PlayClip(int32 Index);
 	void StopClip();
 
@@ -65,6 +83,30 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> ActiveMontage;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UPhysicalMaterial> SnowGround;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> SnowSpray;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> AshSpray;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> VolcanicSandSpray;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInterface>> OriginalSprayMaterials;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> ContactMaterials;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UDecalComponent>> ContactMarks;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UObject> FootstepListener;
+	TSharedPtr<FScalebornSandRenderPatch> RenderedTrackPatch;
 	int32 ActiveClip = INDEX_NONE;
 	float LastYaw = 0.f;
 	float SmoothedYawRate = 0.f;
@@ -72,8 +114,10 @@ private:
 	float SavedWalkableAngle = 0.f;
 	bool bSliding = false;
 	bool bSnowListed = false;
-	bool bSprayApplied = false;
+	bool bHasGroove = false;
+	FVector LastGroove = FVector::ZeroVector;
 	TWeakObjectPtr<UActorComponent> SprayParticles;
+	TWeakObjectPtr<UMaterialInterface> AppliedSpray;
 	FArrayProperty* GroundListProp = nullptr;
 };
 

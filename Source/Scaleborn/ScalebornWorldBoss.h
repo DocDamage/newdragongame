@@ -40,6 +40,7 @@ class SCALEBORN_API AScalebornWorldBoss : public ACharacter
 public:
 	AScalebornWorldBoss();
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual float TakeDamage(float Damage, const FDamageEvent& Event, AController* DamageInstigator, AActor* Causer) override;
 
 	bool Configure(EScalebornBoss Kind, FName DefeatId, int32 ShardIndex);
@@ -76,6 +77,9 @@ public:
 	FString GetBossName() const;
 	void SetBossDisplayName(const FString& Name) { DisplayName = Name; }
 	FString GetAttackName() const;
+	static bool IsSkeletalHitTargetPilotEnabled();
+	bool UsesSkeletalHitTargets() const;
+	bool AcceptsHitComponent(const UPrimitiveComponent* Component) const;
 
 private:
 	UPROPERTY(VisibleAnywhere, Category = "Scaleborn|Ambient")
@@ -100,6 +104,12 @@ private:
 	bool TryCombatFootwork(const ACharacter& Target);
 	bool CanStep(const FVector& Direction, double Distance) const;
 	void FinishDefeat(class AScalebornPlayerController& Player, bool bFromRear);
+	void ConfigureHitTargets();
+	void UpdateHitTargets();
+	void DisableHitTargets();
+#if !UE_BUILD_SHIPPING
+	void DrawEncounterBounds() const;
+#endif
 	bool CanSee(const ACharacter& Target) const;
 
 	UPROPERTY(VisibleAnywhere)
@@ -113,6 +123,10 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UAnimSequence>> Clips;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UCapsuleComponent>> HitTargets;
+	FDelegateHandle HitTargetPoseHandle;
 
 	FVector Home = FVector::ZeroVector;
 	FString DisplayName;

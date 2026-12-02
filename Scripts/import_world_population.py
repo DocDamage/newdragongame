@@ -2,12 +2,17 @@
 
 import json
 from pathlib import Path
+import sys
 import traceback
 
 import unreal
 
 
 PROJECT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
+sys.path.insert(0, str(PROJECT / "Scripts"))
+from repair_population_animation_units import normalize_imported_folder
+
+
 STAGING = PROJECT / "Saved" / "WorldPopulationImport"
 ROOT = "/Game/Scaleborn/World/Population"
 ASSETS = unreal.EditorAssetLibrary
@@ -70,12 +75,13 @@ def import_character(source, folder, specification):
                       for clip in (unreal.load_asset(f"{folder}/A_{name}") for name in clips)):
         raise RuntimeError(f"Animation skeleton differs from the imported mesh in {folder}")
     ASSETS.save_directory(folder)
+    normalized_roots = normalize_imported_folder(folder) if rigged else 0
     legacy_model = f"{folder}/SM_Model"
     if specification.get("new_bones") and ASSETS.does_asset_exist(legacy_model):
         if not ASSETS.delete_asset(legacy_model):
             raise RuntimeError(f"Could not remove superseded generated static mesh {legacy_model}")
     return dict(mesh=mesh.get_path_name(), rigged=rigged, minimum=vec(minimum), maximum=vec(maximum),
-                clips=clips, new_bones=specification.get("new_bones", []))
+                clips=clips, normalized_roots=normalized_roots, new_bones=specification.get("new_bones", []))
 
 
 def main():

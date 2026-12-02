@@ -54,6 +54,17 @@ def marker(label, label_tag, at, yaw=0):
     return spawn(unreal.TargetPoint, label, vec(at), unreal.Rotator(yaw=yaw), (label_tag,))
 
 
+def assembly_root(label, at, stable_id, waterfront=False):
+    role = "ScalebornWaterfrontAssembly" if waterfront else "ScalebornLandAssembly"
+    return spawn(unreal.StaticMeshActor, label, at, tags=(role, stable_id))
+
+
+def attach_piece(root, piece):
+    keep = unreal.AttachmentRule.KEEP_WORLD
+    assert piece.attach_to_actor(root, "", keep, keep, keep, False), piece.get_actor_label()
+    return piece
+
+
 def light(label, at, color, intensity, radius):
     actor = spawn(unreal.PointLight, label, vec(at))
     component = actor.point_light_component
@@ -61,6 +72,7 @@ def light(label, at, color, intensity, radius):
     component.set_light_color(unreal.LinearColor(*color))
     component.set_intensity(intensity)
     component.set_attenuation_radius(radius)
+    return actor
 
 
 def home():

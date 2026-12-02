@@ -204,6 +204,7 @@ bool UScalebornRiderActionComponent::TickDualWieldLocomotion(const FVector& Inpu
 	const float Speed = !bMoving ? 0.f : bSneakHeld ? (bAim ? 115.f : 145.f) : bAim ? 165.f : bRun ? 570.f : 255.f;
 	SetParagonMovement(Speed, bMoving || bAim, LookYaw, DeltaTime);
 	LocomotionClip = Clip;
+	if (bMoving) Animation->UpdateGroundLoopRate(Clip, DeltaTime);
 	BackJogPhase = EBackJogPhase::None;
 	bIdleTurnInitialized = false;
 	return true;

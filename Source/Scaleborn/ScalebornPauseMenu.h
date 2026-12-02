@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Blueprint/UserWidget.h"
+#include "Containers/Ticker.h"
 #include "ScalebornPauseMenu.generated.h"
 
 class UButton;
@@ -27,9 +28,11 @@ protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeDestruct() override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 
 private:
 	friend class AScalebornPlayerController;
+	friend struct FScalebornStandaloneMenuTest;
 	bool bShowScreenMessagesBeforePause = true;
 
 	UFUNCTION()
@@ -39,9 +42,32 @@ private:
 	UFUNCTION()
 	void LoadGame();
 	UFUNCTION()
+	void OpenCampaigns();
+	UFUNCTION()
+	void OpenFirstCampaign();
+	UFUNCTION()
+	void OpenSecondCampaign();
+	UFUNCTION()
+	void OpenThirdCampaign();
+	void TravelToCampaign(int32 Campaign);
+	UFUNCTION()
 	void OpenAppearance();
 	UFUNCTION()
 	void OpenControllerSettings();
+	UFUNCTION()
+	void OpenControls();
+	UFUNCTION()
+	void BeginKeyboardBinding();
+	UFUNCTION()
+	void RestoreKeyboardDefaults();
+	bool HandleKeyboardBinding(FKey Key);
+	UFUNCTION()
+	void OpenAudioVideo();
+	UFUNCTION()
+	void ApplyAudioVideo();
+	UFUNCTION()
+	void KeepDisplayMode();
+	void RevertPendingDisplayMode();
 	UFUNCTION()
 	void OpenExpeditionJournal();
 	void OpenSettlementShop(const FString& Name);
@@ -118,6 +144,20 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<USlider> CameraSlider;
 	UPROPERTY(Transient)
+	TObjectPtr<USlider> MasterVolumeSlider;
+	UPROPERTY(Transient)
+	TObjectPtr<UComboBoxString> QualitySelection;
+	UPROPERTY(Transient)
+	TObjectPtr<UCheckBox> VSyncCheckBox;
+	UPROPERTY(Transient)
+	TObjectPtr<UComboBoxString> DisplayModeSelection;
+	FTSTicker::FDelegateHandle DisplayModeTimeout;
+	UPROPERTY(Transient)
+	TObjectPtr<UComboBoxString> KeyboardGroups;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> KeyboardStatus;
+	FKey PendingKeyboardBinding;
+	UPROPERTY(Transient)
 	TObjectPtr<UCheckBox> InvertCamera;
 	UPROPERTY(Transient)
 	TObjectPtr<UCheckBox> ToggleAim;
@@ -140,6 +180,8 @@ private:
 	TObjectPtr<UScalebornAppearanceMenu> AppearanceMenu;
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> Status;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> CampaignStatus;
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> StorySlot;
 	UPROPERTY(Transient)

@@ -85,7 +85,9 @@ public:
 	bool Owns(FName ItemId) const;
 	bool CollectMilk();
 	int32 CountMilk() const;
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Inventory")
 	int32 AddHomeSupply(FName Id, int32 Count);
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Inventory")
 	int32 CountHomeSupply(FName Id) const;
 	bool SpendHomeSupply(FName Id, int32 Count);
 

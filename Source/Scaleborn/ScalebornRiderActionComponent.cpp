@@ -13,10 +13,11 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
-#include "GameFramework/PhysicsVolume.h"
+#include "ScalebornWater.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/ScopeExit.h"
+#include "ScalebornFabGameplay.h"
 #include "ScalebornRiderAnimationComponent.h"
 #include "ScalebornGuardBreakDamage.h"
 #include "ScalebornInventory.h"
@@ -24,8 +25,49 @@
 #include "ScalebornBiteDamage.h"
 #include "UObject/ConstructorHelpers.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogScalebornMelee, Log, All);
+
 namespace
 {
+	bool CanHitWithMelee(const AActor* Target)
+	{
+		return IsValid(Target) && Target->CanBeDamaged()
+			&& (Target->IsA<APawn>() || Target->ActorHasTag(TEXT("ScalebornDamageable")));
+	}
+
+	bool CanHitWithMelee(const AActor* Target, const UPrimitiveComponent* Part)
+	{
+		if (!CanHitWithMelee(Target)) return false;
+		const auto* Boss = Cast<AScalebornWorldBoss>(Target);
+		return !Boss || Boss->AcceptsHitComponent(Part);
+	}
+
+	bool IsMeleePathBlocked(const UWorld& World, const FVector& Start, const FVector& End, const FCollisionQueryParams& Query)
+	{
+		FCollisionResponseParams Response(ECR_Ignore);
+		Response.CollisionResponse.SetResponse(ECC_WorldStatic, ECR_Block);
+		return World.LineTraceTestByChannel(Start, End, ECC_Pawn, Query, Response);
+	}
+
+	FVector MeleeBodyPoint(const AActor& Target, double Height, const UPrimitiveComponent* Part)
+	{
+		if (const auto* Boss = Cast<AScalebornWorldBoss>(&Target); Part && Boss && Boss->UsesSkeletalHitTargets())
+		{
+			FVector Closest;
+			const FVector Probe(Boss->GetActorLocation().X, Boss->GetActorLocation().Y, Height);
+			return Part->GetClosestPointOnCollision(Probe, Closest) >= 0.f ? Closest : Part->Bounds.Origin;
+		}
+		FVector Body = Target.GetActorLocation();
+		if (const ACharacter* Character = Cast<ACharacter>(&Target))
+		{
+			const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
+			Body = Capsule->GetComponentLocation();
+			const double HalfCore = FMath::Max(0.0, Capsule->GetScaledCapsuleHalfHeight() - 18.0);
+			Body.Z = FMath::Clamp(Height, Body.Z - HalfCore, Body.Z + HalfCore);
+		}
+		return Body;
+	}
+
 	FName MartialClip(const TCHAR* Name)
 	{
 		return FName(*(FString(TEXT("Fab/MotifectCombat/")) + Name));
@@ -235,7 +277,7 @@ UScalebornRiderActionComponent::UScalebornRiderActionComponent()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> FishingRod(TEXT("/Game/FishingPack/Maps/FishingPole"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> FishModel(TEXT("/Game/PIrateIsland/VFX/Static_Meshes/SM_Fish_01"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> FishModel(TEXT("/Game/PIrateIsland/VFX/Static_Meshes/SM_Fish_1"));
 	ExecutionSet = TSoftObjectPtr<UScalebornExecutionSet>(FSoftObjectPath(
 		TEXT("/Game/Scaleborn/Rider/Executions/DA_ScarlettExecutions.DA_ScarlettExecutions")));
 	BladeMesh = Katana.Object;
@@ -257,7 +299,6 @@ void UScalebornRiderActionComponent::BeginPlay()
 		AddTickPrerequisiteComponent(Rider->GetMesh());
 		GreatswordPoseHandle = Rider->GetMesh()->RegisterOnBoneTransformsFinalizedDelegate(
 			FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &UScalebornRiderActionComponent::UpdateGreatswordGrip));
-		Rider->OnTakeAnyDamage.AddDynamic(this, &UScalebornRiderActionComponent::OnOwnerDamaged);
 		Rider->LandedDelegate.AddDynamic(this, &UScalebornRiderActionComponent::OnOwnerLanded);
 		CaptureRoost();
 		LoadExecutions();
@@ -278,7 +319,6 @@ void UScalebornRiderActionComponent::EndPlay(const EEndPlayReason::Type EndPlayR
 			GreatswordPoseHandle.Reset();
 		}
 		StowCannabis(true);
-		Rider->OnTakeAnyDamage.RemoveDynamic(this, &UScalebornRiderActionComponent::OnOwnerDamaged);
 		Rider->LandedDelegate.RemoveDynamic(this, &UScalebornRiderActionComponent::OnOwnerLanded);
 		FinishTechnique(false);
 		ResetCrawl();
@@ -499,6 +539,7 @@ bool UScalebornRiderActionComponent::BeginStrike(const FScalebornCombatMove& Mov
 	}
 	ComboIndex = Index;
 	ActiveMove = &Move;
+	PreviousWeaponSpans.Reset();
 	DaggerHands = 0;
 	if (Move.Clip == FieldDagger.Clip && HeldWeapon && HeldWeapon->GetStaticMesh())
 	{
@@ -506,10 +547,16 @@ bool UScalebornRiderActionComponent::BeginStrike(const FScalebornCombatMove& Mov
 		Grip.Mirror(EAxis::X, EAxis::X);
 		ShowAnimationProp(true, HeldWeapon->GetStaticMesh(), TEXT("hand_l"), Grip);
 	}
-	if (!Facing.IsNearlyZero())
+	FVector StrikeFacing = Facing;
+	if (StrikeFacing.IsNearlyZero())
 	{
-		Rider->SetActorRotation(Facing.Rotation());
+		if (const auto* Player = Cast<AScalebornPlayerController>(Rider->GetController()))
+			if (const AActor* Target = Player->GetFabGameplay()->GetLockedTarget(); CanHitWithMelee(Target))
+				StrikeFacing = (Target->GetActorLocation() - Rider->GetActorLocation()).GetSafeNormal2D();
 	}
+	if (!StrikeFacing.IsNearlyZero()) Rider->SetActorRotation(StrikeFacing.Rotation());
+	// Some attack animations turn the root during the swing. Keep the contact aimed along the attack input.
+	StrikeDirection = Rider->GetActorForwardVector().GetSafeNormal2D();
 	if (!IsAirborne() && !Move.bKeepsMovement)
 	{
 		Rider->GetCharacterMovement()->StopMovementImmediately();
@@ -972,13 +1019,14 @@ void UScalebornRiderActionComponent::SetGuarding(bool bHeld)
 		if (bHeld) InspectWithTorch();
 		return;
 	}
-	bGuardHeld = bHeld;
+	bGuardHeld = bHeld && HasGameplayGuard();
 	const bool bHammer = EquippedWeapon == EScalebornRiderWeapon::Hammer;
-	if (bHeld && CanUseActions() && IsOnFoot() && HasGameplayGuard() && CombatAction == ECombatAction::None)
+	if (bGuardHeld && CanUseActions() && IsOnFoot() && CombatAction == ECombatAction::None)
 	{
-		BeginCombat(ECombatAction::GuardIntro, GetGameplayGuard(TEXT("guard start"), bHammer ? HammerGuard : GuardStart), false, bHammer ? 2.3f : 1.f);
+		BeginGuardPhase(ECombatAction::GuardIntro, GetGameplayGuard(TEXT("guard start"), bHammer ? HammerGuard : GuardStart), bHammer ? 2.3f : 1.f);
 	}
-	else if (!bHeld && (CombatAction == ECombatAction::Guard || CombatAction == ECombatAction::GuardIntro))
+	else if (!bHeld && (CombatAction == ECombatAction::Guard || CombatAction == ECombatAction::GuardIntro
+		|| CombatAction == ECombatAction::GuardHit))
 	{
 		const bool bUnarmed = EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades();
 		if (bUnarmed && CombatAction == ECombatAction::Guard && IsOnFoot()
@@ -989,9 +1037,19 @@ void UScalebornRiderActionComponent::SetGuarding(bool bHeld)
 	}
 }
 
+void UScalebornRiderActionComponent::BeginGuardPhase(ECombatAction Phase, FName Clip, float Rate)
+{
+	if (BeginCombat(Phase, Clip, Phase == ECombatAction::Guard, Rate)) return;
+	Animation->StopRiderAnimation();
+	CombatAction = Phase;
+	ActionClip = NAME_None;
+	Elapsed = 0.f;
+	PhaseLength = 0.20f;
+}
+
 bool UScalebornRiderActionComponent::TryParry(const AActor& Attacker)
 {
-	if (!bGuardHeld || CombatAction != ECombatAction::GuardIntro || Elapsed > 0.19f || !IsOnFoot())
+	if (!bGuardHeld || !GetGuardProfile().bCanParry || CombatAction != ECombatAction::GuardIntro || Elapsed > 0.19f || !IsOnFoot())
 	{
 		return false;
 	}
@@ -1330,8 +1388,10 @@ bool UScalebornRiderActionComponent::BeginEvade(const FVector& Input)
 	return BeginCombat(ECombatAction::Evade, Chosen);
 }
 
-void UScalebornRiderActionComponent::OnOwnerDamaged(AActor*, float Damage, const UDamageType* DamageType, AController* Instigator, AActor* Causer)
+void UScalebornRiderActionComponent::ReactToIncomingDamage(float Damage, const UDamageType* DamageType,
+	const AActor* Source, const AActor* Causer, bool bBlocked)
 {
+	if (!Animation || !Rider) return;
 	const bool bBite = DamageType && DamageType->IsA<UScalebornBiteDamage>() && Causer != Rider;
 	if (Damage <= 0.f || bDefeated || (bBite && ActionClip == TEXT("Mixamo/Hit_Reactions/Bite_Recoil") && CombatAction == ECombatAction::React))
 		return;
@@ -1356,19 +1416,18 @@ void UScalebornRiderActionComponent::OnOwnerDamaged(AActor*, float Damage, const
 	}
 	else if (IsOnFoot())
 	{
-		const AActor* Source = Instigator && Instigator->GetPawn() && Instigator->GetPawn() != Rider ? Instigator->GetPawn() : Causer;
 		const FVector Direction = Source ? Source->GetActorLocation() - Rider->GetActorLocation() : Rider->GetActorForwardVector();
 		const double Forward = FVector::DotProduct(Direction, Rider->GetActorForwardVector());
 		const double Right = FVector::DotProduct(Direction, Rider->GetActorRightVector());
+		if (bBlocked)
+		{
+			BeginGuardPhase(ECombatAction::GuardHit, GetGameplayGuard(TEXT("guard hit"), GuardHit, Forward, Right));
+			return;
+		}
 		if (bBite && BeginCombat(ECombatAction::React, TEXT("Mixamo/Hit_Reactions/Bite_Recoil"), false, 2.1f))
 		{
 			Rider->GetCharacterMovement()->StopMovementImmediately();
 			if (!Direction.IsNearlyZero()) Rider->SetActorRotation(Direction.GetSafeNormal2D().Rotation());
-			return;
-		}
-		if (CombatAction == ECombatAction::Guard || CombatAction == ECombatAction::GuardIntro)
-		{
-			BeginCombat(ECombatAction::React, GetGameplayGuard(TEXT("guard hit"), GuardHit, Forward, Right));
 			return;
 		}
 		if (Damage >= 70.f)
@@ -1517,7 +1576,7 @@ bool UScalebornRiderActionComponent::ApplySweepingImpact()
 	const FVector Origin = Rider->GetActorLocation() + FVector(0, 0, 16);
 	const float Reach = ActiveMove->Reach;
 	const double MinDot = FMath::Cos(FMath::DegreesToRadians(ActiveMove->HitArcDegrees * .5));
-	const FVector Facing = Rider->GetActorForwardVector();
+	const FVector Facing = StrikeDirection;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(ScarlettSweep), false, Rider);
 	FCollisionObjectQueryParams Targets(ECC_Pawn);
 	Targets.AddObjectTypesToQuery(ECC_WorldDynamic);
@@ -1525,18 +1584,113 @@ bool UScalebornRiderActionComponent::ApplySweepingImpact()
 	TArray<FOverlapResult> Hits;
 	GetWorld()->OverlapMultiByObjectType(Hits, Origin, FQuat::Identity, Targets, FCollisionShape::MakeSphere(Reach), Query);
 	TSet<AActor*> Visited;
+	bool bLanded = false;
 	for (const FOverlapResult& Hit : Hits)
 	{
 		AActor* Target = Hit.GetActor();
-		if (!Target || Visited.Contains(Target) || Target->IsAttachedTo(Rider) || !Target->CanBeDamaged()
-			|| (!Target->IsA<APawn>() && !Target->ActorHasTag(TEXT("ScalebornDamageable")))) continue;
-		Visited.Add(Target);
-		const FVector Delta = Target->GetActorLocation() - Origin;
+		if (!CanHitWithMelee(Target, Hit.GetComponent()) || Visited.Contains(Target) || Target->IsAttachedTo(Rider)) continue;
+		const FVector Body = MeleeBodyPoint(*Target, Origin.Z, Hit.GetComponent());
+		const FVector Delta = Body - Origin;
 		if (FMath::Abs(Delta.Z) > 105.f || FVector::DotProduct(Facing, Delta.GetSafeNormal2D()) < MinDot) continue;
-		if (GetWorld()->LineTraceTestByObjectType(Origin, Target->GetActorLocation(), FCollisionObjectQueryParams(ECC_WorldStatic), Query)) continue;
+		if (IsMeleePathBlocked(*GetWorld(), Origin, Body, Query)) continue;
+		Visited.Add(Target);
 		const TSubclassOf<UDamageType> Type = ActiveMove->bBreaksGuard
 			? UScalebornGuardBreakDamage::StaticClass() : UDamageType::StaticClass();
-		UGameplayStatics::ApplyDamage(Target, ActiveMove->Damage, Rider->GetController(), Rider, Type);
+		const float Damage = UScalebornFabGameplay::ScaleRiderDamage(Rider->GetController(), EScalebornRiderDamage::Melee, ActiveMove->Damage);
+		bLanded |= UGameplayStatics::ApplyDamage(Target, Damage, Rider->GetController(), Rider, Type) > 0.f;
+	}
+	return bLanded;
+}
+
+bool UScalebornRiderActionComponent::TraceWeaponContact(float Progress, float PreviousProgress, bool& bHasWeaponSpan)
+{
+	bHasWeaponSpan = false;
+	if (!IsOnFoot() || ActiveMove->HitArcDegrees > 0.f) return false;
+	const bool bHeldMelee = EquippedWeapon == EScalebornRiderWeapon::Axe || EquippedWeapon == EScalebornRiderWeapon::Polearm
+		|| EquippedWeapon == EScalebornRiderWeapon::GreatSword || EquippedWeapon == EScalebornRiderWeapon::SwordShield
+		|| EquippedWeapon == EScalebornRiderWeapon::Hammer || EquippedWeapon == EScalebornRiderWeapon::Knife
+		|| EquippedWeapon == EScalebornRiderWeapon::ShatteredOath;
+	const TPair<UStaticMeshComponent*, FName> Props[] = {
+		{HasDrawnBlades() ? RightBlade.Get() : nullptr, TEXT("hand_r")},
+		{HasDrawnBlades() ? LeftBlade.Get() : nullptr, TEXT("hand_l")},
+		{bHeldMelee ? HeldWeapon.Get() : nullptr, TEXT("hand_r")}
+	};
+	const float WindowStart = FMath::Max(0.f, ActiveMove->Impact - .10f);
+	const float WindowEnd = FMath::Min(ActiveMove->Link, ActiveMove->Impact + .16f);
+	const bool bContactWindow = Progress >= WindowStart && PreviousProgress < WindowEnd;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornWeaponContact), false, Rider);
+	FCollisionObjectQueryParams Targets(ECC_Pawn);
+	Targets.AddObjectTypesToQuery(ECC_WorldDynamic);
+	Targets.AddObjectTypesToQuery(ECC_PhysicsBody);
+	TArray<FHitResult> Hits;
+	TSet<AActor*> Visited;
+	const FVector Origin = Rider->GetActorLocation() + FVector(0, 0, 16);
+	for (const auto& Prop : Props)
+	{
+		UStaticMeshComponent* Weapon = Prop.Key;
+		if (!Weapon || !Weapon->IsVisible() || Weapon->GetAttachParent() != Rider->GetMesh() || !Weapon->GetStaticMesh()) continue;
+		const FBox Bounds = Weapon->GetStaticMesh()->GetBoundingBox();
+		const FVector Size = Bounds.GetSize();
+		const int32 Axis = Size.X >= Size.Y && Size.X >= Size.Z ? 0 : Size.Y >= Size.Z ? 1 : 2;
+		FVector Low = Bounds.GetCenter(), High = Low;
+		Low[Axis] = Bounds.Min[Axis];
+		High[Axis] = Bounds.Max[Axis];
+		const FTransform& Transform = Weapon->GetComponentTransform();
+		const FVector Hand = Rider->GetMesh()->GetSocketLocation(Prop.Value);
+		FVector Grip = Transform.TransformPosition(Low);
+		FVector Tip = Transform.TransformPosition(High);
+		if (FVector::DistSquared(Hand, Grip) > FVector::DistSquared(Hand, Tip)) Swap(Grip, Tip);
+		const FVector Start = FMath::Lerp(Grip, Tip, .22);
+		const double Length = FVector::Distance(Start, Tip);
+		if (Length < 12.0) continue;
+		bHasWeaponSpan = true;
+		const TPair<FVector, FVector> Current(Start, Tip);
+		const TPair<FVector, FVector>* Old = PreviousWeaponSpans.Find(Weapon);
+		const TPair<FVector, FVector> Previous = Old ? *Old : Current;
+		PreviousWeaponSpans.Add(Weapon, Current);
+		if (!bContactWindow) continue;
+		const int32 Segments = FMath::Clamp(FMath::CeilToInt(Length / 22.0), 1, 12);
+		for (int32 Index = 0; Index <= Segments; ++Index)
+		{
+			const double Alpha = static_cast<double>(Index) / Segments;
+			const FVector From = FMath::Lerp(Previous.Key, Previous.Value, Alpha);
+			const FVector To = FMath::Lerp(Start, Tip, Alpha);
+			Hits.Reset();
+			GetWorld()->SweepMultiByObjectType(Hits, From, To, FQuat::Identity, Targets, FCollisionShape::MakeSphere(13.f), Query);
+			for (const FHitResult& Hit : Hits)
+			{
+				AActor* Target = Hit.GetActor();
+				if (!CanHitWithMelee(Target, Hit.GetComponent()) || Target->IsAttachedTo(Rider) || Visited.Contains(Target)) continue;
+				const FVector Body = MeleeBodyPoint(*Target, Origin.Z, Hit.GetComponent());
+				if (IsMeleePathBlocked(*GetWorld(), Origin, Body, Query)) continue;
+				Visited.Add(Target);
+				const FVector Direction = (Body - Origin).GetSafeNormal(UE_SMALL_NUMBER, StrikeDirection);
+				if (ApplyMeleeContact(Hit, Direction, Rider->GetController(), false))
+				{
+					UE_LOG(LogScalebornMelee, Verbose, TEXT("%s contacted %s during %s"),
+						*Weapon->GetName(), *GetNameSafe(Target), *ActionClip.ToString());
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+bool UScalebornRiderActionComponent::ApplyMeleeContact(const FHitResult& Hit, const FVector& Direction,
+	AController* Instigator, bool bMounted)
+{
+	AActor* Target = Hit.GetActor();
+	const float Damage = UScalebornFabGameplay::ScaleRiderDamage(Instigator, EScalebornRiderDamage::Melee,
+		bMounted ? 32.f : ActiveMove ? ActiveMove->Damage : 12.f);
+	const bool bBreaksGuard = ActiveMove && ActiveMove->bBreaksGuard;
+	const TSubclassOf<UDamageType> DamageType = bBreaksGuard ? UScalebornGuardBreakDamage::StaticClass() : UDamageType::StaticClass();
+	if (!bMounted && TryAutoExecution(*Target, Damage, bBreaksGuard)) return true;
+	if (UGameplayStatics::ApplyPointDamage(Target, Damage, Direction, Hit, Instigator, Rider, DamageType) <= 0.f) return false;
+	if (ActiveMove == &PolearmShove)
+	{
+		if (ACharacter* Character = Cast<ACharacter>(Target))
+			Character->LaunchCharacter(Direction.GetSafeNormal2D() * 500.f + FVector::UpVector * 120.f, true, true);
 	}
 	return true;
 }
@@ -1551,8 +1705,10 @@ bool UScalebornRiderActionComponent::ApplyAttackImpact(bool bMounted, const USta
 	Query.AddIgnoredActors(AttachedActors);
 	Query.AddIgnoredActor(Dragon);
 	FVector Start = Rider->GetActorLocation() + FVector(0, 0, 16);
-	FVector End = Start + Rider->GetActorForwardVector() * (ActiveMove ? ActiveMove->Reach : 145.f);
-	if (Blade && EquippedWeapon == EScalebornRiderWeapon::ChainKnives)
+	const FVector Facing = !bMounted && ActiveMove ? StrikeDirection : Rider->GetActorForwardVector();
+	FVector End = Start + Facing * (ActiveMove ? ActiveMove->Reach : 145.f);
+	const bool bChain = Blade && Blade->GetStaticMesh() && EquippedWeapon == EScalebornRiderWeapon::ChainKnives;
+	if (bChain)
 	{
 		const bool bLeft = Blade == OffHandWeapon;
 		const FTransform BladePose = GetChainKnifeTransform(bLeft, Progress);
@@ -1563,7 +1719,7 @@ bool UScalebornRiderActionComponent::ApplyAttackImpact(bool bMounted, const USta
 	else if (Blade)
 	{
 		const FVector Hand = Blade->GetComponentLocation();
-		const FVector Right = Rider->GetActorRightVector();
+		const FVector Right = FVector::CrossProduct(FVector::UpVector, Facing);
 		const double Offset = FMath::Clamp(FVector::DotProduct(Hand - Start, Right), -28.0, 28.0);
 		Start += Right * Offset * .6;
 		End += Right * Offset;
@@ -1586,11 +1742,16 @@ bool UScalebornRiderActionComponent::ApplyAttackImpact(bool bMounted, const USta
 		}
 		Start = Rider->GetMesh()->GetSocketLocation(TEXT("hand_r"));
 	}
-	const FCollisionShape HitShape = FCollisionShape::MakeSphere(bMounted ? 22.f : 35.f);
-	FHitResult Obstacle;
-	if (GetWorld()->SweepSingleByObjectType(Obstacle, Start, End, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), HitShape, Query))
+	const bool bGroundStrike = !bMounted && !bChain && !bDownward && ActiveMove != &PolearmDown && !IsAirborne();
+	const FCollisionShape HitShape = bGroundStrike ? FCollisionShape::MakeCapsule(39.f, 68.f)
+		: FCollisionShape::MakeSphere(bMounted ? 22.f : 35.f);
+	if (!bGroundStrike)
 	{
-		End = Obstacle.Location;
+		FHitResult Obstacle;
+		FCollisionResponseParams Response(ECR_Ignore);
+		Response.CollisionResponse.SetResponse(ECC_WorldStatic, ECR_Block);
+		if (GetWorld()->SweepSingleByChannel(Obstacle, Start, End, FQuat::Identity, ECC_Pawn,
+			FCollisionShape::MakeSphere(14.f), Query, Response)) End = Obstacle.Location;
 	}
 	FCollisionObjectQueryParams Targets;
 	Targets.AddObjectTypesToQuery(ECC_Pawn);
@@ -1598,25 +1759,16 @@ bool UScalebornRiderActionComponent::ApplyAttackImpact(bool bMounted, const USta
 	Targets.AddObjectTypesToQuery(ECC_PhysicsBody);
 	TArray<FHitResult> Hits;
 	GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity, Targets, HitShape, Query);
+	TSet<AActor*> Visited;
 	for (const FHitResult& Hit : Hits)
 	{
 		AActor* Target = Hit.GetActor();
-		if (Target && Target->CanBeDamaged() && (Target->IsA<APawn>() || Target->ActorHasTag(TEXT("ScalebornDamageable"))))
-		{
-			const float Damage = bMounted ? 32.f : ActiveMove ? ActiveMove->Damage : 12.f;
-			const TSubclassOf<UDamageType> DamageType = ActiveMove && ActiveMove->bBreaksGuard
-				? UScalebornGuardBreakDamage::StaticClass() : UDamageType::StaticClass();
-			if (!bMounted && TryAutoExecution(*Target, Damage, ActiveMove && ActiveMove->bBreaksGuard)) return true;
-			UGameplayStatics::ApplyPointDamage(Target, Damage, (End - Start).GetSafeNormal(), Hit, PC, Rider, DamageType);
-			if (ActiveMove == &PolearmShove)
-			{
-				if (ACharacter* Character = Cast<ACharacter>(Target))
-				{
-					Character->LaunchCharacter((End - Start).GetSafeNormal2D() * 500.f + FVector::UpVector * 120.f, true, true);
-				}
-			}
-			return true;
-		}
+		if (!CanHitWithMelee(Target, Hit.GetComponent()) || Visited.Contains(Target)) continue;
+		if (bGroundStrike && IsMeleePathBlocked(*GetWorld(), Start, MeleeBodyPoint(*Target, Start.Z, Hit.GetComponent()), Query)) continue;
+		Visited.Add(Target);
+		const FVector Direction = (Target->GetActorLocation() - Rider->GetActorLocation()).GetSafeNormal(
+			UE_SMALL_NUMBER, (End - Start).GetSafeNormal());
+		if (ApplyMeleeContact(Hit, Direction, PC, bMounted)) return true;
 	}
 	return false;
 }
@@ -1771,13 +1923,19 @@ void UScalebornRiderActionComponent::TickCombat(float DeltaTime)
 			if (IsPlayingExecution()) return;
 		}
 	}
-	else if (CombatAction == ECombatAction::Attack && ActiveMove && !bImpactApplied
-		&& Progress >= ActiveMove->Impact && ((Elapsed - DeltaTime) / FMath::Max(PhaseLength, .01f) < ActiveMove->Impact
-			|| Progress < FMath::Min(ActiveMove->Link, ActiveMove->Impact + 0.26f)))
+	else if (CombatAction == ECombatAction::Attack && ActiveMove && !bImpactApplied)
 	{
-		// A lunge may carry Scarlett past a target before the end of the swing.
-		bImpactApplied = ActiveMove->HitArcDegrees > 0.f ? ApplySweepingImpact() : ApplyAttackImpact(false);
+		const float Previous = (Elapsed - DeltaTime) / FMath::Max(PhaseLength, .01f);
+		bool bHasWeaponSpan = false;
+		bImpactApplied = TraceWeaponContact(Progress, Previous, bHasWeaponSpan);
 		if (IsPlayingExecution()) return;
+		const float FallbackTime = bHasWeaponSpan ? FMath::Min(ActiveMove->Link, ActiveMove->Impact + .16f) : ActiveMove->Impact;
+		if (!bImpactApplied && Progress >= FallbackTime && (Previous < FallbackTime
+			|| Progress < FMath::Min(ActiveMove->Link, ActiveMove->Impact + .26f)))
+		{
+			bImpactApplied = ActiveMove->HitArcDegrees > 0.f ? ApplySweepingImpact() : ApplyAttackImpact(false);
+			if (IsPlayingExecution()) return;
+		}
 	}
 	if (bQueuedGuardBreakFinisher && CombatAction == ECombatAction::Attack && ActiveMove == &GuardBreak && Progress >= GuardBreak.Link)
 	{
@@ -1829,7 +1987,7 @@ void UScalebornRiderActionComponent::TickCombat(float DeltaTime)
 	if (bGuardHeld && IsOnFoot() && HasGameplayGuard())
 	{
 		const FName Default = EquippedWeapon == EScalebornRiderWeapon::Hammer ? HammerGuardIdle : GuardLoop;
-		BeginCombat(ECombatAction::Guard, GetGameplayGuard(TEXT("guard loop"), Default), true);
+		BeginGuardPhase(ECombatAction::Guard, GetGameplayGuard(TEXT("guard loop"), Default));
 	}
 }
 
@@ -1848,41 +2006,27 @@ bool UScalebornRiderActionComponent::FindFishingSpot(FVector& Spot, FVector& Ban
 		}
 	}
 	const FCollisionObjectQueryParams StaticObjects(ECC_WorldStatic);
-	for (TActorIterator<APhysicsVolume> Volume(GetWorld()); Volume; ++Volume)
+	ScalebornWater::IgnoreVolumes(*GetWorld(), Query);
+	for (const double Yaw : {0.0, -30.0, 30.0, -57.0, 57.0})
 	{
-		if (!Volume->bWaterVolume)
+		const FVector Direction = Forward.RotateAngleAxis(Yaw, FVector::UpVector);
+		for (const double Distance : {620.0, 420.0, 825.0})
 		{
-			continue;
-		}
-		FVector Origin, Extent;
-		Volume->GetActorBounds(false, Origin, Extent);
-		const double Surface = Origin.Z + Extent.Z - 20.0;
-		if (Feet.Z < Surface - 12.0 || Feet.Z > Surface + 360.0)
-		{
-			continue;
-		}
-		for (const double Yaw : {0.0, -30.0, 30.0, -57.0, 57.0})
-		{
-			const FVector Direction = Forward.RotateAngleAxis(Yaw, FVector::UpVector);
-			for (const double Distance : {620.0, 420.0, 825.0})
+			FVector Candidate = Feet + Direction * Distance;
+			float Surface = 0.f;
+			if (!ScalebornWater::SurfaceBelow(*GetWorld(), Candidate, Surface, ScalebornWater::DefaultSurfaceOffset, 360.0, 12.0))
+				continue;
+			Candidate.Z = Surface;
+			FHitResult Hit;
+			const bool bDry = GetWorld()->LineTraceSingleByObjectType(Hit, Candidate + FVector(0, 0, 850),
+				Candidate - FVector(0, 0, 28), StaticObjects, Query);
+			const bool bBlocked = GetWorld()->LineTraceSingleByObjectType(Hit, Feet + FVector(0, 0, 130),
+				Candidate + FVector(0, 0, 12), StaticObjects, Query);
+			if (!bDry && !bBlocked)
 			{
-				FVector Candidate = Feet + Direction * Distance;
-				Candidate.Z = Surface;
-				if (!Volume->EncompassesPoint(Candidate - FVector(0, 0, 14)))
-				{
-					continue;
-				}
-				FHitResult Hit;
-				const bool bDry = GetWorld()->LineTraceSingleByObjectType(Hit, Candidate + FVector(0, 0, 850),
-					Candidate - FVector(0, 0, 28), StaticObjects, Query);
-				const bool bBlocked = GetWorld()->LineTraceSingleByObjectType(Hit, Feet + FVector(0, 0, 130),
-					Candidate + FVector(0, 0, 12), StaticObjects, Query);
-				if (!bDry && !bBlocked)
-				{
-					Spot = Candidate;
-					Bank = Direction;
-					return true;
-				}
+				Spot = Candidate;
+				Bank = Direction;
+				return true;
 			}
 		}
 	}

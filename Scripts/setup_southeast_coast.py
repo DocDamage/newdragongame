@@ -12,6 +12,7 @@ COMMON = runpy.run_path(str(PROJECT / "Scripts/setup_fab_locations.py"))
 TERRAIN = runpy.run_path(str(PROJECT / "Scripts/setup_fab_terrain.py"))
 ACTORS, LEVELS = COMMON["ACTORS"], COMMON["LEVELS"]
 vec, spawn, marker, mesh_actor, light = (COMMON[key] for key in ("vec", "spawn", "marker", "mesh_actor", "light"))
+assembly_root, attach_piece = (COMMON[key] for key in ("assembly_root", "attach_piece"))
 smooth, build_terrain_asset = (TERRAIN[key] for key in ("smooth", "build_terrain_asset"))
 ASSETS = unreal.EditorAssetLibrary
 LOCATION = COMMON["LOCATIONS"]
@@ -28,6 +29,8 @@ PIER = (14380, -5010, 565)
 HARBOR = (7750, -3850)
 INN_DOOR = (8280, -2990)
 INN = (8280, -2530)
+INN_ASSEMBLY = "Assembly.Southeast.Inn"
+INN_FLOOR = "ScalebornSoutheastInnFloor"
 ARENA = (6400, 850)
 ARENA_APPROACH = (6400, -1490)
 ARENA_ENTRY = (6400, -250)
@@ -148,12 +151,14 @@ def town_house(label, kit, xy, yaw):
     pieces, pivot = kit
     rotation = unreal.Rotator(yaw=yaw)
     at = vec((*xy, ground(*xy) - 12))
+    root = assembly_root(f"{label} assembly", at, f"Assembly.Southeast.House.{xy[0]}.{xy[1]}")
     sine, cosine = math.sin(math.radians(yaw)), math.cos(math.radians(yaw))
     for index, (asset, transform, original, materials, _) in enumerate(pieces):
         offset = transform.translation - pivot
         point = at + unreal.Vector(offset.x * cosine - offset.y * sine, offset.x * sine + offset.y * cosine, offset.z)
         angle = unreal.MathLibrary.compose_rotators(original, rotation)
         actor = mesh_actor(asset, f"{label} {index + 1}", point, angle, transform.scale3d.to_tuple())
+        attach_piece(root, actor)
         for slot, material in enumerate(materials):
             actor.static_mesh_component.set_material(slot, material)
 
@@ -178,8 +183,9 @@ def hearth(label, point, tag):
     at = (*point, ground(*point) + 5)
     camp = spawn(unreal.ScalebornRiderInteractable, label, vec(at), tags=(tag,))
     camp.set_editor_property("interaction", unreal.ScalebornInteraction.HEARTH)
-    fit(f"{PROPS}/SM_FirePit_01", f"{label} firepit", at, (100, 100, 42), collision="NoCollision")
-    light(f"{label} firelight", (*point, at[2] + 52), (.93, .52, .21), 430, 580)
+    firepit = fit(f"{PROPS}/SM_FirePit_01", f"{label} firepit", at, (100, 100, 42), collision="NoCollision")
+    firelight = light(f"{label} firelight", (*point, at[2] + 52), (.93, .52, .21), 430, 580)
+    return camp, firepit, firelight
 
 
 def sign(text, point, yaw):
@@ -189,6 +195,7 @@ def sign(text, point, yaw):
     component.set_world_size(34)
     component.set_horizontal_alignment(unreal.HorizTextAligment.EHTA_CENTER)
     component.set_text_render_color(unreal.Color(237, 222, 179, 255))
+    return actor
 
 
 def build_road():
@@ -225,54 +232,62 @@ def build_harbor(houses):
 def foundation(label, at, dimensions, tags=()):
     actor = fit(CUBE, label, at, dimensions, top=True, tags=tags)
     actor.set_actor_hidden_in_game(True)
+    return actor
 
 
 def build_pier():
     px, py, pz = PIER
+    root = assembly_root("Harbor pier assembly", vec((px - 3500, py, pz)), "Assembly.Southeast.Pier", waterfront=True)
     deck = required(f"{BUILDING}/WoodenFloor/SM_WoodFloor_A_01")
     pile = required(f"{TOWN}/Static_Mesh/DockWalls/SM_DockBeam_01")
     for x in range(px - 3500, px + 1, 350):
-        fit(deck, "Harbor pier decking", (x, py, pz), (351, 480, 25), top=True, collision="NoCollision")
-        foundation("Pier support", (x, py, pz - 1), (352, 475, 58), ("ScalebornSoutheastPier",))
+        attach_piece(root, fit(deck, "Harbor pier decking", (x, py, pz), (351, 480, 25), top=True, collision="NoCollision"))
+        attach_piece(root, foundation("Pier support", (x, py, pz - 1), (352, 475, 58), ("ScalebornSoutheastPier",)))
         for side in (-1, 1):
-            fit(pile, "Harbor pier piling", (x, py + side * 210, pz - 8), (62, 66, 3180), top=True,
-                collision="NoCollision")
+            attach_piece(root, fit(pile, "Harbor pier piling", (x, py + side * 210, pz - 8), (62, 66, 3180),
+                                  top=True, collision="NoCollision"))
     for point, yaw in (((13240, -5770), 7), ((14420, -4610), -48)):
         fit("/Game/PIrateIsland/StaticMeshes/Props/JollyBoat/SM_JollyBoat_01", "Moored harbor boat",
             (*point, -63), (620, 265, 195), yaw=yaw)
     for x in (11100, 12440, 13720):
-        fit(f"{PROPS}/SM_Barrel_01", "Pier cargo", (x, py - 196, pz), (65, 65, 84), collision="NoCollision")
+        attach_piece(root, fit(f"{PROPS}/SM_Barrel_01", "Pier cargo", (x, py - 196, pz),
+                              (65, 65, 84), collision="NoCollision"))
 
 
 def build_inn():
     x, y = INN
     z = ground(x, y)
+    root = assembly_root("Harbor Inn assembly", vec((x, y, z)), INN_ASSEMBLY)
     wall = f"{BUILDING}/Walls/SM_Wall_01"
     window = f"{BUILDING}/Walls/SM_Wall_Window_01"
     floor = f"{BUILDING}/WoodenFloor/SM_WoodFloor_A_01"
+    pieces = []
     for dx in (-288, 288):
         for dy in (-220, 220):
-            fit(floor, "Inn plank floor", (x + dx, y + dy, z + 9), (577, 441, 21), top=True, collision="NoCollision")
-    foundation("Inn floor support", (x, y, z + 8), (1153, 882, 44))
+            pieces.append(fit(floor, "Inn plank floor", (x + dx, y + dy, z + 9), (577, 441, 21),
+                              top=True, collision="NoCollision"))
+    pieces.append(foundation("Inn floor support", (x, y, z + 8), (1153, 882, 44), (INN_FLOOR,)))
     for dx in (-568, 568):
-        fit(wall, "Inn side wall", (x + dx, y, z), (917, 48, 320), yaw=90)
+        pieces.append(fit(wall, "Inn side wall", (x + dx, y, z), (917, 48, 320), yaw=90))
     for dx in (-382, 382):
-        fit(window, "Inn front wall", (x + dx, INN_DOOR[1], z), (387, 47, 320))
-    fit(window, "Inn rear wall", (x, y + 454, z), (1150, 47, 320))
-    fit(f"{BUILDING}/Roofs/B/SM_Roof_B_01", "Inn tiled roof", (x, y, z + 306), (1240, 1010, 220),
-        collision="NoCollision")
+        pieces.append(fit(window, "Inn front wall", (x + dx, INN_DOOR[1], z), (387, 47, 320)))
+    pieces.append(fit(window, "Inn rear wall", (x, y + 454, z), (1150, 47, 320)))
+    pieces.append(fit(f"{BUILDING}/Roofs/B/SM_Roof_B_01", "Inn tiled roof", (x, y, z + 306), (1240, 1010, 220),
+                      collision="NoCollision"))
     beam = f"{BUILDING}/Beams/SM_Beam_A_02"
-    fit(beam, "Inn door header", (x, INN_DOOR[1], z + 244), (380, 63, 62), collision="NoCollision")
+    pieces.append(fit(beam, "Inn door header", (x, INN_DOOR[1], z + 244), (380, 63, 62), collision="NoCollision"))
     for dx in (-190, 190):
-        fit(beam, "Inn door post", (x + dx, INN_DOOR[1], z), (37, 62, 258), collision="NoCollision")
+        pieces.append(fit(beam, "Inn door post", (x + dx, INN_DOOR[1], z), (37, 62, 258), collision="NoCollision"))
     for path, label, dx, dy, yaw in (("Furniture/SM_Table_Rectangle", "Inn table", -284, 108, 0),
                                       ("Furniture/SM_Bench_01", "Inn bench", -420, -86, 90),
                                       ("SM_Barrel_01", "Inn provisions", 407, -228, 13)):
-        place(f"{PROPS}/{path}", label, (x + dx, y + dy), yaw=yaw, dz=7)
-    hearth("Sailors' hearth", (x + 150, y + 238), "ScalebornSoutheastHearth")
-    sign("Harbor Inn", (x - 390, INN_DOOR[1] - 52), -90)
-    level_marker("Inn entrance", "ScalebornSoutheastInnDoorMarker", INN_DOOR, 90)
-    level_marker("Inn common room", "ScalebornSoutheastInnMarker", INN)
+        pieces.append(place(f"{PROPS}/{path}", label, (x + dx, y + dy), yaw=yaw, dz=7))
+    pieces.extend(hearth("Sailors' hearth", (x + 150, y + 238), "ScalebornSoutheastHearth"))
+    pieces.append(sign("Harbor Inn", (x - 390, INN_DOOR[1] - 52), -90))
+    pieces.append(level_marker("Inn entrance", "ScalebornSoutheastInnDoorMarker", INN_DOOR, 90))
+    pieces.append(level_marker("Inn common room", "ScalebornSoutheastInnMarker", INN))
+    for actor in pieces:
+        attach_piece(root, actor)
 
 
 def build_arena():

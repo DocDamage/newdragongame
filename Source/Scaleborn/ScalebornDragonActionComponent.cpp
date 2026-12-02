@@ -5,21 +5,27 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/BlendSpace.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
-#include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
 #include "ScalebornBiteDamage.h"
 #include "GameFramework/PhysicsVolume.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "ScalebornDragonAnimInstance.h"
 #include "ScalebornFlightAnimComponent.h"
 #include "ScalebornPlayerController.h"
+#include "ScalebornWater.h"
+#include "ScalebornGroundMotion.h"
+#include "ScalebornBeachSentry.h"
+#include "ScalebornPopulationCharacter.h"
+#include "ScalebornWorldBoss.h"
 
 namespace
 {
@@ -37,8 +43,30 @@ namespace
 
 	const FName DragonActionSlot(TEXT("DefaultSlot"));
 	constexpr int32 LoopForever = 100000;
+#if !UE_BUILD_SHIPPING
+	TAutoConsoleVariable<bool> DragonMeleeTrace(TEXT("scaleborn.Dragon.DebugMeleeTrace"), false,
+		TEXT("Log the live dragon melee path and collision witnesses for each eligible target."));
+#endif
 
 	float SmoothDragonAction(float X) { X = FMath::Clamp(X, 0.f, 1.f); return X * X * (3.f - 2.f * X); }
+
+	struct FDragonMeleePermissions
+	{
+		bool bDamage = false; // Damage owns the target's reaction and status effects.
+		bool bLaunch = false;
+		bool bImpulse = false;
+	};
+
+	FDragonMeleePermissions DragonMeleePermissions(const AActor& Target, const UPrimitiveComponent* Part)
+	{
+		if (const auto* Resident = Cast<AScalebornPopulationCharacter>(&Target);
+			Resident && (Resident->IsFriendly() || Resident->GetPopulationHealth() <= 0.f)) return {};
+		if (const auto* Sentry = Cast<AScalebornBeachSentry>(&Target); Sentry && Sentry->GetHealth() <= 0.f) return {};
+		if (const auto* Boss = Cast<AScalebornWorldBoss>(&Target)) return {Boss->GetHealth() > 0.f && Boss->CanBeDamaged()};
+		if (const auto* Character = Cast<ACharacter>(&Target)) return {Character->CanBeDamaged(), Character->CanBeDamaged()};
+		const bool bMovable = Part && Part->IsSimulatingPhysics();
+		return {bMovable && Target.CanBeDamaged(), false, bMovable};
+	}
 
 	/** Every clip the component knows, by id: the pack's, the tucked copies, the built action clips, the review crouch. */
 	void AddClips(TMap<FName, TSoftObjectPtr<UAnimSequence>>& Out)
@@ -128,13 +156,8 @@ void UScalebornDragonActionComponent::BeginPlay()
 		BaseWalkSpeed = D->GetCharacterMovement()->MaxWalkSpeed;
 		MeshBaseRotation = D->GetMesh()->GetRelativeRotation().Quaternion();
 		D->OnTakeAnyDamage.AddDynamic(this, &UScalebornDragonActionComponent::OnDamaged);
-	}
-	for (TActorIterator<APhysicsVolume> It(GetWorld()); It; ++It)
-	{
-		if (It->bWaterVolume)
-		{
-			Water.Add(*It);
-		}
+		GroundFootLockHandle = D->GetMesh()->RegisterOnBoneTransformsFinalizedDelegate(
+			FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &UScalebornDragonActionComponent::ApplyGroundFootLock));
 	}
 	// Load everything up front so the first use of a clip doesn't hitch.
 	int32 Missing = 0;
@@ -155,11 +178,99 @@ void UScalebornDragonActionComponent::EndPlay(const EEndPlayReason::Type EndPlay
 	if (ACharacter* D = Dragon())
 	{
 		D->OnTakeAnyDamage.RemoveDynamic(this, &UScalebornDragonActionComponent::OnDamaged);
+		if (GroundFootLockHandle.IsValid()) D->GetMesh()->UnregisterOnBoneTransformsFinalizedDelegate(GroundFootLockHandle);
 	}
 	Super::EndPlay(EndPlayReason);
 }
 
+void UScalebornDragonActionComponent::ApplyGroundFootLock()
+{
+	auto* D = Dragon();
+	const auto* F = Flight();
+	if (D)
+	{
+		if (auto* Animation = D->GetMesh()->GetAnimInstance())
+			if (auto* Ground = GetWorld()->GetSubsystem<UScalebornGroundMotion>())
+				Ground->SelectTemplateBlendSpace(*Animation, true, D->GetCharacterMovement()->IsMovingOnGround()
+					&& !bDowned && (!F || !F->IsTakingOff()) && !OwnsSlot());
+	}
+	if (D && !bDowned && FScalebornGroundFootLock::IsEnabled(true) && Current.bLoop && (!F || !F->IsTakingOff())
+		&& (Current.Kind == EKind::Stalk || Current.Kind == EKind::BackUp || Current.Kind == EKind::Strafe))
+	{
+		auto* Mesh = D->GetMesh();
+		auto* Anim = Mesh->GetAnimInstance();
+		const auto* Instance = Anim && Current.Montage.IsValid() ? Anim->GetActiveInstanceForMontage(Current.Montage.Get()) : nullptr;
+		const float MontageWeight = Instance ? Instance->GetWeight() : 0.f;
+		const bool bStalkEntry = Current.Kind == EKind::Stalk && FScalebornGroundFootLock::IsStalkEntryEnabled();
+		const auto* Sequence = MontageWeight >= .75f || (bStalkEntry && MontageWeight > .001f) ? Get(Current.Clip) : nullptr;
+		auto* Ground = GetWorld()->GetSubsystem<UScalebornGroundMotion>();
+		if (const auto* Clip = Sequence && Ground && !Sequence->HasRootMotion() ? Ground->FindClip(*Sequence) : nullptr)
+		{
+			static const FScalebornGroundLeg Legs[] = {
+				{TEXT("DEF-upper_arm_L"), TEXT("DEF-forearm_L"), TEXT("DEF-hand_L")},
+				{TEXT("DEF-upper_arm_R"), TEXT("DEF-forearm_R"), TEXT("DEF-hand_R")},
+				{TEXT("DEF-thigh_L"), TEXT("DEF-shin_L"), TEXT("DEF-foot_L")},
+				{TEXT("DEF-thigh_R"), TEXT("DEF-shin_R"), TEXT("DEF-foot_R"), TEXT("DEF-toe_R")}
+			};
+			static const FName StalkSupportFoot(TEXT("DEF-foot_R"));
+			GroundFootLock.Apply(*D, *Mesh, *Clip, Instance->GetPosition(), Instance->GetPlayRate(), Legs, true,
+				MontageWeight, bStalkEntry ? StalkSupportFoot : NAME_None);
+			return;
+		}
+	}
+	GroundFootLock.Reset();
+}
+
 // ------------------------------------------------------------------------------------------------ playing
+
+FString UScalebornDragonActionComponent::GetGroundBlendEvidence() const
+{
+#if !UE_BUILD_SHIPPING
+	const ACharacter* D = Dragon();
+	UAnimInstance* Animation = D && D->GetMesh() ? D->GetMesh()->GetAnimInstance() : nullptr;
+	const UCharacterMovementComponent* Movement = D ? D->GetCharacterMovement() : nullptr;
+	if (!Animation || !Movement || !Movement->IsMovingOnGround())
+	{
+		return {};
+	}
+
+	static const FName Original(TEXT("BS_Dragon_Locomotion"));
+	static const FName Calibrated(TEXT("BS_CalibratedDragonGround"));
+	FString Evidence;
+	const auto Append = [&Evidence](const TArray<FAnimTickRecord>& Players)
+	{
+		for (const FAnimTickRecord& Player : Players)
+		{
+			const UBlendSpace* Asset = Cast<UBlendSpace>(Player.SourceAsset.Get());
+			if (!Asset || (Asset->GetFName() != Original && Asset->GetFName() != Calibrated)
+				|| Player.EffectiveBlendWeight <= UE_SMALL_NUMBER || !Player.BlendSpace.BlendSampleDataCache)
+			{
+				continue;
+			}
+			const FVector Input = Player.BlendSpace.BlendFilter ? Player.BlendSpace.BlendFilter->GetFilterLastOutput()
+				: FVector(Player.BlendSpace.BlendSpacePositionX, Player.BlendSpace.BlendSpacePositionY, 0.0);
+			for (const FBlendSampleData& Sample : *Player.BlendSpace.BlendSampleDataCache)
+			{
+				if (Sample.Animation && Sample.TotalWeight > UE_SMALL_NUMBER)
+				{
+					Evidence += FString::Printf(TEXT("%s\t%s\t%.6f\t%.6f\t%.6f\t%.6f\t%.6f\n"),
+						*Asset->GetPathName(), *Sample.Animation->GetPathName(), Input.X, Input.Y, Sample.Time,
+						Sample.TotalWeight, Player.EffectiveBlendWeight);
+				}
+			}
+		}
+	};
+
+	Append(Animation->GetUngroupedActivePlayersRead());
+	for (const TPair<FName, FAnimGroupInstance>& Group : Animation->GetSyncGroupMapRead())
+	{
+		Append(Group.Value.ActivePlayers);
+	}
+	return Evidence;
+#else
+	return {};
+#endif
+}
 
 bool UScalebornDragonActionComponent::OwnsSlot() const
 {
@@ -170,7 +281,7 @@ bool UScalebornDragonActionComponent::OwnsSlot() const
 bool UScalebornDragonActionComponent::CanAct(int32 Priority) const
 {
 	const UScalebornFlightAnimComponent* F = Flight();
-	if ((bDowned && Priority < 3) || (F && (F->IsTakingOff() || F->IsDoingTrick())))
+	if (bDowned || RecoveryRemaining > 0.f || (F && (F->IsTakingOff() || F->IsDoingTrick())))
 	{
 		return false;
 	}
@@ -184,6 +295,7 @@ bool UScalebornDragonActionComponent::PlayAction(FName ClipId, float Rate, int32
 
 bool UScalebornDragonActionComponent::Start(FName ClipId, EKind Kind, int32 Priority, float Rate, bool bLoop, float StartAt, float BlendIn)
 {
+	if (bDowned && Kind != EKind::Dead) return false;
 	ACharacter* D = Dragon();
 	UAnimInstance* Anim = D && D->GetMesh() ? D->GetMesh()->GetAnimInstance() : nullptr;
 	UAnimSequence* Seq = Get(ClipId);
@@ -213,7 +325,7 @@ bool UScalebornDragonActionComponent::Start(FName ClipId, EKind Kind, int32 Prio
 	Current.Clip = ClipId;
 	Current.Kind = Kind;
 	Current.Priority = Priority;
-	Current.Rate = Rate;
+	Current.Rate = Current.AppliedGroundRate = Rate;
 	Current.bLoop = bLoop;
 	Current.Length = (Seq->GetPlayLength() - StartAt) / FMath::Max(Rate, 0.01f);
 	Current.Montage = Montage;
@@ -302,11 +414,17 @@ void UScalebornDragonActionComponent::TickComponent(float DeltaTime, ELevelTick 
 	}
 	if (bDowned)
 	{
+		Dragon()->ConsumeMovementInputVector();
+		if (!Move()->IsFalling()) Move()->StopMovementImmediately();
 		DownTime += DeltaTime;
-		if (DownTime >= ReviveTime && Current.Kind == EKind::Dead)
+		if (DownTime >= ReviveTime && !Move()->IsFalling())
 		{
 			Revive();
 		}
+	}
+	else if (RecoveryRemaining > 0.f)
+	{
+		RecoveryRemaining = FMath::Max(0.f, RecoveryRemaining - DeltaTime);
 	}
 	else
 	{
@@ -344,6 +462,31 @@ void UScalebornDragonActionComponent::TickAction(float DeltaTime)
 	if (M->IsMovingOnGround() && BaseWalkSpeed > 0.f)
 	{
 		M->MaxWalkSpeed = BaseWalkSpeed * Current.MoveScale;
+	}
+	if (Current.bLoop && (Current.Kind == EKind::Stalk || Current.Kind == EKind::BackUp || Current.Kind == EKind::Strafe))
+	{
+		float Rate = Current.Rate;
+		const bool bCorrectRate = UScalebornGroundMotion::IsDragonCorrectionEnabled();
+		const bool bCalibrateSpeed = UScalebornGroundMotion::IsDragonSpeedCalibrationEnabled()
+			&& (Current.Kind == EKind::Stalk || Current.Kind == EKind::BackUp);
+		if (M->IsMovingOnGround() && (bCorrectRate || bCalibrateSpeed))
+		{
+			const auto* Sequence = Get(Current.Clip);
+			auto* Ground = GetWorld()->GetSubsystem<UScalebornGroundMotion>();
+			if (const auto* Clip = Sequence && Ground && !Sequence->HasRootMotion() ? Ground->FindClip(*Sequence) : nullptr)
+			{
+				const float AuthoredSpeed = Clip->AuthoredSpeed * D->GetMesh()->GetComponentScale().X;
+				if (bCalibrateSpeed) M->MaxWalkSpeed = FMath::Min(M->MaxWalkSpeed, AuthoredSpeed * Current.Rate);
+				if (bCorrectRate)
+					Rate = UScalebornGroundMotion::CorrectRate(Current.Rate, Current.AppliedGroundRate,
+						UScalebornGroundMotion::GroundSpeed(*D), AuthoredSpeed, DeltaTime);
+			}
+		}
+		if (!FMath::IsNearlyEqual(Rate, Current.AppliedGroundRate, .001f))
+		{
+			Anim->Montage_SetPlayRate(Current.Montage.Get(), Rate);
+			Current.AppliedGroundRate = Rate;
+		}
 	}
 	TickHits();
 
@@ -517,7 +660,9 @@ void UScalebornDragonActionComponent::TickHits()
 		}
 		Hit.bDone = true;
 		const float Half = D->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-		const FVector Centre = D->GetActorLocation() + D->GetActorForwardVector() * Hit.Reach - FVector(0, 0, Half * 0.3f);
+		const FVector AttackRoot = D->GetActorLocation() - FVector(0, 0, Half * 0.3f);
+		const FVector Centre = AttackRoot + D->GetActorForwardVector() * Hit.Reach;
+		const FName Limb = bBite ? FName(TEXT("DEF-tongue_01")) : Hit.Reach < 0.f ? FName(TEXT("DEF-tail_03")) : NAME_None;
 		TArray<FOverlapResult> Overlaps;
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornDragonMelee), false, D);
 		TArray<AActor*> Riding;
@@ -532,22 +677,52 @@ void UScalebornDragonActionComponent::TickHits()
 		for (const FOverlapResult& O : Overlaps)
 		{
 			AActor* Victim = O.GetActor();
+			UPrimitiveComponent* Part = O.GetComponent();
 			if (!Victim || Struck.Contains(Victim) || Victim == D)
 			{
 				continue;
 			}
+			if (const auto* Boss = Cast<AScalebornWorldBoss>(Victim); Boss && !Boss->AcceptsHitComponent(Part)) continue;
+			const FDragonMeleePermissions Permissions = DragonMeleePermissions(*Victim, Part);
+			if (!Permissions.bDamage && !Permissions.bLaunch && !Permissions.bImpulse) continue;
+			FVector Contact = Part ? Part->Bounds.Origin : Victim->GetActorLocation();
+			FVector Closest;
+			if (Part && Part->GetClosestPointOnCollision(Centre, Closest) > 0.f) Contact = Closest;
+			FCollisionQueryParams CoverQuery = Query;
+			CoverQuery.AddIgnoredActor(Victim);
+			const auto* Mesh = D->GetMesh();
+			const FVector Origin = !Limb.IsNone() && Mesh && Mesh->DoesSocketExist(Limb)
+				? Mesh->GetSocketLocation(Limb) : AttackRoot;
+			const bool bCovered = (!Origin.Equals(AttackRoot) && GetWorld()->LineTraceTestByChannel(AttackRoot, Origin, ECC_Pawn, CoverQuery))
+				|| GetWorld()->LineTraceTestByChannel(Origin, Contact, ECC_Pawn, CoverQuery);
+#if !UE_BUILD_SHIPPING
+			if (DragonMeleeTrace.GetValueOnGameThread())
+			{
+				FHitResult RootHit, LimbHit, DirectHit;
+				GetWorld()->LineTraceSingleByChannel(RootHit, AttackRoot, Origin, ECC_Pawn, CoverQuery);
+				GetWorld()->LineTraceSingleByChannel(LimbHit, Origin, Contact, ECC_Pawn, CoverQuery);
+				GetWorld()->LineTraceSingleByChannel(DirectHit, AttackRoot, Contact, ECC_Pawn, CoverQuery);
+				UE_LOG(LogTemp, Display, TEXT("SCALEBORN_DRAGON_MELEE_TRACE clip=%s target=%s covered=%d root={%s} limb={%s} contact={%s} root_segment=%s limb_segment=%s direct=%s"),
+					*Current.Clip.ToString(), *Victim->GetPathName(), bCovered, *AttackRoot.ToCompactString(),
+					*Origin.ToCompactString(), *Contact.ToCompactString(), *GetPathNameSafe(RootHit.GetComponent()),
+					*GetPathNameSafe(LimbHit.GetComponent()), *GetPathNameSafe(DirectHit.GetComponent()));
+			}
+#endif
+			if (bCovered)
+				continue;
 			Struck.Add(Victim);
-			UGameplayStatics::ApplyDamage(Victim, Hit.Damage, D->GetController(), D, DamageType);
-			if (Hit.Push > 0.f)
+			if (Permissions.bDamage) UGameplayStatics::ApplyDamage(Victim, Hit.Damage, D->GetController(), D, DamageType);
+			if (Hit.Push > 0.f && IsValid(Victim))
 			{
 				const FVector Dir = (Victim->GetActorLocation() - D->GetActorLocation()).GetSafeNormal2D();
-				if (ACharacter* C = Cast<ACharacter>(Victim))
+				const FVector Impulse = Dir * Hit.Push + FVector(0, 0, Hit.Push * 0.35f);
+				if (Permissions.bLaunch)
 				{
-					C->LaunchCharacter(Dir * Hit.Push + FVector(0, 0, Hit.Push * 0.35f), true, true);
+					CastChecked<ACharacter>(Victim)->LaunchCharacter(Impulse, true, true);
 				}
-				else if (UPrimitiveComponent* Prim = O.GetComponent(); Prim && Prim->IsSimulatingPhysics())
+				else if (Permissions.bImpulse && IsValid(Part) && Part->IsSimulatingPhysics())
 				{
-					Prim->AddImpulse(Dir * Hit.Push + FVector(0, 0, Hit.Push * 0.35f), NAME_None, true);
+					Part->AddImpulse(Impulse, NAME_None, true);
 				}
 			}
 		}
@@ -1102,19 +1277,12 @@ bool UScalebornDragonActionComponent::WaterAhead() const
 	const ACharacter* D = Dragon();
 	const float R = D->GetCapsuleComponent()->GetScaledCapsuleRadius();
 	const float FeetZ = D->GetActorLocation().Z - D->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-	const FVector Ahead = D->GetActorLocation() + D->GetActorForwardVector() * (R + 300.f);
-	for (const TWeakObjectPtr<APhysicsVolume>& V : Water)
-	{
-		if (V.IsValid())
-		{
-			const FBox Box = V->GetComponentsBoundingBox();
-			if (Box.IsInsideXY(Ahead) && Box.Max.Z > FeetZ - 250.f)
-			{
-				return true;
-			}
-		}
-	}
-	return false;
+	FVector Ahead = D->GetActorLocation() + D->GetActorForwardVector() * (R + 300.f);
+	Ahead.Z = FeetZ;
+	float SurfaceZ = 0.f;
+	const auto* Anim = Flight();
+	return ScalebornWater::SurfaceBelow(*GetWorld(), Ahead, SurfaceZ,
+		Anim ? Anim->SurfaceBelowVolumeTop : ScalebornWater::DefaultSurfaceOffset, 250.0, 70.0);
 }
 
 // ------------------------------------------------------------------------------------------------ layers
@@ -1249,24 +1417,27 @@ void UScalebornDragonActionComponent::React(float Amount, const FVector& FromWor
 	{
 		bDowned = true;
 		DownTime = 0.f;
-		if (F) F->SetBreathFlame(false);
+		RecoveryRemaining = 0.f;
+		StopAction(0.15f);
+		SetStrafe(false);
+		if (F) F->CancelForDownedDragon();
 		if (bAir)
 		{
 			M->SetMovementMode(MOVE_Falling);
 			Start(TEXT("Fly_Death"), EKind::Dead, 4);
-			if (AScalebornPlayerController* PC = Cast<AScalebornPlayerController>(D->GetController()))
-			{
-				PC->KnockRiderOff(*D, D->GetActorLocation() - FromWorld);
-				if (!D->GetController() && !M->bRunPhysicsWithNoController)
-				{
-					M->bRunPhysicsWithNoController = true;
-					bKeepFallingWithoutController = true;
-				}
-			}
 		}
-		else if (Start(TEXT("Death"), EKind::Dead, 4))
+		else
 		{
-			Current.MoveScale = 0.f;
+			Start(TEXT("Death"), EKind::Dead, 4);
+			if (!M->IsFalling()) M->StopMovementImmediately();
+		}
+		Current.MoveScale = 0.f;
+		if (AScalebornPlayerController* PC = Cast<AScalebornPlayerController>(D->GetController()))
+			PC->KnockRiderOff(*D, D->GetActorLocation() - FromWorld);
+		if (M->IsFalling() && !D->GetController() && !M->bRunPhysicsWithNoController)
+		{
+			M->bRunPhysicsWithNoController = true;
+			bKeepFallingWithoutController = true;
 		}
 		return;
 	}
@@ -1322,15 +1493,16 @@ void UScalebornDragonActionComponent::Revive()
 	}
 	bDowned = false;
 	Health = MaxHealth;
-	Current.Kind = EKind::Plain;
-	Current.Priority = 0;
-	Start(TEXT("Get_Up"), EKind::Plain, 2, 1.f, false, 0.f, 0.4f);
+	StopAction(0.2f);
+	if (Move()->IsMovingOnGround() && Start(TEXT("Get_Up"), EKind::Plain, 2, 1.f, false, 0.f, 0.4f))
+		RecoveryRemaining = Current.Length;
 }
 
 // ------------------------------------------------------------------------------------------------ the rider
 
 void UScalebornDragonActionComponent::OnRiderMounting(bool bFromLeft)
 {
+	if (!CanBeMounted()) return;
 	// Lower the shoulder for her to climb up, lifting the wing on her side out of her way.
 	if (Move()->IsMovingOnGround())
 	{
@@ -1345,11 +1517,13 @@ void UScalebornDragonActionComponent::OnRiderMounting(bool bFromLeft)
 
 void UScalebornDragonActionComponent::OnRiderMounted()
 {
+	if (!CanBeMounted()) return;
 	if (Current.Kind == EKind::Mount) StopAction(.22f);
 }
 
 void UScalebornDragonActionComponent::OnRiderDismounting(bool bLeftSide, bool bInAir)
 {
+	if (bDowned) return;
 	if (bInAir)
 	{
 		Start(TEXT("RiderJumpOff_React"), EKind::Flight, 2);

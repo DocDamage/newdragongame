@@ -1,6 +1,7 @@
 #include "ScalebornPopulationCharacter.h"
 #include "ScalebornWarCamp.h"
 
+#include "HAL/IConsoleManager.h"
 #include "Misc/ScopeExit.h"
 #include "ScalebornNpcSmokingComponent.h"
 
@@ -18,12 +19,16 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/PackageName.h"
 #include "ScalebornFabGameplay.h"
+#include "ScalebornHitReaction.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornRiderActionComponent.h"
 
 namespace
 {
 	using ERole = EScalebornPopulationRole;
+	TAutoConsoleVariable<bool> PopulationObservedGait(
+		TEXT("scaleborn.Locomotion.PopulationObservedGait"), false,
+		TEXT("Use completed synchronous movement for population walk and run poses. Set before entering the map."), ECVF_Default);
 	const FName Damageable(TEXT("ScalebornDamageable"));
 	const TCHAR* const ChainReactionNames[] = {
 		TEXT("A_GatherChainPull"), TEXT("A_GatherChainHold"), TEXT("A_GatherChainSlam"),
@@ -65,8 +70,20 @@ AScalebornPopulationCharacter::AScalebornPopulationCharacter()
 	Movement->BrakingDecelerationWalking = 1700.f;
 }
 
+void AScalebornPopulationCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+	// Async output broadcasts before it applies the teleport and base state for this update.
+	const IConsoleVariable* AsyncMovement = IConsoleManager::Get().FindConsoleVariable(TEXT("p.AsyncCharacterMovement"));
+	bObserveGroundGait = PopulationObservedGait.GetValueOnGameThread() && (!AsyncMovement || AsyncMovement->GetInt() == 0);
+	if (bObserveGroundGait)
+		OnCharacterMovementUpdated.AddDynamic(this, &AScalebornPopulationCharacter::ObserveGroundGait);
+}
+
 FVector2D AScalebornPopulationCharacter::CapsuleSize(float Height, ERole InRole)
 {
+	// Heavy regular enemies can tower over Scarlett while keeping their bodies in melee range.
+	if (InRole == ERole::Heavy) Height = FMath::Min(Height, 265.f);
 	const float Width = InRole == ERole::Animal ? .36f : (InRole == ERole::Heavy ? .24f : .19f);
 	return FVector2D(FMath::Clamp(Height * Width, 24.f, 80.f), Height * .5f);
 }
@@ -84,6 +101,11 @@ bool AScalebornPopulationCharacter::IsStriking() const
 bool AScalebornPopulationCharacter::IsEvading() const
 {
 	return Action == EAction::EvadeLeft || Action == EAction::EvadeRight;
+}
+
+bool AScalebornPopulationCharacter::IsStaggering() const
+{
+	return Action == EAction::Stagger || Action == EAction::StaggerSide || Action == EAction::StaggerLeft;
 }
 
 bool AScalebornPopulationCharacter::IsFallingOnDefeat() const
@@ -118,6 +140,7 @@ void AScalebornPopulationCharacter::AppendAnimationDependencies(const FString& F
 	Add(TEXT("A_Walking"));
 	Add(TEXT("A_GatherTalk"));
 	for (const TCHAR* Name : ChainReactionNames) Add(Name);
+	for (const TCHAR* Name : ScalebornHitReaction::ClipNames) Add(Name);
 }
 
 bool AScalebornPopulationCharacter::CanJoinChainGrapple() const
@@ -157,8 +180,7 @@ bool AScalebornPopulationCharacter::CanBeExecuted(bool bPrompted) const
 {
 	return GetExecutionRole() != EScalebornExecutionEnemyRole::None && !GetExecutionSkeletonKey().IsNone()
 		&& !ExecutionRider.IsValid() && !ChainRider.IsValid() && GetCharacterMovement()->IsMovingOnGround()
-		&& (!bPrompted || Health <= MaximumHealth * .25f || Action == EAction::Stagger
-			|| Action == EAction::StaggerSide || Action == EAction::StaggerLeft);
+		&& (!bPrompted || Health <= MaximumHealth * .25f || IsStaggering());
 }
 
 EScalebornExecutionEnemyRole AScalebornPopulationCharacter::GetExecutionRole() const
@@ -248,6 +270,7 @@ bool AScalebornPopulationCharacter::Configure(FName Id, FName Region, ERole NewR
 {
 	Role = NewRole;
 	const FVector2D Capsule = CapsuleSize(Height, Role);
+	Height = Capsule.Y * 2.0;
 	GetCapsuleComponent()->SetCapsuleSize(Capsule.X, Capsule.Y);
 	VisualPivot->SetRelativeLocation(FVector(0, 0, -Capsule.Y));
 	Home = GetActorLocation();
@@ -280,8 +303,11 @@ bool AScalebornPopulationCharacter::Configure(FName Id, FName Region, ERole NewR
 		for (int32 Index = 0; Index < Clips.Num(); ++Index)
 			Clips[Index] = LoadPopulationClip(Folder, AnimationName(static_cast<EAction>(Index)), *SkeletalAsset);
 		ChainClips.Reset();
+		HitReactions.Reset();
+		if (!IsFriendly())
+			for (const TCHAR* ClipName : ScalebornHitReaction::ClipNames) HitReactions.Add(LoadPopulationClip(Folder, ClipName, *SkeletalAsset));
 		if (!IsFriendly() && Height <= 245.f)
-			for (const TCHAR* Name : ChainReactionNames) ChainClips.Add(LoadPopulationClip(Folder, Name, *SkeletalAsset));
+			for (const TCHAR* ClipName : ChainReactionNames) ChainClips.Add(LoadPopulationClip(Folder, ClipName, *SkeletalAsset));
 		if (UAnimSequence* VendorWalk = LoadPopulationClip(Folder, TEXT("A_Walking"), *SkeletalAsset))
 			Clips[static_cast<int32>(EAction::Walk)] = VendorWalk;
 		if (!GetClip(EAction::Talk))
@@ -344,14 +370,24 @@ FName AScalebornPopulationCharacter::GetPopulationClip() const
 	return ActiveClip ? ActiveClip->GetFName() : NAME_None;
 }
 
-void AScalebornPopulationCharacter::SetAction(EAction Next)
+void AScalebornPopulationCharacter::SetAction(EAction Next, UAnimSequence* OverrideClip)
 {
 	if (Next != EAction::Idle) AmbientSmoking->Stop();
 	Action = Next;
 	Elapsed = 0.f;
 	const bool bLocomotion = Next == EAction::Walk || Next == EAction::Run;
-	if (!bLocomotion && !IsEvading()) GetCharacterMovement()->StopMovementImmediately();
-	UAnimSequence* Clip = GetClip(Next);
+	if (!bLocomotion)
+	{
+		bGroundGaitMoving = false;
+		GroundGaitStillTime = 0.f;
+		if (!IsEvading()) GetCharacterMovement()->StopMovementImmediately();
+	}
+	else if (bObserveGroundGait && !OverrideClip)
+	{
+		RefreshGroundGaitPose();
+		return;
+	}
+	UAnimSequence* Clip = OverrideClip ? OverrideClip : GetClip(Next);
 	if (!Clip)
 	{
 		if (Next == EAction::Run) Clip = GetClip(EAction::Walk);
@@ -366,6 +402,11 @@ void AScalebornPopulationCharacter::SetAction(EAction Next)
 	if (IsStriking() && Clip && Clip != GetClip(EAction::Idle))
 		Rate = Clip->GetPlayLength() * (Next == EAction::Strike ? .68f : .72f) / Windup;
 	const bool bLoop = Next == EAction::Idle || bLocomotion || Clip == GetClip(EAction::Idle);
+	PlayVisualClip(Clip, bLoop, Rate);
+}
+
+void AScalebornPopulationCharacter::PlayVisualClip(UAnimSequence* Clip, bool bLoop, float Rate)
+{
 	if (Clip != ActiveClip || (Clip && !bLoop))
 	{
 		ActiveClip = Clip;
@@ -375,6 +416,38 @@ void AScalebornPopulationCharacter::SetAction(EAction Next)
 			GetMesh()->SetPlayRate(Rate);
 		}
 		else GetMesh()->Stop();
+	}
+}
+
+void AScalebornPopulationCharacter::RefreshGroundGaitPose()
+{
+	UAnimSequence* Clip = bGroundGaitMoving ? GetClip(Action) : nullptr;
+	if (bGroundGaitMoving && !Clip && Action == EAction::Run) Clip = GetClip(EAction::Walk);
+	PlayVisualClip(Clip ? Clip : GetClip(EAction::Idle), true, 1.f);
+}
+
+void AScalebornPopulationCharacter::ObserveGroundGait(float DeltaSeconds, FVector OldLocation, FVector)
+{
+	if ((Action != EAction::Walk && Action != EAction::Run) || ExecutionRider.IsValid() || ChainRider.IsValid()
+		|| DeltaSeconds <= 0.f)
+	{
+		return;
+	}
+
+	const UCharacterMovementComponent* Move = GetCharacterMovement();
+	const bool bGrounded = Move->IsMovingOnGround();
+	const double SpeedThreshold = bGroundGaitMoving ? 8.0 : 18.0;
+	// CMC snapshots OldLocation after kinematic based motion. Physics-base motion is deferred
+	// outside this callback, so only the completed character move counts toward the gait.
+	const bool bAdvanced = bGrounded && !Move->bJustTeleported
+		&& FVector::DistSquared2D(OldLocation, GetActorLocation()) >= FMath::Square(SpeedThreshold * DeltaSeconds);
+	constexpr float StopDwellSeconds = .12f;
+	GroundGaitStillTime = bAdvanced ? 0.f : FMath::Min(GroundGaitStillTime + DeltaSeconds, StopDwellSeconds);
+	const bool bMoving = bAdvanced || (bGrounded && bGroundGaitMoving && GroundGaitStillTime < StopDwellSeconds);
+	if (bGroundGaitMoving != bMoving)
+	{
+		bGroundGaitMoving = bMoving;
+		RefreshGroundGaitPose();
 	}
 }
 
@@ -622,10 +695,12 @@ void AScalebornPopulationCharacter::TickEnemy(ACharacter* Target, float DeltaSec
 		return;
 	}
 	if (Action == EAction::Guard || Action == EAction::Threaten || Action == EAction::Alert
-		|| Action == EAction::Recover || Action == EAction::Stagger || Action == EAction::StaggerSide || Action == EAction::StaggerLeft)
+		|| Action == EAction::Recover || IsStaggering())
 	{
 		const float Fallback = Action == EAction::Recover ? .65f : .35f;
-		if (Elapsed < ClipDuration(Action, Fallback)) return;
+		const float Duration = IsStaggering() && ActiveClip && ActiveClip != GetClip(EAction::Idle)
+			? ActiveClip->GetPlayLength() : ClipDuration(Action, Fallback);
+		if (Elapsed < Duration) return;
 		if (Action == EAction::Guard) bPowerPrepared = true;
 		if (Action == EAction::Recover && Target)
 		{
@@ -716,7 +791,7 @@ void AScalebornPopulationCharacter::TickPose()
 		Rotation.Roll = 89.f * Alpha;
 		Offset.Z += GetCapsuleComponent()->GetScaledCapsuleRadius() * .63f * Alpha;
 	}
-	else if ((Action == EAction::Stagger || Action == EAction::StaggerSide || Action == EAction::StaggerLeft) && ActiveClip == GetClip(EAction::Idle))
+	else if (IsStaggering() && ActiveClip == GetClip(EAction::Idle))
 		Rotation.Pitch = 15.f * FMath::Sin(PI * FMath::Clamp(Elapsed / .32f, 0.f, 1.f));
 	else if (IsStriking() && ActiveClip == GetClip(EAction::Idle))
 	{
@@ -726,7 +801,8 @@ void AScalebornPopulationCharacter::TickPose()
 		if (Role != ERole::Mystic)
 			Offset += FVector(!bStrikeResolved ? -23.f * Time : 34.f * (1.f - Time), 0, 0);
 	}
-	else if ((Action == EAction::Walk || Action == EAction::Run) && !GetClip(EAction::Walk))
+	else if ((bObserveGroundGait ? bGroundGaitMoving : (Action == EAction::Walk || Action == EAction::Run))
+		&& !GetClip(EAction::Walk))
 		Rotation.Roll = 4.f * FMath::Sin(Phase * 8.f);
 	else if ((Action == EAction::Talk || Action == EAction::Explain) && !GetClip(EAction::Talk))
 		Rotation.Pitch = -3.f * FMath::Sin(Elapsed * 3.6f);
@@ -777,6 +853,12 @@ void AScalebornPopulationCharacter::Tick(float DeltaSeconds)
 	ACharacter* Target = UGameplayStatics::GetPlayerCharacter(this, 0);
 	if (!Cast<AScalebornWarCamp>(GetOwner()) && (!Target || FVector::DistSquared(Home, Target->GetActorLocation()) > FMath::Square(3500.f)))
 	{
+		if (IsStaggering())
+		{
+			TickEnemy(nullptr, DeltaSeconds);
+			TickPose();
+			return;
+		}
 		if (Action != EAction::Idle) SetAction(EAction::Idle);
 		if (StrikeMarker) StrikeMarker->SetVisibility(false);
 		return;
@@ -798,7 +880,15 @@ float AScalebornPopulationCharacter::TakeDamage(float Damage, const FDamageEvent
 	bPowerPrepared = false;
 	if (StrikeMarker) StrikeMarker->SetVisibility(false);
 	const AActor* DamageSource = InstigatorController && InstigatorController->GetPawn() ? InstigatorController->GetPawn() : Causer;
-	const FVector From = DamageSource ? (DamageSource->GetActorLocation() - GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
+	const FVector From = ScalebornHitReaction::Incoming(*this, DamageSource, Event);
+	const FHitResult* ImpactHit = Event.IsOfType(FPointDamageEvent::ClassID)
+		? &static_cast<const FPointDamageEvent&>(Event).HitInfo : nullptr;
+	if (!bExecutionDamage)
+	{
+		TOptional<FVector> Impact;
+		if (ImpactHit && !ImpactHit->bStartPenetrating && ImpactHit->GetActor() == this) Impact = ImpactHit->ImpactPoint;
+		UScalebornFabGameplay::SpawnBlood(*this, DamageSource, Impact);
+	}
 	if (Health == 0.f)
 	{
 		if (auto* Camp = Cast<AScalebornWarCamp>(GetOwner())) Camp->MemberLost(*this);
@@ -823,8 +913,19 @@ float AScalebornPopulationCharacter::TakeDamage(float Damage, const FDamageEvent
 	else if (!ExecutionRider.IsValid())
 	{
 		const double Side = FVector::DotProduct(GetActorRightVector(), From);
-		SetAction(Side < -.52f && GetClip(EAction::StaggerLeft) ? EAction::StaggerLeft
-			: (FMath::Abs(Side) > .52f ? EAction::StaggerSide : EAction::Stagger));
+		const double Forward = FVector::DotProduct(GetActorForwardVector(), From);
+		using namespace ScalebornHitReaction;
+		const EKind Direction = Directional(Forward, Side);
+		const auto Reaction = [this](EKind Kind) -> UAnimSequence*
+		{
+			const int32 Index = static_cast<int32>(Kind);
+			return HitReactions.IsValidIndex(Index) ? HitReactions[Index].Get() : nullptr;
+		};
+		UAnimSequence* Clip = Reaction(Select(Direction, Taken, Event));
+		if (!Clip) Clip = Reaction(Direction);
+		const EAction Next = Direction == EKind::Left && (Clip || GetClip(EAction::StaggerLeft)) ? EAction::StaggerLeft
+			: Direction != EKind::Front && (Clip || GetClip(EAction::StaggerSide)) ? EAction::StaggerSide : EAction::Stagger;
+		SetAction(Next, Clip);
 	}
 	return Taken;
 }

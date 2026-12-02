@@ -91,7 +91,7 @@ Return to Three Wells after clearing the Sealed Cistern to find water in the tro
 | Action | Controls |
 | --- | --- |
 | Move, jump, and swim | **WASD** or left stick to move, mouse or right stick to look, **Space / gamepad A** to jump. Enter the water to swim. |
-| Sprint, sneak, crawl, and skip | Hold **Left Shift** to sprint, or double-tap and hold it for Run Like Hell. Hold **Left Ctrl** to sneak, press **X** to toggle crawling, or hold **Right Shift+W** to skip. When aiming at a grapple point, **X** can grapple to it. |
+| Sprint, sneak, crawl, and skip | Hold **Left Shift** to sprint, or double-tap and hold it for Run Like Hell. Hold **Left Ctrl** to sneak, press **X** to toggle crawling, or hold **Right Shift+W** to skip. Aim at a grapple point and press **Shift+X** to grapple. |
 | Vault, mantle, and climb | Press **Z / gamepad A** near a valid obstacle, ledge, or rope. On a ledge, **A/D** shimmies, **A/D+Space** hops sideways, **W / Space** climbs, and **S / Q / gamepad B** drops. Face out and press **Left Ctrl+Z** to climb down to a reachable lower surface. |
 | Swing on a rope | **W/S** pumps the swing, **Space** jumps off, and **Q** lets go. |
 | Slide | Run straight down a slope of sand, ash, or snow for about half a second. The slide ends when the ground flattens out. |
@@ -103,13 +103,15 @@ Return to Three Wells after clearing the Sealed Cistern to find water in the tro
 
 Use **left click / RT** to attack, **V / gamepad X** to kick or use the equipped weapon's secondary move, and **right click / LT** to guard or aim. Time a guard to parry. **Left Alt / RB** performs a weapon-specific heavy move or charges the bow. Hold **gamepad X** to reload a firearm. Click the mouse wheel or press **R3** to lock on. Use **[** or **]** to switch targets.
 
+The pause menu's **Controls** page shows the current on-foot shortcuts and can rebind or restore the crawl, psychokinesis, and target cycle keys. The Shift combinations follow their assigned keys. **Audio and Video** stores master volume, graphics quality, and vertical sync as user settings. In standalone play, a display mode preview returns to the previous mode after 15 seconds unless you keep it.
+
 | Loadout | Equip or stow | In play |
 | --- | --- | --- |
-| Unarmed | Stow weapons, then press **M** to cycle Default, Boxing, and Capoeira | Default uses punches, kicks, and evasions. Boxing has **A/D+Q** sidesteps, with **Left Ctrl** for the short step and **Left Shift** for the long step. Capoeira adds ginga footwork, directional kicks on left click, a **V** finisher, **Q** esquivas, and **9** to cycle celebration routines. |
+| Unarmed | Stow weapons, then press **Shift+M** to cycle Default, Boxing, and Capoeira | Default uses punches, kicks, and evasions. Boxing has **A/D+Q** sidesteps, with **Left Ctrl** for the short step and **Left Shift** for the long step. Capoeira adds ginga footwork, directional kicks on left click, a **V** finisher, **Q** esquivas, and **9** to cycle celebration routines. |
 | Katana and paired blades | **R / RB** | Draw or stow both blades. Press during an unarmed punch chain to draw a single blade into the next hit, or use a kick chain to draw both. Drawn blades have their own directional, aerial, and sprint attacks. |
 | Spear and staff | **1** for spear, **/** for staff | Polearm thrusts and sweeps, staff melee, and a staff casting stance. **Caps Lock** changes spear grip, with **Shift** to cycle back. **4** cycles staff models. |
 | Axe, hammer, and greatsword | **2 / D-pad Left** for axe, **0** for hammer, **=** for greatsword | Heavy strikes, directional chains, and loadout-specific attacks. **4** cycles axe or greatsword models, or hammer attacks while a hammer is held. **Shift+4** changes hammer models. |
-| Dagger, sword and shield, and torch | **-** for dagger, **]** for sword and shield, **L** for torch | Dagger combos and rear assassinations, sword-and-shield guarding, bash and dive attacks, and a torch for light. **4** changes equipped blade models, and **Shift+4** changes shields. |
+| Dagger, sword and shield, and torch | **-** for dagger, **Shift+]** for sword and shield, **L** for torch | Dagger combos and rear assassinations, sword-and-shield guarding, bash and dive attacks, and a torch for light. **4** changes equipped blade models, and **Shift+4** changes shields. |
 | Bow | **3 / D-pad Up** | Draw, aim, and fire on foot or from the saddle. Hold and release **Left Alt** to charge a shot on foot. **4** changes bow models. |
 | Pistol and rifle | **Comma** for pistol, **Period** for rifle | Aim with right click, shoot with left click, and reload with **R / RB**. Firearms have equipped, aimed, and crouched locomotion, cover shooting, recoil, and reload animations. |
 | Chain knives | **Shift+Backslash** | Left click for an eight-move neutral chain or add movement for a directional combo. **Left Alt** uses a heavy strike or late-combo spiral finisher. **V** adds rising and low strikes. Sprint into an attack to cast both chains forward. Attack in the air for swings or use **V** for a diving strike. Solid cover stops the chains. |
@@ -149,7 +151,7 @@ The weapon wheel reads equipped and carried weapons from the Advanced Inventory 
 | Move | Controls |
 | --- | --- |
 | Aerial Combo | Attack in midair with **left click / X or RT** for two strikes. |
-| Ground Pound | Press **Left Alt**, **C**, or **click the right stick** in midair. The hit lands when Scarlett touches down. |
+| Ground Pound | Press **Left Alt**, **C**, or **RB** in midair. The hit lands when Scarlett touches down. |
 | Inward Parry | Time **right click / LT** just before a frontal hit. |
 | Low Parry | Hold **Left Ctrl** or **back** while timing the same guard. |
 | Seated Sword Rest | Press **F6** on foot with one katana drawn. Press **F6** again or move to stand. |

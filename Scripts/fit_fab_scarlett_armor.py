@@ -14,6 +14,10 @@ from mathutils.bvhtree import BVHTree
 from mathutils.geometry import barycentric_transform
 from mathutils.kdtree import KDTree
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from poncho_fabric import fabric_spec
+from wardrobe_pbr import VERIFIED_OUTFITS, material_policies, royal_dress_material
+
 
 root, vendor = (Path(value).resolve() for value in sys.argv[sys.argv.index("--") + 1:])
 output = root / "fitted"
@@ -439,7 +443,7 @@ def redrape_poncho(mesh):
     panel = mesh.data.materials[0]
     binding = bpy.data.materials.new("Poncho_Binding")
     fringe = bpy.data.materials.new("Poncho_Fringe")
-    manifest[panel.name] = {"color": (.205, .055, .027), "metallic": 0., "roughness": .91}
+    manifest[panel.name] = fabric_spec(output)
     manifest[binding.name] = {"color": (.097, .022, .011), "metallic": 0., "roughness": .94}
     manifest[fringe.name] = {"color": (.167, .042, .020), "metallic": 0., "roughness": .94}
     sectors = 144
@@ -590,20 +594,26 @@ def write_texture(image, stem):
     return path.name
 
 
-def vendor_material(name, material):
+def vendor_material(name, material, policy=None):
     original = material.name
     label = safe_name(name + "_" + original)
     surface = next((node for node in material.node_tree.nodes if node.type == "BSDF_PRINCIPLED"), None) if material.use_nodes else None
     authored_color = COLORS.get(name, (.5, .5, .5))
     authored_metal = .45 if name in {"ShogunMask", "FantasyHelmet", "PlateArmor", "BlueArmor", "BlueCrown"} else .0
     entry = {"color": authored_color, "metallic": authored_metal, "roughness": .56}
-    if surface and name not in {"BlueArmor", "BlueCrown", "RoyalDress"}:
+    if name == "RoyalDress":
+        entry.update(royal_dress_material(vendor / SOURCES[name], output, label))
+    elif surface and name not in {"BlueArmor", "BlueCrown"}:
         for key, socket in (("base", "Base Color"), ("normal", "Normal"), ("orm", "Roughness")):
             if path := write_texture(texture_image(surface.inputs.get(socket)), label + "_" + key):
                 entry[key] = path
         if "base" in entry:
             entry["color"] = (1, 1, 1)
             entry["flip_green"] = True
+    if policy:
+        if not {"base", "normal", "orm"} <= entry.keys():
+            raise ValueError(f"{name} material {original} is missing verified base, normal, or packed ORM data")
+        entry["source_pbr"] = policy
     if name.startswith("Blue") and original in BLUE_MATERIALS:
         for tile in (0, 1):
             spec = entry.copy()
@@ -765,12 +775,13 @@ def build(name, path):
     elif name == "BlueCrown":
         meshes = [mesh for mesh in meshes if mesh.name.startswith("Crown")]
     assert meshes, (name, path)
+    policies = material_policies(vendor, name) if name in VERIFIED_OUTFITS else {}
     originals = {m for mesh in meshes for m in mesh.data.materials if m}
     for material in originals:
         if name == "Poncho":
             material.name = "Poncho_poncho"
         else:
-            vendor_material(name, material)
+            vendor_material(name, material, policies.get(material.name))
     for mesh in meshes:
         if name == "Poncho":
             redrape_poncho(mesh)

@@ -14,6 +14,7 @@ LEVELS, new_level, vec, spawn, marker, mesh_actor = (
     COMMON[name] for name in ("LEVELS", "new_level", "vec", "spawn", "marker", "mesh_actor")
 )
 smooth, build_terrain_asset = (TERRAIN[name] for name in ("smooth", "build_terrain_asset"))
+assembly_root, attach_piece = (COMMON[key] for key in ("assembly_root", "attach_piece"))
 ASSETS = unreal.EditorAssetLibrary
 CASTLE = "/Game/CastleofEternalMist/Meshes"
 CEMETERY = "/Game/FantasyCemetery/Assets"
@@ -315,15 +316,16 @@ def build_viking_village():
             (-15350, -6240), dz=-34, yaw=155, tags=architecture)
 
     px, py, pz = PIER
+    root = assembly_root("Fjord pier assembly", vec((px + 1800, py, pz)), "Assembly.Northeast.Pier", waterfront=True)
     plank = mesh(viking_mesh(f"{modular}/SM_WoodPlatformFloor_01a"))
     pile = mesh(viking_mesh(f"{modular}/SM_WoodSupportCylinder_01a"))
     for x in range(px, px + 1801, 300):
-        fit(plank, "Fjord pier decking", (x, py, pz), size=(302, 390, 42), top=True,
-            collision="NoCollision", tags=architecture)
-        box("Pier deck footing", (x, py, pz - 40), (302, 388, 76), ("ScalebornNortheastPier",))
+        attach_piece(root, fit(plank, "Fjord pier decking", (x, py, pz), size=(302, 390, 42), top=True,
+                              collision="NoCollision", tags=architecture))
+        attach_piece(root, box("Pier deck footing", (x, py, pz - 40), (302, 388, 76), ("ScalebornNortheastPier",)))
         for side in (-1, 1):
-            fit(pile, "Fjord pier pile", (x, py + side * 166, pz - 24), size=(65, 65, 1510), top=True,
-                collision="NoCollision", tags=architecture)
+            attach_piece(root, fit(pile, "Fjord pier pile", (x, py + side * 166, pz - 24), size=(65, 65, 1510),
+                                  top=True, collision="NoCollision", tags=architecture))
     for point, yaw, length in (((-18840, -9580), 7, 1160), ((-20130, -8450), 103, 1040)):
         fit(viking_mesh("Props/VikingBoat/SM_VikingBoat_01a"), "Moored Viking boat", (*point, -72),
             size=(length, None, None), yaw=yaw, tags=architecture)

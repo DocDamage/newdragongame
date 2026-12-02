@@ -1,10 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CometforgeMemorySaveGame.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/SaveGame.h"
 #include "ScalebornInventory.h"
 #include "ScalebornHomestead.h"
+#include "ScalebornPlayerSnapshot.h"
 #include "ScalebornOathShard.generated.h"
 
 class AScalebornPlayerController;
@@ -33,6 +35,18 @@ class UScalebornOathProgress : public USaveGame
 	GENERATED_BODY()
 
 public:
+	static constexpr int32 CurrentVersion = 2;
+
+	// Tagged properties absent from older saves retain the class default of zero.
+	UPROPERTY(SaveGame, EditAnywhere, Category = "Scaleborn|Save")
+	int32 ProgressVersion = 0;
+
+	UPROPERTY(SaveGame)
+	FScalebornPlayerSnapshot PlayerState;
+
+	UPROPERTY(SaveGame, EditAnywhere, Category = "Scaleborn|Save")
+	FCometforgeMemorySnapshot ResidentMemory;
+
 	UPROPERTY(SaveGame, BlueprintReadWrite, Category = "Scaleborn|Save")
 	int32 CollectedMask = 0;
 

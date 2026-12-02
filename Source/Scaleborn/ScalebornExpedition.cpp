@@ -169,33 +169,76 @@ namespace
 		return nullptr;
 	}
 
-	void GroundLandmark(AScalebornExpeditionSite& Site, FName Region, const TCHAR* Name, FVector Feet, double Yaw, double Width)
+	bool GroundLandmark(AScalebornExpeditionSite& Site, FName Region, const TCHAR* Name, FVector Feet, double Yaw, double Width)
 	{
 		const FString Path = FString::Printf(TEXT("/Game/Scaleborn/World/ArchiveArchitecture/%s/SM_%s"), Name, Name);
 		const auto* Mesh = ExpeditionAsset(*Path);
-		if (!Mesh) return;
-		const FVector Size = Mesh->GetBoundingBox().GetSize();
+		if (!Mesh) return false;
+		const FBox Bounds = Mesh->GetBoundingBox();
+		const FVector Size = Bounds.GetSize();
 		const double Scale = Width / FMath::Max(1.0, FMath::Max(Size.X, Size.Y));
 		const FTransform Transform = Site.GetActorTransform();
-		const FQuat Facing = Transform.GetRotation() * FRotator(0,Yaw,0).Quaternion();
+		const bool bMine = FCString::Strcmp(Name, TEXT("Mine_Construction_Site")) == 0;
+		// The construction yard opens on the -X face, beside the lift tower.
+		if (bMine) Yaw += 180.0;
 		const bool bForge = FCString::Strcmp(Name,TEXT("Blacksmith_Forge")) == 0;
+		const double EntranceOffset = bMine ? (78.0 - Bounds.GetCenter().Y) * Scale : 0.0;
+		TOptional<ScalebornArchiveArchitecture::FEntranceApproach> Entrance;
+		if (bMine) Entrance = ScalebornArchiveArchitecture::FEntranceApproach{FVector(-1, 0, 0), EntranceOffset};
 		const bool bCourtyard = FCString::Strcmp(Name,TEXT("Ruined_Stone_Courtyard")) == 0;
-		const double SearchRadius = bCourtyard ? 5400. : (Region == TEXT("SouthwestIsland") ? 3000. : 1080.);
-		FVector At;
-		double Rise = 0.;
-		if (ScalebornArchiveArchitecture::FindLot(*Site.GetWorld(), Region, Transform.TransformPosition(Feet),
-			Facing, Size*Scale, Site.GetActorLocation(), 100., SearchRadius, At, Rise))
+		double SearchRadius = bCourtyard ? 5400. : bMine ? 4800. : (Region == TEXT("SouthwestIsland") ? 3000. : 1080.);
+		FVector Anchor = Transform.TransformPosition(Feet);
+		if (bForge && Region == TEXT("NorthwestIsland") && Site.ActorHasTag(TEXT("Keelwick")))
 		{
-			// A smith's service prompt and light are anchored to this actor. Move them
-			// with the workbench before attaching its mesh and masonry footing.
-			if (bForge) Site.SetActorLocation(At + FVector(0,0,Rise));
-			const FVector Top = ScalebornArchiveArchitecture::SeatOnGrade(Site,At,Facing,Size*Scale,Rise);
-			Feet = Site.GetActorTransform().InverseTransformPosition(Top);
+			// Keelwick's surveyed shelf is outside the standard search from its service point.
+			const FVector2D SurveyedOffset(-10122.50, -6825.04);
+			const FVector2D Lot = FVector2D(ScalebornWorldLayout::RegionCenter(Region)) + SurveyedOffset;
+			Anchor = FVector(Lot, Anchor.Z);
+			SearchRadius = 0.;
 		}
-		GroundMesh(Site, *Path, Feet, Yaw, FVector(Scale));
+		FVector At = Anchor;
+		double Rise = 0.;
+		FQuat Facing = Transform.GetRotation() * FRotator(0, Yaw, 0).Quaternion();
+		const double DefaultYaw[] = {0.0};
+		const double MineYaw[] = {0.0, -35.0, 35.0, -70.0, 70.0};
+		bool bFound = false;
+		for (double Turn : bMine ? MakeArrayView(MineYaw) : MakeArrayView(DefaultYaw))
+		{
+			const FQuat CandidateFacing = Transform.GetRotation() * FRotator(0, Yaw + Turn, 0).Quaternion();
+			if (ScalebornArchiveArchitecture::FindLot(*Site.GetWorld(), Region, Anchor, CandidateFacing, Size * Scale,
+				Site.GetActorLocation(), 100., SearchRadius, At, Rise, Entrance))
+			{
+				bFound = true;
+				Facing = CandidateFacing;
+				Yaw += Turn;
+				break;
+			}
+		}
+		if (!bFound && bMine)
+		{
+			bFound = ScalebornArchiveArchitecture::FindLot(*Site.GetWorld(), Region, Anchor, Facing, Size * Scale,
+				Site.GetActorLocation(), 100., SearchRadius, At, Rise);
+			if (bFound)
+				UE_LOG(LogTemp, Warning, TEXT("The %s footing fits, but none of the surveyed approach directions are walkable"), Name);
+		}
+		if (!bFound)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Settlement lot rejected for %s in %s at %s"),
+				Name, *Region.ToString(), *Anchor.ToCompactString());
+			return false;
+		}
+		// Move the service prompt and light with the workbench on the accepted lot.
+		if (bForge) Site.SetActorLocation(At + FVector(0,0,Rise));
+		TOptional<FVector> Approach;
+		if (bMine) Approach = At + Facing.RotateVector(FVector(-500, 0, 0));
+		else if (bForge) Approach = Transform.GetLocation();
+		const FVector Top = ScalebornArchiveArchitecture::SeatOnGrade(Site, Region, At, Facing, Size * Scale, Rise,
+			Approach, EntranceOffset);
+		Feet = Site.GetActorTransform().InverseTransformPosition(Top);
+		return GroundMesh(Site, *Path, Feet, Yaw, FVector(Scale)) != nullptr;
 	}
 
-	const TCHAR* VillageHouse(const FVillage& Village, int32 Index)
+	FString VillageHouse(const FVillage& Village, int32 Index)
 	{
 		const TCHAR* Viking[] = {
 			TEXT("/Game/Viking_Village/Meshes/ModularBuildings/Merged/SM_HouseBuilding_001/SM_HouseBuilding_001_a"),
@@ -207,7 +250,104 @@ namespace
 			TEXT("/Game/NativeAmericanVillage/StaticMesh/Village/SM_Tipi_02"),
 			TEXT("/Game/NativeAmericanVillage/StaticMesh/Village/SM_LargeTipi")
 		};
-		return (Village.Kit == EVillageKit::Plains ? Plains : Viking)[Index % 3];
+		if (Village.Kit == EVillageKit::Plains) return Plains[Index % 3];
+		const FName Region(Village.Region);
+		const TCHAR* const Tidemark[] = {TEXT("Thatched_Cottage_A"), TEXT("Rustic_Timber_Cottage")};
+		const TCHAR* const Kingdom[] = {TEXT("Red_Roof_Brick_House"), TEXT("Rustic_Timber_Cottage"), TEXT("Stone_Cottage_A")};
+		const TCHAR* const Highlands[] = {TEXT("Stone_Cottage_B"), TEXT("Stone_Longhouse"), TEXT("Stone_Cottage_A")};
+		const TCHAR* const Desert[] = {TEXT("Sunlit_Cottage"), TEXT("Stone_Cottage_A"), TEXT("Stone_Cottage_B")};
+		const TCHAR* const Volcanic[] = {TEXT("Stone_Cottage_B"), TEXT("Ruined_Cottage"), TEXT("Stone_Longhouse")};
+		const TCHAR* Model = nullptr;
+		if (FName(Village.Id) == TEXT("Tidemark")) Model = Tidemark[Index % UE_ARRAY_COUNT(Tidemark)];
+		else if (Region == TEXT("SouthwestIsland")) Model = Highlands[Index % 3];
+		else if (Region == TEXT("PostApocalypticDesert")) Model = Desert[Index % 3];
+		else if (Village.Kit == EVillageKit::Castle) Model = Kingdom[Index % 3];
+		else if (Village.Kit == EVillageKit::Demonic) Model = Volcanic[Index % 3];
+		if (!Model) return Viking[Index % 3];
+		// Merged scenery carries its own roof and facade proportions.
+		return FString::Printf(TEXT("/Game/Scaleborn/World/ArchiveArchitecture/%s/SM_%s"), Model, Model);
+	}
+
+	void PlaceVillageHouse(AScalebornExpeditionSite& Plaza, const FVillage& Village, int32 Index, FVector Lot, double Yaw)
+	{
+		const FString Path = VillageHouse(Village, Index + static_cast<int32>(Village.Layout));
+		const auto* Mesh = ExpeditionAsset(*Path);
+		if (!Mesh) return;
+		const FName Region(Village.Region);
+		const FVector SourceSize = Mesh->GetBoundingBox().GetSize();
+		if (SourceSize.X <= 1.0 || SourceSize.Y <= 1.0) return;
+		const bool bArchive = Path.StartsWith(TEXT("/Game/Scaleborn/World/ArchiveArchitecture/"));
+		const double Scale = bArchive ? (430.0 + 40.0 * (Index % 3)) / FMath::Max(SourceSize.X, SourceSize.Y)
+			: 0.77 + (Index % 3) * .09;
+		const FVector Size = SourceSize * Scale;
+		if (FMath::Min(Size.X, Size.Y) < 140.0)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("House mesh %s has insufficient depth at settlement scale"), *Mesh->GetName());
+			return;
+		}
+		const bool bTidemark = FName(Village.Id) == TEXT("Tidemark");
+		// The surveyed cottages face local +Y after glTF import.
+		const double HouseYaw = bTidemark ? Yaw - 90.0 : Yaw;
+		const FQuat WorldFacing = FRotator(0, HouseYaw, 0).Quaternion();
+		FVector Feet = Lot;
+		double Rise = 0.0;
+		const double SearchRadius = bTidemark ? 660.0 : 360.0;
+		TOptional<ScalebornArchiveArchitecture::FEntranceApproach> Entry;
+		if (bTidemark) Entry = ScalebornArchiveArchitecture::FEntranceApproach{FVector(0, 1, 0), 0.0};
+		if (!ScalebornArchiveArchitecture::FindLot(*Plaza.GetWorld(), Region, Lot, WorldFacing,
+			Size, Plaza.GetActorLocation(), 145.0, SearchRadius, Feet, Rise, Entry))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("House lot rejected in %s for %s"), Village.Id, *Path);
+			return;
+		}
+		TOptional<FVector> Approach;
+		if (Entry) Approach = Feet + WorldFacing.RotateVector(Entry->LocalOutward * 500.0);
+		const FVector Top = ScalebornArchiveArchitecture::SeatOnGrade(Plaza, Region, Feet, WorldFacing, Size, Rise, Approach);
+		const double LocalYaw = HouseYaw - Village.Yaw;
+		if (auto* House = GroundMesh(Plaza, *Path, Plaza.GetActorTransform().InverseTransformPosition(Top), LocalYaw, FVector(Scale)))
+			House->ComponentTags.Add(TEXT("ScalebornVillageHouse"));
+	}
+
+	void PlaceGaleWatchCottage(AScalebornExpeditionSite& Plaza, FName Region)
+	{
+		UWorld& World = *Plaza.GetWorld();
+		const auto* Coast = World.GetSubsystem<UScalebornReferenceCoast>();
+		if (!Coast || !Coast->IsInstalled()) return;
+
+		const TCHAR* Path = TEXT("/Game/Scaleborn/World/ArchiveArchitecture/Stone_Cottage_B/SM_Stone_Cottage_B");
+		const auto* Mesh = ExpeditionAsset(Path);
+		if (!Mesh) return;
+		const FBox Bounds = Mesh->GetBoundingBox();
+		const FVector SourceSize = Bounds.GetSize();
+		const double Scale = 470. / FMath::Max(SourceSize.X, SourceSize.Y);
+		const FVector Size = SourceSize * Scale;
+		const FVector SurveyedOffset(11799.824, 8901.622, 34668.276);
+		const FVector Anchor = ScalebornWorldLayout::RegionCenter(Region) + SurveyedOffset;
+		const FRotator Facing(0., -91.224301, 0.);
+		FVector Feet;
+		double Rise = 0.;
+		if (!ScalebornArchiveArchitecture::FindLot(World, Region, Anchor, Facing.Quaternion(), Size,
+			Plaza.GetActorLocation(), 145., 0., Feet, Rise) || Rise > 95.)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Gale Watch cottage lot rejected at %s"), *Anchor.ToCompactString());
+			return;
+		}
+
+		// The recessed door is on the +X facade, with its masonry steps offset toward local -Y.
+		constexpr double DoorwayLocalY = -6.7;
+		const double EntranceOffset = (DoorwayLocalY - Bounds.GetCenter().Y) * Scale;
+		const FVector Approach = Feet + Facing.Vector() * 500.;
+		const FVector Top = ScalebornArchiveArchitecture::SeatOnGrade(Plaza, Region, Feet, Facing.Quaternion(),
+			Size, Rise, Approach, EntranceOffset, true);
+		if (Rise > 22. && Top.Z <= Feet.Z)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Gale Watch cottage raised approach rejected at %s"), *Anchor.ToCompactString());
+			return;
+		}
+		const FTransform PlazaTransform = Plaza.GetActorTransform();
+		const double LocalYaw = Facing.Yaw - Plaza.GetActorRotation().Yaw;
+		if (auto* House = GroundMesh(Plaza, Path, PlazaTransform.InverseTransformPosition(Top), LocalYaw, FVector(Scale)))
+			House->ComponentTags.Add(TEXT("ScalebornVillageHouse"));
 	}
 
 	TArray<FVector2D> HousePlots(EVillageLayout Layout)
@@ -267,7 +407,6 @@ namespace
 			FVector Lot;
 			if (!FindExpeditionGround(World, Region, Desired, 300.0, Lot, 330.0)
 				|| FVector::DistSquared2D(Lot, Desired) > FMath::Square(400.0)) continue;
-			const double Scale = 0.77 + (Index % 3) * .09;
 			const double Yaw = (Ground - Lot).Rotation().Yaw + (Village.Layout == EVillageLayout::Terrace ? 28. : 0.);
 			const FVector Local = Plaza->GetTransform().InverseTransformPosition(Lot);
 			if (Index == 0)
@@ -277,7 +416,7 @@ namespace
 					Landmark = Id == TEXT("KeepMarket") ? TEXT("Medieval_Tavern_Blue") : TEXT("Desert_Arch_Ruins_A");
 					LandmarkWidth = 680.;
 				}
-				else if (Id == TEXT("Whitevein")) { Landmark = TEXT("Mine_Construction_Site"); LandmarkWidth = 780.; }
+				else if (Id == TEXT("Whitevein")) { Landmark = TEXT("Mine_Construction_Site"); LandmarkWidth = 850.; }
 				else if (Id == TEXT("LastAsh")) { Landmark = TEXT("Ruined_Stone_Courtyard"); LandmarkWidth = 810.; }
 			}
 			if (Landmark && Index == 0)
@@ -285,16 +424,7 @@ namespace
 				LandmarkLot = Local;
 				LandmarkYaw = Yaw - Village.Yaw;
 			}
-			else
-				GroundMesh(*Plaza, VillageHouse(Village, Index + static_cast<int32>(Village.Layout)), Local, Yaw - Village.Yaw, FVector(Scale));
-			// The abandoned courtyard is an open ruin. The modular roof belongs to the village houses.
-			if (Village.Kit == EVillageKit::Demonic && !(Id == TEXT("LastAsh") && Index == 0))
-			{
-				const TCHAR* Roof = bAbandoned
-					? TEXT("/Game/Demonic_Village/Meshes/ModularKit/Buidling/SM_RoofDamaged01")
-					: TEXT("/Game/Demonic_Village/Meshes/ModularKit/Buidling/SM_RoofThatch03");
-				GroundMesh(*Plaza, Roof, Local + FVector(0,0,280), Yaw - Village.Yaw, FVector(.60), false);
-			}
+			else PlaceVillageHouse(*Plaza, Village, Index, Lot, Yaw);
 		}
 		GroundMesh(*Plaza, TEXT("/Game/Viking_Village/Meshes/Props/WoodBarrel_01a/SM_WoodBarrel_01a"), {0,105,0}, 0, FVector(.90));
 		Plaza->AddSign(Village.Name, {0,100,215});
@@ -324,13 +454,22 @@ namespace
 			{
 				if (auto* Service = AScalebornExpeditionSite::Place(World, Level, ServiceAt, Facing, Id, ESite::Service, ServiceLabel(Village.Service)))
 				{
-					if (Village.Service == EVillageService::Smith)
-						GroundLandmark(*Service, Region, TEXT("Blacksmith_Forge"), {-180,80,0}, 90, 330);
-					else if (Village.Service == EVillageService::Supply)
-						GroundMesh(*Service, TEXT("/Game/Viking_Village/Meshes/Props/WoodCrate/SM_WoodCrate_01a"), {-120,80,0}, 22, FVector(.8));
-					else
-						GroundMesh(*Service, TEXT("/Game/Cave/Asset/FirePit/FirePit_A/SM_FirePit_A"), {0,0,0}, 0, FVector(.68));
-					Service->AddLight({0,0,100}, FColor(255,150,78), 4200.f, 480.f);
+					bool bTradeCrate = Village.Service == EVillageService::Supply;
+					if (Village.Service == EVillageService::Smith
+						&& !GroundLandmark(*Service, Region, TEXT("Blacksmith_Forge"), {-180,80,0}, 90, 330))
+					{
+						Service->Destroy();
+						Service = AScalebornExpeditionSite::Place(World, Level, ServiceAt, Facing, Id, ESite::Service, TEXT("Resupply at the trade crate"));
+						bTradeCrate = true;
+					}
+					if (Service)
+					{
+						if (bTradeCrate)
+							GroundMesh(*Service, TEXT("/Game/Viking_Village/Meshes/Props/WoodCrate/SM_WoodCrate_01a"), {-120,80,0}, 22, FVector(.8));
+						else if (Village.Service != EVillageService::Smith)
+							GroundMesh(*Service, TEXT("/Game/Cave/Asset/FirePit/FirePit_A/SM_FirePit_A"), {0,0,0}, 0, FVector(.68));
+						Service->AddLight({0,0,100}, FColor(255,150,78), 4200.f, 480.f);
+					}
 				}
 			}
 		}
@@ -388,6 +527,7 @@ namespace
 		}
 		ScalebornCamps::Place(World, Level, Id, Ground, RoadDirection);
 		Plaza->PrepareSettlementChange();
+		if (Id == TEXT("GaleWatch") && Region == TEXT("NorthwestIsland")) PlaceGaleWatchCottage(*Plaza, Region);
 	}
 }
 
@@ -702,11 +842,29 @@ AScalebornExpeditionPool::AScalebornExpeditionPool()
 	bPhysicsOnContact = true;
 	Priority = 20;
 	FluidFriction = .8f;
+	// The grotto's water plane is at the top of the box.
+	Tags.Add(TEXT("ScalebornWaterOffset=0"));
 }
 
 void AScalebornExpeditionPool::SetPoolExtent(FVector Extent)
 {
 	PoolBounds->SetBoxExtent(Extent);
+}
+
+void AScalebornExpeditionPool::EndPlay(const EEndPlayReason::Type Reason)
+{
+	TArray<UPrimitiveComponent*> Occupants;
+	if (Reason == EEndPlayReason::Destroyed || Reason == EEndPlayReason::RemovedFromWorld)
+	{
+		// The engine refreshes a physics volume's brush overlaps. This pool uses a box instead.
+		PoolBounds->GetOverlappingComponents(Occupants);
+		PoolBounds->SetGenerateOverlapEvents(false);
+		PoolBounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	Super::EndPlay(Reason);
+
+	for (UPrimitiveComponent* Component : Occupants)
+		if (IsValid(Component) && Component->GetShouldUpdatePhysicsVolume()) Component->UpdatePhysicsVolume(true);
 }
 
 AScalebornWarCamp* ScalebornExpedition::PlaceRoadCamp(UWorld& World, FName Region)
@@ -889,6 +1047,74 @@ bool AScalebornExpeditionSite::SendOutside(ACharacter& Rider) const
 	return false;
 }
 
+namespace
+{
+	bool IsBranka(const AScalebornPopulationCharacter& Resident)
+	{
+		return Resident.GetPopulationId() == TEXT("Emberforge") && Resident.GetPopulationRegion() == TEXT("VolcanoLand");
+	}
+
+	const TCHAR* VolcanicApproachFact(const AScalebornPopulationCharacter& Resident)
+	{
+		if (!IsBranka(Resident)) return nullptr;
+		const ULevel* Level = Resident.GetLevel();
+		const UWorld* World = Resident.GetWorld();
+		const auto* Coast = World ? World->GetSubsystem<UScalebornReferenceCoast>() : nullptr;
+		if (Coast && Coast->HasVolcanicGravel() && Level && Level->Actors.ContainsByPredicate([](const AActor* Actor)
+		{
+			return IsValid(Actor) && Actor->ActorHasTag(TEXT("ScalebornVolcanicDressing"))
+				&& Actor->ActorHasTag(TEXT("BurnedTree"));
+		}))
+			return TEXT("A short gravel path runs through the burned trees on the plateau outside the Roman Volcanic Temple.");
+		return nullptr;
+	}
+}
+
+FString ScalebornExpedition::AuthoredResidentAnswer(const AScalebornPopulationCharacter& Resident, EResidentQuestion Question)
+{
+	if (Question == EResidentQuestion::Hazards)
+		return IsBranka(Resident) ? TEXT("The vents beneath Emberforge pulse. Keep clear of the plumes while they're active.")
+			: TEXT("I don't have a warning I can vouch for.");
+	if (Question == EResidentQuestion::Local)
+		if (const TCHAR* Fact = VolcanicApproachFact(Resident)) return Fact;
+	return Resident.GetResidentGreeting();
+}
+
+void ScalebornExpedition::AppendResidentFacts(const AScalebornPopulationCharacter& Resident,
+	const AScalebornPlayerController& Player, TArray<FString>& Facts)
+{
+	const FName Id = Resident.GetPopulationId();
+	const FVillage* Village = FindVillage(Id);
+	const TCHAR* Voice = Village ? Village->ResidentVoice : TEXT("");
+	if (!Village)
+	{
+		const auto* Return = MakeArrayView(SettlementChanges).FindByPredicate([Id](const FSettlementChange& Change)
+		{
+			return Id == Change.ReturningResidentId;
+		});
+		if (Return)
+		{
+			Village = FindVillage(Return->Village);
+			Voice = Return->ReturningVoice;
+		}
+		else if (Id == TEXT("ThreeWells.Rana"))
+		{
+			Village = FindVillage(TEXT("ThreeWells"));
+			Voice = TEXT("Rana runs the inn. She is hospitable and speaks in practical terms about resting and watering dragons.");
+		}
+	}
+	if (!Village || Resident.GetPopulationRegion() != Village->Region) return;
+
+	Facts.Add(FString::Printf(TEXT("Character: %s lives in %s. %s"), *Resident.GetPopulationName(), Village->Name, Voice));
+	if (const TCHAR* Fact = VolcanicApproachFact(Resident)) Facts.Add(FString(TEXT("Local landmark: ")) + Fact);
+	if (const auto* Change = FindSettlementChange(Village->Id); Change && IsSettlementRestored(*Change, Player))
+		Facts.Add(FString(TEXT("Current settlement: ")) + Change->JournalLine);
+	if (const auto* Cave = FindCave(Village->Cave); Cave && (Player.GetExpeditionSteps(Cave->Id) & Complete))
+		Facts.Add(FString::Printf(TEXT("Verified progress: Scarlett has completed the local expedition to %s."), Cave->Name));
+	else if (Village->Cache[0] && (Player.GetExpeditionSteps(Village->Id) & TurnedIn))
+		Facts.Add(FString::Printf(TEXT("Verified progress: Scarlett returned %s to %s."), Village->Cache, Village->Name));
+}
+
 bool AScalebornExpeditionSite::Use(ACharacter& Rider)
 {
 	auto* Player = Cast<AScalebornPlayerController>(Rider.GetController());
@@ -920,33 +1146,35 @@ bool AScalebornExpeditionSite::Use(ACharacter& Rider)
 	{
 		const auto* Village = FindVillage(SiteId);
 		if (!Village) return false;
-		if (auto* Resident = Cast<AScalebornPopulationCharacter>(LocalResident.Get()))
-		{
-			Resident->Talk(Rider);
-		}
+		auto* Resident = Cast<AScalebornPopulationCharacter>(LocalResident.Get());
+		if (Resident) Resident->Talk(Rider);
 		Discover(*Player);
 		Player->SetExpeditionSteps(SiteId, State | Started);
 		const auto* Cave = FindCave(Village->Cave);
+		const TCHAR* NoticeTitle = Village->Resident[0] ? Village->Resident : Village->Name;
+		const TCHAR* NoticeLine = Village->Clue;
 		if (SiteId == TEXT("Keelwick") && (Player->GetExpeditionSteps(TEXT("SmugglerTunnels")) & Complete)
 			&& !(Player->GetExpeditionSteps(TEXT("SmugglersLedger")) & TurnedIn))
 		{
 			Player->SetExpeditionSteps(TEXT("SmugglersLedger"), TurnedIn);
-			ExpeditionNotice(*Player, Village->Resident, TEXT("This ledger names the tide houses. Take the marked page to Mara at Tidemark."));
+			NoticeLine = TEXT("This ledger names the tide houses. Take the marked page to Mara at Tidemark.");
 		}
 		else if (SiteId == TEXT("Tidemark") && Player->GetExpeditionSteps(TEXT("SmugglersLedger")) == TurnedIn)
 		{
 			Player->SetExpeditionSteps(TEXT("SmugglersLedger"), TurnedIn | Complete);
-			ExpeditionNotice(*Player, Village->Resident, TEXT("These are the names of the families who kept the boats safe. I'll see that they get their share."));
+			NoticeLine = TEXT("These are the names of the families who kept the boats safe. I'll see that they get their share.");
 		}
 		else if (const auto* Change = FindSettlementChange(SiteId); Change && IsSettlementRestored(*Change, *Player))
 		{
-			ExpeditionNotice(*Player, Village->Resident, Change->ResidentLine);
+			NoticeLine = Change->ResidentLine;
 		}
 		else if ((State & TurnedIn) || (Cave && (Player->GetExpeditionSteps(Cave->Id) & Complete)))
 		{
-			ExpeditionNotice(*Player, Village->Name, Cave ? Cave->Reward : TEXT("You brought it home. Thank you, Scarlett."));
+			NoticeTitle = Village->Name;
+			NoticeLine = Cave ? Cave->Reward : TEXT("You brought it home. Thank you, Scarlett.");
 		}
-		else ExpeditionNotice(*Player, Village->Resident[0] ? Village->Resident : Village->Name, Village->Clue);
+		ExpeditionNotice(*Player, NoticeTitle, NoticeLine);
+		if (Resident) Player->OpenResidentDialogue(*Resident, NoticeLine);
 		return true;
 	}
 	if (Kind == ESite::Cache)

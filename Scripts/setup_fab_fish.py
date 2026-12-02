@@ -47,7 +47,12 @@ def pond_assets():
         params = unreal.ImportAssetParameters(); params.is_automated = True
         unreal.InterchangeManager.get_interchange_manager_scripted().import_asset(POND, src, params)
         eal.save_directory(POND)
-    sm = [eal.load_asset(p) for p in eal.list_assets(POND) if isinstance(eal.load_asset(p), unreal.StaticMesh)][0]
+    sm = eal.load_asset(POND + "/pond_surface")
+    assert isinstance(sm, unreal.StaticMesh), "Could not load the pond surface mesh"
+    # Single-layer water needs the regular mesh pass on UE 5.9.
+    nanite = sm.get_editor_property("nanite_settings")
+    nanite.set_editor_property("enabled", False)
+    sm.set_editor_property("nanite_settings", nanite)
     path = POND + "/M_SB_PondWater"
     if eal.does_asset_exist(path):
         eal.delete_asset(path)

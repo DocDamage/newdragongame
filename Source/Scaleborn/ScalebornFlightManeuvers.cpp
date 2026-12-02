@@ -27,12 +27,6 @@ namespace
 		return A * FMath::Cos(R) + B * FMath::Sin(R);
 	}
 
-	const TArray<FKey>& DiveKeys()
-	{
-		static const TArray<FKey> Keys = { EKeys::LeftControl, EKeys::C, EKeys::Gamepad_FaceButton_Right };
-		return Keys;
-	}
-
 	const TArray<FKey>& RiseKeys()
 	{
 		static const TArray<FKey> Keys = { EKeys::SpaceBar, EKeys::Gamepad_FaceButton_Bottom };
@@ -57,6 +51,12 @@ bool UScalebornFlightAnimComponent::IsKeyHeld(const TArray<FKey>& Keys) const
 		}
 	}
 	return false;
+}
+
+bool UScalebornFlightAnimComponent::IsDiveInputHeld() const
+{
+	static const TArray<FKey> Keys = { EKeys::LeftControl, EKeys::C, EKeys::Gamepad_FaceButton_Right };
+	return IsKeyHeld(Keys);
 }
 
 bool UScalebornFlightAnimComponent::HeightAboveSurface(float& OutHeight, bool& bOutOverWater) const
@@ -342,7 +342,7 @@ void UScalebornFlightAnimComponent::TickDive(float DeltaTime)
 	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
 	UCharacterMovementComponent* Move = Dragon->GetCharacterMovement();
 	const APlayerController* PC = Cast<APlayerController>(Dragon->GetController());
-	const bool bKey = IsKeyHeld(DiveKeys());
+	const bool bKey = IsDiveInputHeld();
 
 	if (bPullingOut)
 	{
@@ -438,7 +438,7 @@ void UScalebornFlightAnimComponent::TickSwim(float DeltaTime)
 		return;
 	}
 	const float Depth = (WaterZ - FloatDepth) - Dragon->GetActorLocation().Z;   // below the floating line
-	const bool bDown = IsKeyHeld(DiveKeys());
+	const bool bDown = IsDiveInputHeld();
 	const bool bUp = IsKeyHeld(RiseKeys());
 	if (!bSubmerged && bDown)
 	{
@@ -457,7 +457,8 @@ void UScalebornFlightAnimComponent::TickSwim(float DeltaTime)
 		// Floated into the shallows: stand up on the seabed and wade, rather than hang its legs through the sand.
 		float SeabedZ = 0.f;
 		const float Base = Dragon->GetActorLocation().Z - Dragon->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-		if (GroundBelow(Dragon->GetActorLocation(), SeabedZ) && Base - SeabedZ < WadeDepth)
+		if (GroundBelow(Dragon->GetActorLocation(), SeabedZ) && Base - SeabedZ < WadeDepth
+			&& CanUseWadingFloor(*Move, Base, SeabedZ))
 		{
 			ApplyRoll(0.f, 0.f);
 			BankAngle = 0.f;

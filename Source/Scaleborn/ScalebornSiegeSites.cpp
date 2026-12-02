@@ -7,6 +7,7 @@
 #include "ScalebornBallista.h"
 #include "ScalebornBeachSentry.h"
 #include "ScalebornOathShard.h"
+#include "ScalebornOutdoorEncounters.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornReferenceCoast.h"
 #include "ScalebornWorldBoss.h"
@@ -76,9 +77,42 @@ namespace
 	void PlaceBoss(UWorld& World, ULevel* Level, EScalebornBoss Kind, const TArray<FVector>& Sites,
 		const FVector& Approach, double TraceHeight, int32 ShardIndex = INDEX_NONE, double MinimumElevation = -BIG_NUMBER)
 	{
-		const FName Id = AScalebornWorldBoss::GetDefeatId(Kind);
-		const auto* Player = Cast<AScalebornPlayerController>(World.GetFirstPlayerController());
-		if (Player && (ShardIndex == INDEX_NONE ? Player->IsOptionalBossDefeated(Id) : Player->IsOathBossDefeated(Id))) return;
+		World.GetSubsystem<UScalebornOutdoorEncounters>()->Register(Level ? *Level : *World.PersistentLevel,
+			Kind, Sites, Approach, TraceHeight, ShardIndex, MinimumElevation);
+	}
+}
+
+void UScalebornOutdoorEncounters::Register(ULevel& Level, EScalebornBoss Kind, const TArray<FVector>& Sites,
+	const FVector& Approach, double TraceHeight, int32 ShardIndex, double MinimumElevation)
+{
+	const FName Id = AScalebornWorldBoss::GetDefeatId(Kind);
+	const FPlacement& Site = Placements.Add(Id, {&Level, Kind, Sites, Approach, TraceHeight, ShardIndex, MinimumElevation});
+	TryPlace(Id, Site, Cast<AScalebornPlayerController>(GetWorld()->GetFirstPlayerController()));
+}
+
+void UScalebornOutdoorEncounters::Reconcile(const AScalebornPlayerController& Player)
+{
+	TArray<AScalebornWorldBoss*> Existing;
+	for (TActorIterator<AScalebornWorldBoss> It(GetWorld()); It; ++It)
+	{
+		const FPlacement* Site = Placements.Find(It->GetEncounterId());
+		if (Site && Site->Level.Get() == It->GetLevel()) Existing.Add(*It);
+	}
+	for (auto* Boss : Existing) Boss->Destroy();
+	for (auto It = Placements.CreateIterator(); It; ++It)
+	{
+		if (!It.Value().Level.IsValid()) It.RemoveCurrent();
+		else TryPlace(It.Key(), It.Value(), &Player);
+	}
+}
+
+void UScalebornOutdoorEncounters::TryPlace(FName Id, const FPlacement& Placement, const AScalebornPlayerController* Player)
+{
+	UWorld& World = *GetWorld();
+	ULevel* Level = Placement.Level.Get();
+	if (!Level || (Level != World.PersistentLevel && !Level->bIsVisible)) return;
+	const auto& [OwningLevel, Kind, Sites, Approach, TraceHeight, ShardIndex, MinimumElevation] = Placement;
+	if (Player && (ShardIndex == INDEX_NONE ? Player->IsOptionalBossDefeated(Id) : Player->IsOathBossDefeated(Id))) return;
 		for (TActorIterator<AScalebornWorldBoss> Boss(&World); Boss; ++Boss)
 		{
 			if (Boss->GetEncounterId() == Id) return;
@@ -113,8 +147,10 @@ namespace
 			}
 		}
 		UE_LOG(LogTemp, Warning, TEXT("No walkable boss arena for %s"), *Id.ToString());
-	}
+}
 
+namespace
+{
 	void PlaceShardBoss(UWorld& World, ULevel* Level, EScalebornBoss Kind, const AScalebornOathShard* Shard, const FVector& Approach)
 	{
 		if (!Shard) return;

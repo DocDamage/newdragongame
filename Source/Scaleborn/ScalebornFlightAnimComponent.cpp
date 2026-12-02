@@ -9,7 +9,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
-#include "EngineUtils.h"
+#include "ScalebornWater.h"
 #include "GameFramework/PhysicsVolume.h"
 #include "GameFramework/PlayerController.h"
 #include "ScalebornPlayerController.h"
@@ -72,6 +72,12 @@ UScalebornFlightAnimComponent::UScalebornFlightAnimComponent()
 	SprayMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Engine/BasicShapes/Sphere.Sphere")));
 	// Built by Scripts/make_water_spray_material.py.
 	SprayMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Scaleborn/FX/M_SB_WaterSpray.M_SB_WaterSpray")));
+}
+
+void UScalebornFlightAnimComponent::OnUnregister()
+{
+	CancelIncrementalShore(TEXT("unregister"));
+	Super::OnUnregister();
 }
 
 void UScalebornFlightAnimComponent::BeginPlay()
@@ -165,14 +171,6 @@ void UScalebornFlightAnimComponent::BeginPlay()
 			}
 		}
 
-		// The sea, for splash-downs: every water volume in the level.
-		for (TActorIterator<APhysicsVolume> It(GetWorld()); It; ++It)
-		{
-			if (It->bWaterVolume)
-			{
-				WaterVolumes.Add(*It);
-			}
-		}
 	}
 	// Load everything a take-off needs now, so the first take-off doesn't hitch on loading.
 	for (const TSoftObjectPtr<UAnimSequence>* Soft : { &HoverAnim, &FlyAnim, &FastFlyAnim, &WaterTakeOffAnim, &LandTakeOffAnim, &GroundLandAnim, &LandReachAnim, &BankLeftAnim, &BankRightAnim, &DiveAnim, &GlideAnim, &RollAnim, &CarryHoverAnim, &CarryFlyAnim,
@@ -192,6 +190,7 @@ bool UScalebornFlightAnimComponent::TryTakeOff()
 	{
 		return false;
 	}
+	CancelIncrementalShore(TEXT("takeoff"));
 	if (MeshBaseRelative.Equals(FTransform::Identity))
 	{
 		MeshBaseRelative = Dragon->GetMesh()->GetRelativeTransform();
@@ -211,9 +210,7 @@ bool UScalebornFlightAnimComponent::TryTakeOff()
 		PhaseTime = 0.f;
 		PlayClip(3, WaterTakeOffAnim, 100000);
 		// Where the sea is: the top of the swim volume, less the gap to the visible water surface.
-		const APhysicsVolume* Water = Move->GetPhysicsVolume();
-		SurfaceZ = Water && Water->bWaterVolume ? Water->GetComponentsBoundingBox().Max.Z - SurfaceBelowVolumeTop
-		                                        : Dragon->GetActorLocation().Z;
+		if (!WaterSurfaceBelow(Dragon->GetActorLocation(), SurfaceZ)) SurfaceZ = Dragon->GetActorLocation().Z;
 		BreachLeft = BreachTime;
 		BreachRate = BreachDrops / BreachTime;
 		bLandingSplash = false;
@@ -255,9 +252,14 @@ void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	UpdateFlame(DeltaTime);
 	TickFlames(DeltaTime);
 	TickEffects(DeltaTime);
-	TickTalons(DeltaTime);
 	TickCamera(DeltaTime);
-	TickShoreTransition(*Move);
+	if (const auto* Actions = Dragon->FindComponentByClass<UScalebornDragonActionComponent>(); Actions && Actions->IsDowned())
+		return;
+	TickTalons(DeltaTime);
+	if (TickShoreTransition(*Move, DeltaTime))
+	{
+		return;
+	}
 
 	switch (Phase)
 	{
@@ -378,9 +380,20 @@ void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 
 	case EPhase::WaterLand:
 	{
+		const float LevelTime = FMath::Max(WaterLandTime, KINDA_SMALL_NUMBER);
+		// A walkable bank terminates the landing immediately. A dry fall can finish
+		// the level-out, while a swimmer keeps the original buoyancy settle window.
+		if (Move->IsMovingOnGround() || Move->IsFlying()
+			|| PhaseTime >= (Move->IsSwimming() ? FMath::Max(LevelTime, WaterSettleTime) : LevelTime))
+		{
+			ApplyRoll(0.f, 0.f);
+			Phase = EPhase::None;
+			PhaseTime = 0.f;
+			return;
+		}
 		// Splash spreads out while the body settles level in the water.
 		EmitBreach(DeltaTime);
-		const float A = FMath::Clamp(PhaseTime / WaterLandTime, 0.f, 1.f);
+		const float A = FMath::Clamp(PhaseTime / LevelTime, 0.f, 1.f);
 		ApplyRoll(0.f, LandPitchStart * (1.f - SmoothStep(A)));
 		// Settle in gently: no faster than the splash-down speed while dropping in, then the water soaks it up.
 		if (!Move->IsSwimming())
@@ -391,11 +404,6 @@ void UScalebornFlightAnimComponent::TickComponent(float DeltaTime, ELevelTick Ti
 		{
 			// Water drag: kills the plunge, then lets buoyancy ease it to its floating depth without bobbing deep.
 			Move->Velocity.Z = FMath::FInterpTo(Move->Velocity.Z, 0.f, DeltaTime, Move->Velocity.Z < 0.f ? 8.f : 3.f);
-		}
-		if (A >= 1.f && Move->IsSwimming() && PhaseTime >= WaterSettleTime)
-		{
-			Phase = EPhase::None;
-			PhaseTime = 0.f;
 		}
 		return;
 	}
@@ -807,22 +815,11 @@ void UScalebornFlightAnimComponent::TickVerticalInput()
 
 bool UScalebornFlightAnimComponent::WaterSurfaceBelow(const FVector& Location, float& OutSurfaceZ) const
 {
-	for (const TWeakObjectPtr<APhysicsVolume>& Weak : WaterVolumes)
-	{
-		const APhysicsVolume* Volume = Weak.Get();
-		if (!Volume)
-		{
-			continue;
-		}
-		const FBox Box = Volume->GetComponentsBoundingBox();
-		if (Location.X >= Box.Min.X && Location.X <= Box.Max.X && Location.Y >= Box.Min.Y && Location.Y <= Box.Max.Y
-			&& Location.Z >= Box.Min.Z)
-		{
-			OutSurfaceZ = Box.Max.Z - SurfaceBelowVolumeTop;
-			return true;
-		}
-	}
-	return false;
+	const auto* Dragon = CastChecked<ACharacter>(GetOwner());
+	const auto* Move = Dragon->GetCharacterMovement();
+	const APhysicsVolume* Active = Move->IsSwimming() ? Move->GetPhysicsVolume() : nullptr;
+	return ScalebornWater::Immersion(*GetWorld(), Location, OutSurfaceZ, SurfaceBelowVolumeTop, Active)
+		|| ScalebornWater::SurfaceBelow(*GetWorld(), Location, OutSurfaceZ, SurfaceBelowVolumeTop);
 }
 
 bool UScalebornFlightAnimComponent::TickFlightOverWater(float DeltaTime)
@@ -946,13 +943,7 @@ bool UScalebornFlightAnimComponent::GroundBelow(const FVector& Location, float& 
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(ScalebornGroundBelow), false, GetOwner());
 	// Look through the swim volumes to the real ground or seabed underneath.
-	for (const TWeakObjectPtr<APhysicsVolume>& Volume : WaterVolumes)
-	{
-		if (Volume.IsValid())
-		{
-			Params.AddIgnoredActor(Volume.Get());
-		}
-	}
+	ScalebornWater::IgnoreVolumes(*GetWorld(), Params);
 	const FVector End = Location - FVector(0.f, 0.f, GroundTraceLength);
 	if (GetWorld()->LineTraceSingleByChannel(Hit, Location, End, ECC_Visibility, Params))
 	{
@@ -1171,6 +1162,7 @@ bool UScalebornFlightAnimComponent::ActionOwnsSlot() const
 
 void UScalebornFlightAnimComponent::YieldSlotToAction()
 {
+	CancelIncrementalShore(TEXT("action_slot"));
 	// The action's montage replaces ours in the slot; once it ends TickFlapping sees nothing playing and resumes.
 	if (FireState != EFire::Off)
 	{
@@ -1178,6 +1170,25 @@ void UScalebornFlightAnimComponent::YieldSlotToAction()
 	}
 	ActiveMontage = nullptr;
 	ActiveClip = -1;
+}
+
+void UScalebornFlightAnimComponent::CancelForDownedDragon()
+{
+	CancelIncrementalShore(TEXT("downed"));
+	auto* Dragon = CastChecked<ACharacter>(GetOwner());
+	auto* Move = Dragon->GetCharacterMovement();
+	if (Phase == EPhase::Trick) Move->bOrientRotationToMovement = bSavedOrientToMovement;
+	StopFire();
+	StopClip();
+	DropHeld(false);
+	Phase = EPhase::None;
+	PhaseTime = 0.f;
+	bDiving = bPullingOut = bGroundFlare = false;
+	bFishStrikePending = bWading = bPreviouslySwimming = bLandingSplash = false;
+	BreachLeft = DripLeft = MeshDrop = BankAngle = 0.f;
+	SetFlightInputModifiers(false, false);
+	if (FlyMaxSpeedBase > 0.f) Move->MaxFlySpeed = FlyMaxSpeedBase;
+	ApplyRoll(0.f, 0.f);
 }
 
 void UScalebornFlightAnimComponent::SetBreathFlame(bool bOn)

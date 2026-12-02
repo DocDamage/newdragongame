@@ -12,6 +12,12 @@
 				"Engine",
 				"EnhancedInput"
 			]
+		},
+		{
+			"Name": "ScalebornFootstepBridge",
+			"Type": "Runtime",
+			"LoadingPhase": "Default",
+			"PlatformAllowList": ["Win64"]
 		}
 	],
 	"Plugins": [
@@ -40,6 +46,10 @@
 		},
 		{
 			"Name": "FullBodyIK",
+			"Enabled": true
+		},
+		{
+			"Name": "LiveLink",
 			"Enabled": true
 		},
 		{

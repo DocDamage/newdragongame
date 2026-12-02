@@ -56,6 +56,7 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
 	float GetPopulationHealth() const { return Health; }
+	bool IsFriendly() const;
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Population")
 	FName GetPopulationAction() const;
@@ -66,6 +67,7 @@ public:
 	virtual float TakeDamage(float Damage, const FDamageEvent& Event, AController* InstigatorController, AActor* Causer) override;
 
 protected:
+	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
@@ -80,15 +82,19 @@ private:
 		BitpartShift, BitpartYawn, BitpartWipeBrow, BitpartScratch, BitpartStretch, BitpartWeed, BitpartDance, Count
 	};
 
-	bool IsFriendly() const;
 	bool IsStriking() const;
 	bool IsEvading() const;
+	bool IsStaggering() const;
 	bool IsFallingOnDefeat() const;
 	bool CanSee(const ACharacter& Target) const;
 	static const TCHAR* AnimationName(EAction State);
 	UAnimSequence* GetClip(EAction State) const;
 	float ClipDuration(EAction State, float Fallback) const;
-	void SetAction(EAction Next);
+	void SetAction(EAction Next, UAnimSequence* OverrideClip = nullptr);
+	void PlayVisualClip(UAnimSequence* Clip, bool bLoop, float Rate);
+	void RefreshGroundGaitPose();
+	UFUNCTION()
+	void ObserveGroundGait(float DeltaSeconds, FVector OldLocation, FVector OldVelocity);
 	bool CanStep(const FVector& Direction) const;
 	void StepToward(const FVector& Point, float Speed, bool bRun = false);
 	bool StartEvade();
@@ -113,6 +119,8 @@ private:
 	UPROPERTY()
 	TArray<TObjectPtr<UAnimSequence>> ChainClips;
 	UPROPERTY()
+	TArray<TObjectPtr<UAnimSequence>> HitReactions;
+	UPROPERTY()
 	TObjectPtr<UAnimSequence> ActiveClip;
 	TWeakObjectPtr<ACharacter> ChainRider;
 	TWeakObjectPtr<ACharacter> ExecutionRider;
@@ -128,6 +136,9 @@ private:
 	TArray<EAction> AmbientActions;
 	EScalebornPopulationRole Role = EScalebornPopulationRole::Resident;
 	EAction Action = EAction::Idle;
+	bool bObserveGroundGait = false;
+	bool bGroundGaitMoving = false;
+	float GroundGaitStillTime = 0.f;
 	float Elapsed = 0.f;
 	float Phase = 0.f;
 	float Health = 0.f;

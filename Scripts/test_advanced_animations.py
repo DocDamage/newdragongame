@@ -283,7 +283,11 @@ def run():
         moves.set_movement_mode(unreal.MovementMode.MOVE_FALLING)
         rider.launch_character(unreal.Vector(0, 0, 485), True, True)
         yield from aim(center + unreal.Vector(0, 0, 0.58 * extent.z))
-        yield from tap("X")
+        key("LeftShift")
+        try:
+            yield from tap("X")
+        finally:
+            key("LeftShift", False)
         for name in ("GrappleStart", "GrappleCast", "GrapplePull", "AirGrappleKick"):
             yield from expect(name, 180)
         assert moves.is_falling()

@@ -6,7 +6,7 @@ public class Scaleborn : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "Niagara" });
-		PrivateDependencyModuleNames.AddRange(new string[] { "AnimationCore", "ChaosCloth", "ClothingSystemRuntimeCommon", "ClothingSystemRuntimeInterface", "GameplayTags", "Json", "Landscape", "UMG", "Slate", "SlateCore",
+		PrivateDependencyModuleNames.AddRange(new string[] { "AnimationCore", "AnimGraphRuntime", "ChaosCloth", "ClothingSystemRuntimeCommon", "ClothingSystemRuntimeInterface", "GameplayTags", "Json", "Landscape", "UMG", "Slate", "SlateCore",
 			"AdvancedInteractionSystem", "AdvancedInventorySystem", "CometforgeNPC", "DynamicRope", "RadialWeaponWheel",
 			"SolidCompassSystem", "VolumetricSuperStormRuntime", "CustomizableObject", "PhysicsCore" });
 
@@ -14,7 +14,11 @@ public class Scaleborn : ModuleRules
 		PrivateDefinitions.Add("WITH_SCALEBORN_FOOTSTEP_LITE=" + (bFootstepKitAvailable ? "1" : "0"));
 		if (bFootstepKitAvailable)
 		{
-			PrivateDependencyModuleNames.Add("FootstepKitLite");
+			PrivateDependencyModuleNames.AddRange(new string[] { "FootstepKitLite", "ScalebornFootstepBridge" });
+			if (Target.Configuration == UnrealTargetConfiguration.Development)
+			{
+				PrivateDependencyModuleNames.AddRange(new string[] { "GeometryCore", "GeometryFramework" });
+			}
 		}
 	}
 }

@@ -1,6 +1,8 @@
 #include "ScalebornRiderActionComponent.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "GameFramework/Character.h"
+#include "InputCoreTypes.h"
 #include "Misc/Paths.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornRiderAnimationComponent.h"
@@ -143,7 +145,12 @@ FString UScalebornRiderActionComponent::GetGameplayAnimationHint(FName Clip) con
 
 	const FString Id = Clip.ToString();
 	if (Id == TEXT("Combat/Sword/Air/AerialCombo")) return TEXT("Single katana  |  Attack while airborne");
-	if (Id.StartsWith(TEXT("Combat/Sword/Air/GroundPound"))) return TEXT("Single katana  |  Left Alt, C or right stick click while airborne");
+	if (Id.StartsWith(TEXT("Combat/Sword/Air/GroundPound")))
+	{
+		const auto* Controller = Rider ? Cast<AScalebornPlayerController>(Rider->GetController()) : nullptr;
+		const FString HeavyButton = Controller ? Controller->GamepadButtonLabel(EKeys::Gamepad_RightShoulder) : TEXT("RB");
+		return FString::Printf(TEXT("Single katana  |  Left Alt, C or %s while airborne"), *HeavyButton);
+	}
 	if (Id == TEXT("Combat/Sword/Parries/InwardParry")) return TEXT("Single katana  |  Time a guard against an incoming hit");
 	if (Id == TEXT("Combat/Sword/Parries/LowParry")) return TEXT("Single katana  |  Hold Left Ctrl or back while timing a guard");
 	if (Id == TEXT("Combat/Sword/Poses/SeatedSwordRest")) return TEXT("Single katana  |  F6 to sit or stand");

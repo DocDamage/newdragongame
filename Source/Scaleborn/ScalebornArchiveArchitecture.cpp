@@ -200,7 +200,7 @@ namespace
 }
 
 bool ScalebornArchiveArchitecture::FindLot(UWorld& World, FName Region, FVector Anchor, FQuat Rotation, FVector Size,
-	FVector KeepClear, double Clearance, double SearchRadius, FVector& Feet, double& Rise)
+	FVector KeepClear, double Clearance, double SearchRadius, FVector& Feet, double& Rise, TOptional<FEntranceApproach> Entrance)
 {
 	const auto* Coast = World.GetSubsystem<UScalebornReferenceCoast>();
 	const bool bMineSlope = Region == TEXT("SouthwestIsland");
@@ -231,10 +231,41 @@ bool ScalebornArchiveArchitecture::FindLot(UWorld& World, FName Region, FVector 
 				}
 			if (!bSupported) continue;
 			const double Relief = High-Low;
-			const double Score = Relief + Radius*.026;
+			double Score = Relief + Radius*.026;
 			if (Relief > MaxRelief || Score >= Best) continue;
 			const FVector Candidate(At.X,At.Y,Low-3.);
 			if (CrossesScenery(World,Candidate,Rotation,FVector2D(Size))) continue;
+			if (Entrance)
+			{
+				const int32 Axis = FMath::Abs(Entrance->LocalOutward.X) > .5 ? 0 : 1;
+				const FVector Outward = Rotation.RotateVector(Entrance->LocalOutward);
+				FVector EdgeLocal = Entrance->LocalOutward * Size[Axis] * .50;
+				EdgeLocal[1 - Axis] = Entrance->LateralOffset;
+				const double Threshold = Candidate.Z + (Relief > 22.0 ? Relief : 0.0);
+				const FVector Edge = FVector(Candidate.X, Candidate.Y, Threshold) + Rotation.RotateVector(EdgeLocal);
+				const FCollisionShape Rider = FCollisionShape::MakeCapsule(36.f, 87.f);
+				const FCollisionQueryParams ApproachQuery(SCENE_QUERY_STAT(ScalebornLotEntrance), false);
+				double Previous = Threshold;
+				double LargestStep = 0.0;
+				bool bClear = true;
+				for (double Distance : {18.0, 72.0, 126.0, 180.0, 234.0, 288.0})
+				{
+					const FVector AtApproach = Edge + Outward * Distance;
+					FHitResult Floor;
+					if (!TerrainHeight(World, AtApproach, 420.0, Region, Floor, .74)
+						|| World.OverlapBlockingTestByChannel(Floor.ImpactPoint + FVector(0, 0, 102),
+							FQuat::Identity, ECC_Pawn, Rider, ApproachQuery))
+					{
+						bClear = false;
+						break;
+					}
+					LargestStep = FMath::Max(LargestStep, FMath::Abs(Floor.ImpactPoint.Z - Previous));
+					Previous = Floor.ImpactPoint.Z;
+				}
+				if (!bClear || LargestStep > 37.0) continue;
+				Score += LargestStep * 1.8;
+				if (Score >= Best) continue;
+			}
 			Best = Score;
 			Feet = Candidate;
 			Rise = Relief;
@@ -244,12 +275,19 @@ bool ScalebornArchiveArchitecture::FindLot(UWorld& World, FName Region, FVector 
 	return Best != TNumericLimits<double>::Max();
 }
 
-FVector ScalebornArchiveArchitecture::SeatOnGrade(AScalebornExpeditionSite& Site, FVector Feet, FQuat Facing, FVector Size, double Rise)
+FVector ScalebornArchiveArchitecture::SeatOnGrade(AScalebornExpeditionSite& Site, FName Region, FVector Feet, FQuat Facing, FVector Size,
+	double Rise, TOptional<FVector> Approach, double EntranceOffset, bool bRequireApproach)
 {
 	if (Rise <= 22.) return Feet;
 	// A level masonry footing meets the uphill edge and extends below the downhill
 	// edge. It stays inside the surveyed footprint, including at the forge counter.
-	auto* Stone = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CastleTown/Materials/Instances/MI_BrickWall.MI_BrickWall"));
+	const TCHAR* DefaultStone = TEXT("/Game/CastleTown/Materials/Instances/MI_BrickWall.MI_BrickWall");
+	const TCHAR* Material = DefaultStone;
+	if (Region == TEXT("VolcanoLand")) Material = TEXT("/Game/Demonic_Village/Materials/Material_Instances/MI_Stone_Blocks.MI_Stone_Blocks");
+	else if (Region == TEXT("SouthwestIsland") || Region == TEXT("NorthwestIsland"))
+		Material = TEXT("/Game/ElvenWatchtower/Materials/MI/MI_Stone_Set_Small_NN_01a.MI_Stone_Set_Small_NN_01a");
+	auto* Stone = LoadObject<UMaterialInterface>(nullptr, Material);
+	if (!Stone && Material != DefaultStone) Stone = LoadObject<UMaterialInterface>(nullptr, DefaultStone);
 	auto* Block = LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (!Stone || !Block) return Feet;
 	const double Height = Rise+12.;
@@ -258,7 +296,119 @@ FVector ScalebornArchiveArchitecture::SeatOnGrade(AScalebornExpeditionSite& Site
 	auto* Foundation = Site.AddMesh(*Block,WorldFooting.GetRelativeTransform(Site.GetActorTransform()),true);
 	Foundation->SetMaterial(0,Stone);
 	Foundation->ComponentTags.Add(TEXT("ScalebornArchitectureFooting"));
-	return Feet+FVector(0,0,Rise-1.);
+	if (Approach)
+	{
+		// Use the face toward the authored approach. Every tread uses the same levelled footing datum.
+		const FVector Local = Facing.UnrotateVector((*Approach - Feet).GetSafeNormal2D());
+		const int32 Axis = FMath::Abs(Local.X / Size.X) >= FMath::Abs(Local.Y / Size.Y) ? 0 : 1;
+		FVector Outward = FVector::ZeroVector;
+		Outward[Axis] = Local[Axis] < 0.0 ? -1.0 : 1.0;
+		Outward = Facing.RotateVector(Outward);
+		const double Edge = Size[Axis] * .495;
+		const double Width = FMath::Min(125.0, Size[1 - Axis] * .72);
+		const double SideMargin = FMath::Max(0.0, Size[1 - Axis] * .495 - Width * .5);
+		FVector Shift = FVector::ZeroVector;
+		Shift[1 - Axis] = FMath::Clamp(EntranceOffset, -SideMargin, SideMargin);
+		const FVector ApproachOrigin = Feet + Facing.RotateVector(Shift);
+		const double TopZ = Feet.Z + Rise;
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornFootingApproach), false, &Site);
+		constexpr double Tread = 34.0;
+		for (int32 Count = 2; Width >= 100.0 && Count <= 9; ++Count)
+		{
+			FHitResult Landing;
+			FHitResult ApproachFloor;
+			const FVector Start = ApproachOrigin + Outward * (Edge + (Count - 1) * Tread + 12.0);
+			if (!TerrainHeight(*Site.GetWorld(), Start, 650.0, Region, Landing)
+				|| !TerrainHeight(*Site.GetWorld(), Start + Outward * 55.0, 650.0, Region, ApproachFloor)
+				|| FMath::Abs(Landing.ImpactPoint.Z - ApproachFloor.ImpactPoint.Z) > 21.0) continue;
+			const double Riser = (TopZ - Landing.ImpactPoint.Z) / Count;
+			if (FMath::Abs(Riser) < 8.0 || FMath::Abs(Riser) > 21.0) continue;
+			TArray<FTransform, TInlineAllocator<9>> Steps;
+			for (int32 Index = 0; Index < Count - 1; ++Index)
+			{
+				FHitResult Floor;
+				FVector At = ApproachOrigin + Outward * (Edge + (Index + .50) * Tread);
+				const double WalkZ = TopZ - Riser * (Index + 1);
+				if (!TerrainHeight(*Site.GetWorld(), At, 650.0, Region, Floor, .62)
+					|| Floor.ImpactPoint.Z > WalkZ || WalkZ - Floor.ImpactPoint.Z > 240.0) break;
+				At.Z = WalkZ + 92.0;
+				if (Site.GetWorld()->OverlapBlockingTestByChannel(At, FQuat::Identity, ECC_Pawn,
+					FCollisionShape::MakeCapsule(36.f, 85.f), Query)) break;
+				const double StepHeight = WalkZ - Floor.ImpactPoint.Z + 12.0;
+				At.Z = WalkZ - StepHeight * .5;
+				Steps.Emplace(Outward.Rotation(), At, FVector(Tread + 2.0, Width, StepHeight) / 100.0);
+			}
+			if (Steps.Num() != Count - 1) continue;
+			for (const FTransform& Step : Steps)
+			{
+				auto* Part = Site.AddMesh(*Block, Step.GetRelativeTransform(Site.GetActorTransform()), true);
+				Part->SetMaterial(0, Stone);
+				Part->ComponentTags.Add(TEXT("ScalebornArchitectureApproach"));
+			}
+			return Feet + FVector(0, 0, Rise - 1.0);
+		}
+
+		// A road can meet a mine platform from uphill. Bridge the break in grade
+		// with a short stone ramp when discrete treads cannot sit on the slope.
+		const FVector Inner = ApproachOrigin + Outward * (Edge - 9.0);
+		const FVector Side = FVector::CrossProduct(FVector::UpVector, Outward);
+		for (double Length : {155.0, 215.0, 275.0, 335.0, 395.0})
+		{
+			if (Width < 100.0) break;
+			const FVector Outer = Inner + Outward * Length;
+			FHitResult Landing, Beyond;
+			if (!TerrainHeight(*Site.GetWorld(), Outer, 650.0, Region, Landing, .75)
+				|| !TerrainHeight(*Site.GetWorld(), Outer + Outward * 45.0, 650.0, Region, Beyond, .75)
+				|| FMath::Abs(Landing.ImpactPoint.Z - Beyond.ImpactPoint.Z) > 25.0) continue;
+			const double DeltaZ = Landing.ImpactPoint.Z - 3.0 - TopZ;
+			if (FMath::Abs(DeltaZ) < 18.0 || FMath::Abs(DeltaZ) > Length * .48) continue;
+
+			bool bClear = true;
+			double Thickness = 22.0;
+			for (double Progress : {.15, .35, .55, .75, .95})
+			{
+				for (double Across : {-Width * .32, 0.0, Width * .32})
+				{
+					FVector At = Inner + Outward * (Length * Progress) + Side * Across;
+					const double Surface = TopZ + DeltaZ * Progress;
+					FHitResult Floor;
+					if (!TerrainHeight(*Site.GetWorld(), At, 650.0, Region, Floor, .5)
+						|| Floor.ImpactPoint.Z > Surface + 21.0 || Surface - Floor.ImpactPoint.Z > 95.0)
+					{
+						bClear = false;
+						break;
+					}
+					At.Z = FMath::Max(Surface, Floor.ImpactPoint.Z) + 93.0;
+					if (Site.GetWorld()->OverlapBlockingTestByChannel(At, FQuat::Identity, ECC_Pawn,
+						FCollisionShape::MakeCapsule(36.f, 85.f), Query))
+					{
+						bClear = false;
+						break;
+					}
+					Thickness = FMath::Max(Thickness, Surface - Floor.ImpactPoint.Z + 12.0);
+				}
+				if (!bClear) break;
+			}
+			if (!bClear) continue;
+
+			const FQuat RampFacing = (Outward * Length + FVector::UpVector * DeltaZ).Rotation().Quaternion();
+			FVector RampCenter = (Inner + Outer) * .5;
+			RampCenter.Z = TopZ + DeltaZ * .5;
+			RampCenter -= RampFacing.GetUpVector() * (Thickness * .5);
+			const FTransform Ramp(RampFacing, RampCenter, FVector(FMath::Sqrt(FMath::Square(Length) + FMath::Square(DeltaZ)),
+				Width, Thickness) / 100.0);
+			auto* Part = Site.AddMesh(*Block, Ramp.GetRelativeTransform(Site.GetActorTransform()), true);
+			Part->SetMaterial(0, Stone);
+			Part->ComponentTags.Add(TEXT("ScalebornArchitectureRamp"));
+			return Feet + FVector(0, 0, Rise - 1.);
+		}
+	}
+	if (bRequireApproach)
+	{
+		Foundation->DestroyComponent();
+		return Feet;
+	}
+	return Feet + FVector(0, 0, Rise - 1.);
 }
 
 void ScalebornArchiveArchitecture::PlaceRegion(UWorld& World, ULevel& Level, FName Region, const FTransform& Placement)

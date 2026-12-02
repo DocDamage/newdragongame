@@ -1,4 +1,6 @@
 #include "ScalebornRiderActionComponent.h"
+#include "ScalebornPlayerSnapshot.h"
+#include "ScalebornFabGameplay.h"
 
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -9,6 +11,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
 #include "ScalebornRiderAnimationComponent.h"
+#include "ScalebornPlayerController.h"
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -122,6 +125,28 @@ void UScalebornRiderActionComponent::ResupplyFirearms()
 	RifleReserve = 25;
 }
 
+void UScalebornRiderActionComponent::CaptureFirearms(FScalebornFirearmSnapshot& Out) const
+{
+	Out.RightHand = PistolRounds;
+	Out.LeftHand = OffHandRounds;
+	Out.Rifle = RifleRounds;
+	Out.PistolReserve = PistolReserve;
+	Out.RifleReserve = RifleReserve;
+	Out.bNextShotLeft = bUseLeftPistol;
+}
+
+void UScalebornRiderActionComponent::RestoreFirearms(const FScalebornFirearmSnapshot& Saved)
+{
+	PistolRounds = FMath::Clamp(Saved.RightHand, 0, ScalebornFirearm::PistolCapacity);
+	OffHandRounds = FMath::Clamp(Saved.LeftHand, 0, ScalebornFirearm::PistolCapacity);
+	RifleRounds = FMath::Clamp(Saved.Rifle, 0, ScalebornFirearm::RifleCapacity);
+	PistolReserve = FMath::Clamp(Saved.PistolReserve, 0, 30);
+	RifleReserve = FMath::Clamp(Saved.RifleReserve, 0, 25);
+	bUseLeftPistol = Saved.bNextShotLeft;
+	PendingPistolHands = 0;
+	QueuedPistolVolley.Reset();
+}
+
 FString UScalebornRiderActionComponent::GetFirearmAmmoPrompt() const
 {
 	if (!HasFirearm()) return FString();
@@ -231,6 +256,8 @@ void UScalebornRiderActionComponent::TickDualPistolAction(float Progress, float 
 			Loaded += Transfer;
 			PistolReserve -= Transfer;
 			PendingPistolHands &= ~Hand;
+			if (Transfer > 0)
+				if (auto* Player = Cast<AScalebornPlayerController>(GetRiderCombatController())) Player->MarkPlayerResourcesChanged();
 		}
 	}
 	if (Progress >= 1.f)
@@ -265,6 +292,8 @@ void UScalebornRiderActionComponent::TickFirearmAction(float Progress, float Del
 		const int32 Transfer = FMath::Min(Capacity - Loaded, Reserve);
 		Loaded += Transfer;
 		Reserve -= Transfer;
+		if (Transfer > 0)
+			if (auto* Player = Cast<AScalebornPlayerController>(GetRiderCombatController())) Player->MarkPlayerResourcesChanged();
 	}
 	if (Progress >= 1.f)
 	{
@@ -281,6 +310,7 @@ void UScalebornRiderActionComponent::FireRound(bool bLeft)
 	int32& Rounds = bLeft ? OffHandRounds : bPistol ? PistolRounds : RifleRounds;
 	if (!Controller || !Weapon || !Weapon->GetStaticMesh() || !HasFirearm() || Rounds <= 0) return;
 	--Rounds;
+	if (auto* Player = Cast<AScalebornPlayerController>(Controller)) Player->MarkPlayerResourcesChanged();
 
 	FVector View;
 	FRotator Look;
@@ -307,7 +337,8 @@ void UScalebornRiderActionComponent::FireRound(bool bLeft)
 	AActor* Target = Impact.GetActor();
 	if (Target && (Target->IsA<APawn>() || Target->ActorHasTag(TEXT("ScalebornDamageable"))))
 	{
-		UGameplayStatics::ApplyPointDamage(Target, bPistol ? 28.f : 45.f, Direction, Impact, Controller, Rider, nullptr);
+		const float Damage = UScalebornFabGameplay::ScaleRiderDamage(Controller, EScalebornRiderDamage::Ranged, bPistol ? 28.f : 45.f);
+		UGameplayStatics::ApplyPointDamage(Target, Damage, Direction, Impact, Controller, Rider, nullptr);
 	}
 }
 

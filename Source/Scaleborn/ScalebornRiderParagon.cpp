@@ -1,4 +1,5 @@
 #include "ScalebornRiderActionComponent.h"
+#include "ScalebornFabGameplay.h"
 
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -277,6 +278,9 @@ void UScalebornRiderActionComponent::CaptureRoost()
 
 void UScalebornRiderActionComponent::ApplyAreaImpact(const FVector& Center, float Radius, float Damage)
 {
+	const auto Channel = TechniqueAction == ETechniqueAction::GroundCast || TechniqueAction == ETechniqueAction::HoverCast
+		? EScalebornRiderDamage::Magic : EScalebornRiderDamage::Melee;
+	Damage = UScalebornFabGameplay::ScaleRiderDamage(Rider->GetController(), Channel, Damage);
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(ScarlettAreaAttack), false, Rider);
 	FCollisionObjectQueryParams Objects(ECC_Pawn);
 	Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
@@ -1019,6 +1023,7 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 		const float NormalSpeed = LocomotionSpeed.Get(Movement->MaxWalkSpeed);
 		SetParagonMovement(FMath::Max(1000.f, NormalSpeed * 1.55f), false, LookYaw, DeltaTime);
 		LocomotionClip = RunLikeHell;
+		Animation->UpdateGroundLoopRate(LocomotionClip, DeltaTime);
 		BackJogPhase = EBackJogPhase::None;
 		bIdleTurnInitialized = false;
 		return true;
@@ -1028,6 +1033,7 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 	{
 		SetParagonMovement(120.f, false, LookYaw, DeltaTime);
 		LocomotionClip = Skipping;
+		Animation->UpdateGroundLoopRate(LocomotionClip, DeltaTime);
 		BackJogPhase = EBackJogPhase::None;
 		bIdleTurnInitialized = false;
 		return true;
@@ -1137,6 +1143,7 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 	}
 	if (Desired == LocomotionClip)
 	{
+		if (bLoop && bMoving) Animation->UpdateGroundLoopRate(Desired, DeltaTime);
 		return !Desired.IsNone();
 	}
 	if (Desired.IsNone())
@@ -1149,6 +1156,7 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 	{
 		LocomotionClip = Desired;
 		LocomotionTime = 0.f;
+		if (bLoop && bMoving) Animation->UpdateGroundLoopRate(Desired, DeltaTime);
 		return true;
 	}
 	return false;

@@ -35,6 +35,8 @@ def run():
     player = unreal.GameplayStatics.get_player_controller(world, 0)
     yield from until(lambda: player and player.get_controlled_pawn(), "Scarlett did not spawn")
     rider = player.get_controlled_pawn()
+    yield from until(lambda: unreal.GameplayStatics.get_time_seconds(world) > 1.5, "The start sequence did not settle", 35)
+    unreal.SystemLibrary.execute_console_command(world, "t.MaxFPS 30")
     movement = rider.get_component_by_class(unreal.CharacterMovementComponent)
     animation = rider.get_component_by_class(unreal.ScalebornRiderAnimationComponent)
     action = rider.get_component_by_class(unreal.ScalebornRiderActionComponent)
@@ -88,10 +90,14 @@ def run():
     def left_grip():
         return left.is_visible() and not right.is_visible()
 
-    def jump():
-        yield from tap("SpaceBar")
-        yield from until(movement.is_falling, "Scarlett did not jump")
-        yield from frames(3)
+    def jump(height=38):
+        base_z = rider.get_actor_location().z
+        player.simulate_key("SpaceBar", True)
+        try:
+            yield from until(lambda: movement.is_falling() and rider.get_actor_location().z > base_z + height,
+                             "Scarlett did not reach the airborne attack height")
+        finally:
+            player.simulate_key("SpaceBar", False)
 
     def aerial():
         yield from place()
@@ -119,15 +125,21 @@ def run():
     yield from record("aerial_combo", aerial())
 
     def pound(button):
+        yield from until(player.can_load_progress, "Previous combat action was still active")
         yield from place()
-        enemies = [sentry(121, -90), sentry(121, 90), sentry(360)]
-        before = [enemy.get_health() for enemy in enemies]
+        enemies = []
         try:
             yield from tap(button)
             assert active() != prefix + "Air/GroundPound"
-            yield from jump()
-            yield from tap(button)
-            yield from watch(prefix + "Air/GroundPound")
+            yield from until(player.can_load_progress, "The grounded heavy attack did not finish")
+            enemies = [sentry(121, -90), sentry(121, 90), sentry(360)]
+            before = [enemy.get_health() for enemy in enemies]
+            yield from jump(height=95)
+            player.simulate_key(button, True)
+            try:
+                yield from watch(prefix + "Air/GroundPound")
+            finally:
+                player.simulate_key(button, False)
             right_grip()
             assert movement.is_falling() and [enemy.get_health() for enemy in enemies] == before
             yield from watch(prefix + "Air/GroundPoundLanding")
@@ -136,13 +148,14 @@ def run():
             yield from until(lambda: left_grip() and not player.is_move_input_ignored(), "Ground pound did not release movement")
             damage = [health - enemy.get_health() for health, enemy in zip(before, enemies)]
             assert damage == [36, 36, 0], damage
-            return {"landing_damage": damage, "movement_restored": True}
+            return {"input": button, "landing_damage": damage, "movement_restored": True}
         finally:
             for enemy in enemies:
                 enemy.destroy_actor()
 
     yield from record("ground_pound", pound("LeftAlt"))
-    yield from record("ground_pound_controller", pound("Gamepad_RightThumbstick"))
+    yield from record("ground_pound_dive", pound("C"))
+    yield from record("ground_pound_controller", pound("Gamepad_RightShoulder"))
 
     def parry(modifier=None):
         yield from place()
@@ -154,8 +167,10 @@ def run():
         health = gameplay.get_health()
         try:
             yield from until(lambda: str(enemy.get_active_animation()) == enemy_clip, "Sentry never swung", 12)
-            lead = max(0, round(enemy_attack.get_play_length() * .42 / 1.25 * 30) - 3)
-            yield from frames(lead)
+            started = unreal.GameplayStatics.get_time_seconds(world)
+            guard_at = max(0, enemy_attack.get_play_length() * .42 / 1.25 - .12)
+            yield from until(lambda: unreal.GameplayStatics.get_time_seconds(world) - started >= guard_at,
+                             "The sentry swing did not reach the parry window", 4)
             if modifier:
                 player.simulate_key(modifier, True)
             player.simulate_key("RightMouseButton", True)

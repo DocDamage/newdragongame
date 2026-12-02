@@ -22,7 +22,7 @@ namespace
 	const FName VendorGarden(TEXT("Farm_Plot_Small"));
 	const FName Irrigated(TEXT("IrrigatedBed"));
 	const FName Barrel(TEXT("RainBarrel"));
-	const FName Chest(TEXT("StorageChest"));
+	const FName HomeStorageChest(TEXT("StorageChest"));
 	const FName Rack(TEXT("DryingRack"));
 	const FName Smoker(TEXT("FishSmoker"));
 	const FName Timber(TEXT("Timber"));
@@ -58,7 +58,7 @@ namespace
 	};
 	const FHomePlan Workshop[] = {
 		{Garden, TEXT("garden bed"), 1}, {Barrel, TEXT("rain barrel"), 2},
-		{Chest, TEXT("storage chest"), 2}, {Rack, TEXT("drying rack"), 2},
+		{HomeStorageChest, TEXT("storage chest"), 2}, {Rack, TEXT("drying rack"), 2},
 		{Irrigated, TEXT("irrigated bed"), 2, TEXT("SealedCistern")}, {Smoker, TEXT("fish smoker"), 3, TEXT("TideCave")},
 	};
 	struct FHomeCrop
@@ -245,7 +245,7 @@ bool AScalebornHyperSite::IsHomeBed() const
 
 bool AScalebornHyperSite::IsHomeStorage() const
 {
-	return HomeState.Piece == Chest && VendorActor.IsValid();
+	return HomeState.Piece == HomeStorageChest && VendorActor.IsValid();
 }
 
 FString AScalebornHyperSite::GetHomesteadPrompt() const
@@ -277,7 +277,7 @@ FString AScalebornHyperSite::GetHomesteadPrompt() const
 		return Planted && IsBuildingSite() ? FString::Printf(TEXT("E / Y Harvest crop (%s)"), Planted->Label) : TEXT("E / Y Harvest crop");
 	}
 	if (HomeState.Piece == Barrel) return FString(TEXT("E / Y Water nearby beds")) + Dismantle;
-	if (HomeState.Piece == Chest) return FString(TEXT("E / Y Open storage chest")) + Dismantle;
+	if (HomeState.Piece == HomeStorageChest) return FString(TEXT("E / Y Open storage chest")) + Dismantle;
 	if (HomeState.Piece == Rack || HomeState.Piece == Smoker)
 	{
 		if (!HomeState.Batch.IsNone()) return HomeState.BatchReadyAt <= HomeNow() ? TEXT("E / Y Collect provisions") : TEXT("Preparing provisions");
@@ -358,7 +358,7 @@ bool AScalebornHyperSite::UseHomestead(ACharacter& Rider, AScalebornPlayerContro
 		Player.ClientMessage(Watered > 0 ? FString::Printf(TEXT("Watered %d nearby beds."), Watered) : TEXT("No nearby beds need water."));
 		return true;
 	}
-	if (HomeState.Piece == Chest) return Player.OpenHomeStorage(*this);
+	if (HomeState.Piece == HomeStorageChest) return Player.OpenHomeStorage(*this);
 	if (HomeState.Piece == Rack || HomeState.Piece == Smoker) return UseHomeProcessor(Rider, Player);
 	if (auto* Build = VendorActor.Get())
 	{
@@ -561,7 +561,7 @@ AActor* AScalebornHyperSite::SpawnHomePiece(ACharacter& Rider, FName Piece, int3
 		Primary = HomeMesh(*Visual, TEXT("/Game/Hyper/ResourcePack/Structures/Growing_Plot/SM_Growing_Plot_Small"), FVector::ZeroVector, 154, true);
 		if (Piece == Irrigated) HomeMesh(*Visual, TEXT("/Game/Viking_Village/Meshes/Props/WoodBarrel_01a/SM_WoodBarrel_01a"), {66,34,0}, 46);
 	}
-	else if (Piece == Chest) Primary = HomeMesh(*Visual, TEXT("/Game/Viking_Village/Meshes/Props/WoodChest/SM_WoodChest_01a"), FVector::ZeroVector, 115, true);
+	else if (Piece == HomeStorageChest) Primary = HomeMesh(*Visual, TEXT("/Game/Viking_Village/Meshes/Props/WoodChest/SM_WoodChest_01a"), FVector::ZeroVector, 115, true);
 	else if (Piece == Barrel) Primary = HomeMesh(*Visual, TEXT("/Game/Viking_Village/Meshes/Props/WoodBarrel_01a/SM_WoodBarrel_01a"), FVector::ZeroVector, 91, true);
 	else if (Piece == Rack || Piece == Smoker)
 	{
@@ -647,7 +647,7 @@ bool AScalebornPlayerController::ConsumeHomeSupply(FName Item)
 	const auto* Supply = ScalebornHomestead::FindSupply(Item);
 	auto* Inventory = TrackedInventory.Get();
 	auto* Actions = GetRiderActions();
-	if (!Supply || !Inventory || !Actions || !Actions->CanUseFabEquipment() || !FabGameplay
+	if (bRestoringProgress || !Supply || !Inventory || !Actions || !Actions->CanUseFabEquipment() || !FabGameplay
 		|| FabGameplay->GetHealth() <= 0.f || (Supply->Healing <= 0.f && !Supply->bSmokable)) return false;
 	if (Supply->bSmokable)
 	{
@@ -670,8 +670,12 @@ bool AScalebornPlayerController::ConsumeHomeSupply(FName Item)
 		}
 		return true;
 	}
-	if (FabGameplay->GetHealth() >= FabGameplay->GetMaxHealth() || !Inventory->SpendHomeSupply(Item, 1)) return false;
-	FabGameplay->HealScarlett(Supply->Healing);
+	{
+		const TGuardValue<bool> Transaction(bRestoringProgress, true);
+		if (!FabGameplay->ConsumeHealing(Supply->Healing, [Inventory, Item] { return Inventory->SpendHomeSupply(Item, 1); }))
+			return false;
+	}
+	QueueProgressSave();
 	return true;
 }
 

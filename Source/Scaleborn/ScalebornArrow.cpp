@@ -6,6 +6,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "ScalebornCollision.h"
+#include "ScalebornWorldBoss.h"
 
 AScalebornArrow::AScalebornArrow()
 {
@@ -35,6 +37,8 @@ AScalebornArrow::AScalebornArrow()
 void AScalebornArrow::Launch(UStaticMesh* Model, const FVector& Direction, AActor* Mount, float InDamage, float SpeedScale, float SizeScale)
 {
 	Damage = InDamage;
+	if (AScalebornWorldBoss::IsSkeletalHitTargetPilotEnabled())
+		Collision->SetCollisionObjectType(ScalebornCollision::Projectile);
 	Collision->IgnoreActorWhenMoving(GetOwner(), true);
 	if (Mount)
 	{
@@ -69,7 +73,9 @@ void AScalebornArrow::OnArrowStopped(const FHitResult& Hit)
 {
 	Collision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	AActor* Target = Hit.GetActor();
-	if (Target && Target->CanBeDamaged() && (Target->IsA<APawn>() || Target->ActorHasTag(TEXT("ScalebornDamageable"))))
+	const auto* Boss = Cast<AScalebornWorldBoss>(Target);
+	if (Target && Target->CanBeDamaged() && (!Boss || Boss->AcceptsHitComponent(Hit.GetComponent()))
+		&& (Target->IsA<APawn>() || Target->ActorHasTag(TEXT("ScalebornDamageable"))))
 	{
 		UGameplayStatics::ApplyPointDamage(Target, Damage, GetActorForwardVector(), Hit,
 			GetInstigatorController(), this, UDamageType::StaticClass());

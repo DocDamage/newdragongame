@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "ScalebornGroundFootLock.h"
 #include "Components/ActorComponent.h"
 #include "Engine/DataAsset.h"
 #include "ScalebornCapeFlourish.h"
@@ -156,6 +157,9 @@ public:
 	UAnimSequence* GetPairedAnimation(FName ClipId) const;
 	const FScalebornPairedScene* FindPairedScene(FName Id) const;
 	float GetActiveMontageLength() const;
+	void UpdateGroundLoopRate(FName OwnerClip, float DeltaSeconds);
+	bool PlayGroundStop(FName Clip, float BrakingDistance);
+	void UpdateGroundStopRate(FName Clip, float RemainingDistance, float GroundSpeed, float DeltaSeconds);
 
 protected:
 	virtual void BeginPlay() override;
@@ -182,7 +186,7 @@ private:
 	FName GetAutomaticClip(float DeltaTime);
 	FName GetMountedPose(FName Loop, FName Start, float DeltaTime);
 	bool PlayClip(FName ClipId, bool bLoop, float PlayRate, bool bCombatBlend = false, bool bHoldUntilEnd = false, float BlendInOverride = -1.f,
-		bool bKeepCycle = false, bool bDisableRootMotion = false);
+		bool bKeepCycle = false, bool bDisableRootMotion = false, float InitialPosition = 0.f, UAnimSequence* PoseOverride = nullptr);
 	UAnimSequence* ResolveClip(FName ClipId) const;
 	USkeletalMeshComponent* GetDriver() const;
 
@@ -197,6 +201,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> ActiveMontage;
+	TWeakObjectPtr<UAnimMontage> GroundPoseOwner;
+	TWeakObjectPtr<UAnimMontage> GroundStopOwner;
+	FScalebornGroundFootLock GroundFootLock;
+	float RequestedGroundRate = 1.f;
+	float AppliedGroundRate = 1.f;
+	bool bCanCorrectGroundRate = false;
 
 	TWeakObjectPtr<ACharacter> Mount;
 	FScalebornRideFinished OnRideFinished;

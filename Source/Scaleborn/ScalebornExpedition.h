@@ -7,6 +7,7 @@
 
 class ACharacter;
 class AScalebornPlayerController;
+class AScalebornPopulationCharacter;
 class ULevel;
 class UStaticMesh;
 class UStaticMeshComponent;
@@ -23,6 +24,9 @@ namespace ScalebornExpedition
 	void PlaceRegion(UWorld& World, ULevel& Level, FName Region);
 	void RefreshSettlementChanges(const AScalebornPlayerController& Player, FName Quest = NAME_None);
 	void AppendMapMarkers(const AScalebornPlayerController& Player, TArray<FScalebornMapMarker>& Markers);
+	void AppendResidentFacts(const AScalebornPopulationCharacter& Resident, const AScalebornPlayerController& Player, TArray<FString>& Facts);
+	enum class EResidentQuestion : uint8 { Local, Hazards, Directions };
+	FString AuthoredResidentAnswer(const AScalebornPopulationCharacter& Resident, EResidentQuestion Question);
 	FString Journal(const AScalebornPlayerController& Player);
 }
 
@@ -81,6 +85,9 @@ class AScalebornExpeditionPool : public APhysicsVolume
 public:
 	AScalebornExpeditionPool();
 	void SetPoolExtent(FVector Extent);
+
+protected:
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
 	UPROPERTY()

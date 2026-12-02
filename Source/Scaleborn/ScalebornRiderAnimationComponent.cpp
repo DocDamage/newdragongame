@@ -1,4 +1,6 @@
 #include "ScalebornRiderAnimationComponent.h"
+#include "ScalebornGroundMotion.h"
+#include "ScalebornSandSlide.h"
 
 #include "Misc/PackageName.h"
 
@@ -217,7 +219,7 @@ TArray<FName> UScalebornRiderAnimationComponent::GetRiderAnimationIds() const
 }
 
 bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float PlayRate, bool bCombatBlend, bool bHoldUntilEnd,
-	float BlendInOverride, bool bKeepCycle, bool bDisableRootMotion)
+	float BlendInOverride, bool bKeepCycle, bool bDisableRootMotion, float InitialPosition, UAnimSequence* PoseOverride)
 {
 	USkeletalMeshComponent* Driver = GetDriver();
 	UAnimInstance* Anim = Driver ? Driver->GetAnimInstance() : nullptr;
@@ -225,7 +227,7 @@ bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float
 	{
 		return false;
 	}
-	UAnimSequence* Sequence = ResolveClip(ClipId);
+	UAnimSequence* Sequence = PoseOverride ? PoseOverride : ResolveClip(ClipId);
 	if (!Sequence || ClipId.ToString().StartsWith(TEXT("Weapons/SpearProp/")))
 	{
 		return false;
@@ -235,7 +237,9 @@ bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float
 	const float BlendOut = bCombatBlend ? 0.14f : 0.18f;
 	const bool bHoldClip = bHoldUntilEnd || (Sequence && RiderClips::HasLockedAirDismountRoot(ClipId, *Sequence));
 	const float BlendOutTrigger = bHoldClip ? 0.f : bCombatBlend ? 0.06f : -1.f;
-	float StartTime = 0.f;
+	float StartTime = InitialPosition;
+	const FScalebornGroundClip* PreviousGroundClip = nullptr;
+	const FScalebornGroundClip* IncomingGroundClip = nullptr;
 	if (bKeepCycle && bLoop && Sequence && ActiveMontage && Anim->Montage_IsActive(ActiveMontage))
 	{
 		const UAnimSequence* OldSequence = ResolveClip(ActiveClip);
@@ -244,6 +248,23 @@ bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float
 		{
 			const float Phase = FMath::Fmod(Anim->Montage_GetPosition(ActiveMontage), OldLength) / OldLength;
 			StartTime = Phase * Sequence->GetPlayLength();
+			if (bCanCorrectGroundRate && !bCombatBlend && (bDisableRootMotion || !Sequence->HasRootMotion())
+				&& (UScalebornGroundMotion::IsRiderCorrectionEnabled() || FScalebornGroundFootLock::IsEnabled(false)))
+			{
+				auto* Ground = GetWorld()->GetSubsystem<UScalebornGroundMotion>();
+				const auto* From = Ground ? Ground->FindClip(*OldSequence) : nullptr;
+				const auto* To = Ground ? Ground->FindClip(*Sequence) : nullptr;
+				if (From && To)
+				{
+					bool bMatchedMarkers = false;
+					StartTime = UScalebornGroundMotion::TransferPhase(*From, *To, Phase * OldLength, StartTime, &bMatchedMarkers);
+					if (bMatchedMarkers && GroundPoseOwner.Get() == ActiveMontage)
+					{
+						PreviousGroundClip = From;
+						IncomingGroundClip = To;
+					}
+				}
+			}
 		}
 	}
 	UAnimMontage* Montage = Sequence ? Anim->PlaySlotAnimationAsDynamicMontage(
@@ -252,8 +273,14 @@ bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float
 	{
 		return false;
 	}
+	if (PreviousGroundClip && IncomingGroundClip)
+		GroundFootLock.RetainFor(*PreviousGroundClip, *IncomingGroundClip, GetWorld()->GetTimeSeconds() + BlendIn + .05f);
 	ActiveMontage = Montage;
 	ActiveClip = ClipId;
+	GroundPoseOwner.Reset();
+	GroundStopOwner.Reset();
+	RequestedGroundRate = AppliedGroundRate = PlayRate;
+	bCanCorrectGroundRate = bLoop && !bCombatBlend && (bDisableRootMotion || !Sequence->HasRootMotion());
 	if (bDisableRootMotion)
 	{
 		if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage))
@@ -270,6 +297,84 @@ bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float
 		}
 	}
 	return true;
+}
+
+void UScalebornRiderAnimationComponent::UpdateGroundLoopRate(FName OwnerClip, float DeltaSeconds)
+{
+	if (!bCanCorrectGroundRate || OwnerClip != ActiveClip || !ActiveMontage) return;
+	const auto* Rider = CastChecked<ACharacter>(GetOwner());
+	auto* Anim = GetDriver()->GetAnimInstance();
+	if (!Anim || !Anim->Montage_IsPlaying(ActiveMontage)) return;
+	GroundPoseOwner = ActiveMontage;
+
+	float Rate = RequestedGroundRate;
+	if (UScalebornGroundMotion::IsRiderCorrectionEnabled() && Rider->GetCharacterMovement()->IsMovingOnGround())
+	{
+		const auto* Sequence = ResolveClip(OwnerClip);
+		const auto* Slide = Rider->FindComponentByClass<UScalebornSandSlideComponent>();
+		auto* Ground = GetWorld()->GetSubsystem<UScalebornGroundMotion>();
+		if (const auto* Clip = Sequence && Ground && (!Slide || !Slide->IsSliding()) ? Ground->FindClip(*Sequence) : nullptr)
+			Rate = UScalebornGroundMotion::CorrectRate(RequestedGroundRate, AppliedGroundRate,
+				UScalebornGroundMotion::GroundSpeed(*Rider), Clip->AuthoredSpeed * GetDriver()->GetComponentScale().X, DeltaSeconds);
+	}
+	if (!FMath::IsNearlyEqual(Rate, AppliedGroundRate, .001f))
+	{
+		Anim->Montage_SetPlayRate(ActiveMontage, Rate);
+		AppliedGroundRate = Rate;
+	}
+}
+
+bool UScalebornRiderAnimationComponent::PlayGroundStop(FName Clip, float BrakingDistance)
+{
+	const auto* Driver = GetDriver();
+	const auto* Sequence = ResolveClip(Clip);
+	auto* Ground = GetWorld()->GetSubsystem<UScalebornGroundMotion>();
+	const auto* Curve = Sequence && Sequence->Notifies.IsEmpty() && Ground ? Ground->FindGroundStop(*Sequence) : nullptr;
+	if (!Driver || !Curve || IsRideTransitionActive() || !FMath::IsFinite(BrakingDistance)) return false;
+	auto* InPlace = Curve->InPlaceSequence.LoadSynchronous();
+	if (!InPlace || !InPlace->bForceRootLock || InPlace->HasRootMotion() || !InPlace->Notifies.IsEmpty()
+		|| InPlace->GetSkeleton() != Sequence->GetSkeleton()
+		|| !FMath::IsNearlyEqual(InPlace->GetPlayLength(), Sequence->GetPlayLength(), .002f)) return false;
+	const float Scale = FMath::Abs(Driver->GetComponentScale().X);
+	if (Scale <= UE_SMALL_NUMBER) return false;
+	const float Total = Curve->DistanceSamples.Last();
+	const float SourceTravel = BrakingDistance / Scale;
+	if (SourceTravel < 2.f || SourceTravel >= Total) return false;
+
+	// Start at the source position with the same distance to go as the capsule.
+	// The movement component retains authority, including during the recovery pose.
+	const float Position = Curve->TimeAtDistance(Total - SourceTravel);
+	if (!PlayClip(Clip, false, 1.f, false, false, .10f, false, true, Position, InPlace)) return false;
+	GroundStopOwner = ActiveMontage;
+	bManualClip = true;
+	return true;
+}
+
+void UScalebornRiderAnimationComponent::UpdateGroundStopRate(FName Clip, float RemainingDistance, float GroundSpeed, float DeltaSeconds)
+{
+	if (Clip != ActiveClip || !ActiveMontage || GroundStopOwner.Get() != ActiveMontage || DeltaSeconds <= UE_SMALL_NUMBER) return;
+	auto* Driver = GetDriver();
+	auto* Anim = Driver ? Driver->GetAnimInstance() : nullptr;
+	const auto* Instance = Anim ? Anim->GetActiveInstanceForMontage(ActiveMontage) : nullptr;
+	if (!Instance || !Instance->IsPlaying()) return;
+	const auto* Sequence = ResolveClip(Clip);
+	auto* Ground = GetWorld()->GetSubsystem<UScalebornGroundMotion>();
+	const auto* Curve = Sequence && Sequence->Notifies.IsEmpty() && Ground ? Ground->FindGroundStop(*Sequence) : nullptr;
+	if (!Curve || !FMath::IsFinite(RemainingDistance) || !FMath::IsFinite(GroundSpeed)) return;
+	const float Scale = FMath::Abs(Driver->GetComponentScale().X);
+	if (Scale <= UE_SMALL_NUMBER) return;
+	const float Total = Curve->DistanceSamples.Last();
+	const float StopTime = Curve->TimeAtDistance(Total);
+	const float CurrentTime = Instance->GetPosition();
+	float Rate = 1.f;
+	if (GroundSpeed > 15.f || CurrentTime < StopTime - .025f)
+	{
+		const float NextRemaining = FMath::Max(0.f, RemainingDistance - GroundSpeed * DeltaSeconds);
+		const float TargetTime = Curve->TimeAtDistance(Total - NextRemaining / Scale);
+		// Keep the montage advancing forward when the measured capsule is behind the pose.
+		Rate = FMath::Clamp((TargetTime - CurrentTime) / FMath::Max(DeltaSeconds, .008f), .10f, 3.5f);
+	}
+	Anim->Montage_SetPlayRate(ActiveMontage, Rate);
 }
 
 UAnimSequence* UScalebornRiderAnimationComponent::ResolveClip(FName ClipId) const
@@ -618,6 +723,8 @@ bool UScalebornRiderAnimationComponent::FindRideGround(const ACharacter& Dragon,
 bool UScalebornRiderAnimationComponent::BeginMount(ACharacter& Dragon, FScalebornRideFinished OnFinished)
 {
 	const ACharacter* Rider = CastChecked<ACharacter>(GetOwner());
+	if (const auto* Actions = Dragon.FindComponentByClass<UScalebornDragonActionComponent>(); Actions && !Actions->CanBeMounted())
+		return false;
 	const UCharacterMovementComponent* DragonMovement = Dragon.GetCharacterMovement();
 	const bool bBothSwimming = DragonMovement->IsSwimming() && Rider->GetCharacterMovement()->IsSwimming();
 	if (!LoadedLibrary || bSeated || IsRideTransitionActive() || !Dragon.GetMesh() || !Dragon.GetMesh()->DoesSocketExist(SaddleBone)
@@ -704,6 +811,8 @@ void UScalebornRiderAnimationComponent::AttachFittedSaddle(ACharacter& Dragon) c
 bool UScalebornRiderAnimationComponent::SeatOnDragon(ACharacter& Dragon)
 {
 	ACharacter* Rider = CastChecked<ACharacter>(GetOwner());
+	if (const auto* Actions = Dragon.FindComponentByClass<UScalebornDragonActionComponent>(); Actions && !Actions->CanBeMounted())
+		return false;
 	if (!Rider->AttachToComponent(Dragon.GetMesh(), FAttachmentTransformRules::KeepWorldTransform, SaddleBone))
 	{
 		return false;
@@ -799,6 +908,14 @@ void UScalebornRiderAnimationComponent::TickRideTransition(float DeltaTime)
 	{
 		FinishRideTransition(false);
 		return;
+	}
+	if (RidePhase != ERidePhase::Dismounting)
+	{
+		if (const auto* Actions = Dragon->FindComponentByClass<UScalebornDragonActionComponent>(); Actions && !Actions->CanBeMounted())
+		{
+			FinishRideTransition(false);
+			return;
+		}
 	}
 	ACharacter* Rider = CastChecked<ACharacter>(GetOwner());
 	const double HalfHeight = Rider->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();

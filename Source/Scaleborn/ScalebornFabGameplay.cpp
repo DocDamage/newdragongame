@@ -138,7 +138,7 @@ namespace
 		return nullptr;
 	}
 
-	void ForEachStat(UObject* Object, const TCHAR* Key, TFunctionRef<void(int64, const FString&, double)> Visit)
+	void ForEachStat(UObject* Object, const TCHAR* Key, TFunctionRef<void(int64, FName, const FString&, double)> Visit)
 	{
 		FMapProperty* Field = Object ? FabProperty<FMapProperty>(Object->GetClass(), Key) : nullptr;
 		const UEnum* Enum = Field ? PropertyEnum(Field->KeyProp) : nullptr;
@@ -148,7 +148,8 @@ namespace
 		for (FScriptMapHelper::FIterator It(Map); It; ++It)
 		{
 			const int64 Index = static_cast<int64>(ReadNumber(Field->KeyProp, Map.GetKeyPtr(It.GetInternalIndex())));
-			Visit(Index, Enum->GetDisplayNameTextByValue(Index).ToString(), ReadNumber(Field->ValueProp, Map.GetValuePtr(It.GetInternalIndex())));
+			Visit(Index, Enum->GetNameByValue(Index), Enum->GetDisplayNameTextByValue(Index).ToString(),
+				ReadNumber(Field->ValueProp, Map.GetValuePtr(It.GetInternalIndex())));
 		}
 	}
 
@@ -203,6 +204,11 @@ namespace
 	FVector TargetPoint(const AActor& Target)
 	{
 		return Target.GetActorLocation() + FVector(0, 0, 44);
+	}
+
+	float DamageScaleAt(double Attribute)
+	{
+		return 1.f + FMath::Clamp(static_cast<float>(Attribute - 10.0) * .02f, 0.f, .50f);
 	}
 }
 
@@ -266,6 +272,7 @@ void UScalebornFabGameplay::EnsurePackComponents()
 	Psychokinesis = AttachFab(*Rider, TEXT("/Game/Psychokinesis_Pack/Blueprints/Telekinesis/BP_Telekinesis_Component.BP_Telekinesis_Component_C"));
 	HandyActionManager = AttachFab(*Rider, TEXT("/Game/HandyActionBase/Blueprint/BPC_HandyActionManager.BPC_HandyActionManager_C"));
 	RefreshStats(true);
+	CapturePlayerStats(InitialPlayerStats);
 }
 
 void UScalebornFabGameplay::OnRiderCombatAnimation(UAnimInstance& Animation, UAnimMontage& Montage)
@@ -298,10 +305,6 @@ void UScalebornFabGameplay::OnHandyMontageEnded(UAnimMontage* Montage, bool)
 void UScalebornFabGameplay::BindInput(UInputComponent& Input)
 {
 	Input.BindKey(EKeys::MiddleMouseButton, IE_Pressed, this, &UScalebornFabGameplay::ToggleLock);
-	Input.BindKey(EKeys::LeftBracket, IE_Pressed, this, &UScalebornFabGameplay::CycleLeft);
-	Input.BindKey(EKeys::RightBracket, IE_Pressed, this, &UScalebornFabGameplay::CycleRight);
-	Input.BindKey(EKeys::M, IE_Pressed, this, &UScalebornFabGameplay::BeginForce);
-	Input.BindKey(EKeys::M, IE_Released, this, &UScalebornFabGameplay::EndForce);
 	Input.BindKey(EKeys::Tab, IE_Pressed, this, &UScalebornFabGameplay::ToggleStats);
 	Input.BindKey(EKeys::PageUp, IE_Pressed, this, &UScalebornFabGameplay::PreviousAttribute);
 	Input.BindKey(EKeys::PageDown, IE_Pressed, this, &UScalebornFabGameplay::NextAttribute);
@@ -327,8 +330,10 @@ void UScalebornFabGameplay::ToggleLock()
 		ChooseTarget(0);
 }
 
-void UScalebornFabGameplay::CycleLeft() { ChooseTarget(-1); }
-void UScalebornFabGameplay::CycleRight() { ChooseTarget(1); }
+void UScalebornFabGameplay::CycleLockTarget(int32 Direction)
+{
+	if (LockedTarget.IsValid()) ChooseTarget(Direction);
+}
 
 void UScalebornFabGameplay::ChooseTarget(int32 Direction)
 {
@@ -436,14 +441,18 @@ void UScalebornFabGameplay::TickComponent(float DeltaTime, ELevelTick TickType, 
 	}
 }
 
-void UScalebornFabGameplay::OnRiderDamage(AActor* Damaged, float Damage, const UDamageType*, AController* Instigator, AActor* Causer)
+void UScalebornFabGameplay::OnRiderDamage(AActor* Damaged, float Damage, const UDamageType* Type, AController* Instigator, AActor* Causer)
 {
 	if (Damage <= 0.f || !Damaged || Health <= 0.f)
 		return;
-	const AActor* Source = Instigator && Instigator->GetPawn() != Damaged ? Instigator->GetPawn() : Causer;
+	const AActor* Source = Instigator && Instigator->GetPawn() && Instigator->GetPawn() != Damaged ? Instigator->GetPawn() : Causer;
 	UScalebornRiderActionComponent* Actions = Damaged->FindComponentByClass<UScalebornRiderActionComponent>();
-	Health = FMath::Max(0.f, Health - (Actions ? Actions->ModifyIncomingDamage(Damage, Source) : Damage));
-	SpawnBlood(*Damaged, Source);
+	const float Taken = Actions ? Actions->ModifyIncomingDamage(Damage, Source) : Damage;
+	if (Taken <= 0.f) return;
+	const bool bBlocked = Taken < Damage;
+	Health = FMath::Max(0.f, Health - Taken);
+	if (auto* Controller = Cast<AScalebornPlayerController>(Player())) Controller->MarkPlayerResourcesChanged();
+	if (!bBlocked) SpawnBlood(*Damaged, Source);
 	if (Health <= 0.f && Actions && Rider.Get() == Damaged)
 	{
 		EndForce();
@@ -454,6 +463,7 @@ void UScalebornFabGameplay::OnRiderDamage(AActor* Damaged, float Damage, const U
 		GetWorld()->GetTimerManager().SetTimer(RiderRespawnTimer, this, &UScalebornFabGameplay::RespawnRider, Duration, false);
 		return;
 	}
+	if (Actions) Actions->ReactToIncomingDamage(Taken, Type, Source, Causer, bBlocked);
 	if (!Player() || !Player()->IsLocalController() || !Source || Source == Damaged)
 		return;
 	if (!DamageIndicator)
@@ -526,7 +536,7 @@ void UScalebornFabGameplay::BeginForce()
 	}
 }
 
-void UScalebornFabGameplay::EndForce()
+void UScalebornFabGameplay::EndForce(bool bReleaseImpulse)
 {
 	if (ForceActor.IsValid())
 	{
@@ -540,7 +550,7 @@ void UScalebornFabGameplay::EndForce()
 		Handle->DestroyComponent();
 	}
 	ForceHandle.Reset();
-	if (ForceProp.IsValid() && RiderIsControlled())
+	if (bReleaseImpulse && ForceProp.IsValid() && RiderIsControlled())
 		ForceProp->AddImpulse(Player()->GetControlRotation().Vector() * 1120.f + FVector(0, 0, 160), NAME_None, true);
 	ForceProp.Reset();
 }
@@ -550,19 +560,111 @@ void UScalebornFabGameplay::RefreshStats(bool bFill)
 	CallFab(Stats, TEXT("recalcderivedstatsfrombaseattributes"));
 	CallFab(Stats, TEXT("totalderivedstats"));
 	const float PreviousMax = MaxHealth;
-	ForEachStat(Stats, TEXT("totalderived"), [this](int64, const FString& Display, double Value)
+	MaxHealth = 250.f;
+	ForEachStat(Stats, TEXT("totalderived"), [this](int64, FName Id, const FString&, double Value)
 	{
-		if ((Display.Contains(TEXT("Health")) || Display.Contains(TEXT("HP"))) && Value >= 10.0)
+		if (Id == TEXT("E_derivedStats::NewEnumerator1") && Value >= 10.0 && FMath::IsFinite(Value))
 			MaxHealth = Value;
 	});
 	Attributes.Reset();
-	ForEachStat(Stats, TEXT("baseattributes"), [this](int64 Key, const FString& Label, double Value)
+	MeleeDamageScale = RangedDamageScale = MagicDamageScale = 1.f;
+	ForEachStat(Stats, TEXT("baseattributes"), [this](int64 Key, FName Id, const FString& Label, double Value)
 	{
-		Attributes.Emplace(Key, FString::Printf(TEXT("%s   %d"), *Label, FMath::RoundToInt32(Value)));
+		const TCHAR* Effect = nullptr;
+		float* Modifier = nullptr;
+		if (Id == TEXT("E_attributeType::NewEnumerator4")) { Modifier = &MeleeDamageScale; Effect = TEXT("Melee"); }
+		else if (Id == TEXT("E_attributeType::NewEnumerator5")) { Modifier = &RangedDamageScale; Effect = TEXT("Ranged"); }
+		else if (Id == TEXT("E_attributeType::NewEnumerator7")) { Modifier = &MagicDamageScale; Effect = TEXT("Casting"); }
+		const bool bVigor = Id == TEXT("E_attributeType::NewEnumerator1");
+		FString Result = FString::Printf(TEXT("%s   %d"), *Label, FMath::RoundToInt32(Value));
+		bool bCanUpgrade = bVigor;
+		if (Modifier)
+		{
+			*Modifier = DamageScaleAt(Value);
+			const float Next = DamageScaleAt(Value + 1.0);
+			bCanUpgrade = Next > *Modifier;
+			Result += FString::Printf(TEXT("   %s +%.0f%%"), Effect, (*Modifier - 1.f) * 100.f);
+			if (bCanUpgrade) Result += FString::Printf(TEXT(" to +%.0f%%"), (Next - 1.f) * 100.f);
+		}
+		else if (bVigor) Result += FString::Printf(TEXT("   Max health %.0f"), MaxHealth);
+		else Result += TEXT("   Unavailable");
+		Attributes.Add({Key, MoveTemp(Result), bCanUpgrade});
 	});
 	Attributes.Sort([](const auto& A, const auto& B) { return A.Key < B.Key; });
 	SelectedAttribute = FMath::Clamp(SelectedAttribute, 0, FMath::Max(0, Attributes.Num() - 1));
 	Health = bFill ? MaxHealth : FMath::Clamp(Health + MaxHealth - PreviousMax, 0.f, MaxHealth);
+}
+
+float UScalebornFabGameplay::ScaleRiderDamage(const AController* Controller, EScalebornRiderDamage Channel, float Damage)
+{
+	const auto* PlayerController = Cast<AScalebornPlayerController>(Controller);
+	const auto* Gameplay = PlayerController ? PlayerController->GetFabGameplay() : nullptr;
+	if (!Gameplay) return Damage;
+	switch (Channel)
+	{
+	case EScalebornRiderDamage::Melee: return Damage * Gameplay->MeleeDamageScale;
+	case EScalebornRiderDamage::Ranged: return Damage * Gameplay->RangedDamageScale;
+	case EScalebornRiderDamage::Magic: return Damage * Gameplay->MagicDamageScale;
+	}
+	return Damage;
+}
+
+void UScalebornFabGameplay::CapturePlayerStats(FScalebornPlayerSnapshot& Out) const
+{
+	Out.Health = Health > 0.f ? Health : MaxHealth;
+	// Preserve the loaded values when optional vendor content cannot be instantiated locally.
+	if (Leveling)
+	{
+		Out.bHasLeveling = true;
+		Out.Level = ReadNumber(Leveling, TEXT("level"));
+		Out.UpgradeCurrency = ReadNumber(Leveling, TEXT("upgradecurrency"));
+		Out.UpgradeCost = ReadNumber(Leveling, TEXT("neededupgradecurrnecy"));
+	}
+	const auto* Field = Stats ? FabProperty<FMapProperty>(Stats->GetClass(), TEXT("baseattributes")) : nullptr;
+	if (Field && PropertyEnum(Field->KeyProp))
+	{
+		ForEachStat(Stats, TEXT("baseattributes"), [&Out](int64, FName Name, const FString&, double Value)
+		{
+			if (!Name.IsNone()) Out.BaseAttributes.Add(Name, Value);
+		});
+	}
+}
+
+void UScalebornFabGameplay::RestorePlayerStats(const FScalebornPlayerSnapshot* Saved)
+{
+	EnsurePackComponents();
+	const FScalebornPlayerSnapshot& Values = Saved ? *Saved : InitialPlayerStats;
+	const FScalebornPlayerSnapshot& LevelValues = Values.bHasLeveling ? Values : InitialPlayerStats;
+	if (Leveling && LevelValues.bHasLeveling)
+	{
+		const UClass* Class = Leveling->GetClass();
+		WriteNumber(FabProperty<FProperty>(Class, TEXT("level")), Leveling, LevelValues.Level);
+		WriteNumber(FabProperty<FProperty>(Class, TEXT("upgradecurrency")), Leveling, LevelValues.UpgradeCurrency);
+		WriteNumber(FabProperty<FProperty>(Class, TEXT("neededupgradecurrnecy")), Leveling, LevelValues.UpgradeCost);
+	}
+	auto* Field = Stats ? FabProperty<FMapProperty>(Stats->GetClass(), TEXT("baseattributes")) : nullptr;
+	const auto* Enum = Field ? PropertyEnum(Field->KeyProp) : nullptr;
+	const auto* Number = Field ? Numeric(Field->ValueProp) : nullptr;
+	if (Enum && Number)
+	{
+		FScriptMapHelper Map(Field, Field->ContainerPtrToValuePtr<void>(Stats));
+		for (FScriptMapHelper::FIterator It(Map); It; ++It)
+		{
+			const int32 Index = It.GetInternalIndex();
+			const FName Name = Enum->GetNameByValue(static_cast<int64>(ReadNumber(Field->KeyProp, Map.GetKeyPtr(Index))));
+			const double* Value = Values.BaseAttributes.Find(Name);
+			if (!Value) Value = InitialPlayerStats.BaseAttributes.Find(Name);
+			if (!Value) continue;
+			if (Number->IsFloatingPoint()) Number->SetFloatingPointPropertyValue(Map.GetValuePtr(Index), *Value);
+			else Number->SetIntPropertyValue(Map.GetValuePtr(Index), static_cast<int64>(*Value));
+		}
+	}
+	RefreshStats(true);
+	if (Saved) Health = FMath::Clamp(Saved->Health, 1.f, MaxHealth);
+	LastDamageTimer = 0.f;
+	if (DamageIndicator) DamageIndicator->SetVisibility(ESlateVisibility::Collapsed);
+	SetLockedTarget(nullptr);
+	EndForce(false);
 }
 
 void UScalebornFabGameplay::RestoreAtCamp()
@@ -572,11 +674,17 @@ void UScalebornFabGameplay::RestoreAtCamp()
 	{
 		if (auto* Actions = Rider->FindComponentByClass<UScalebornRiderActionComponent>()) Actions->ResupplyFirearms();
 	}
+	if (auto* Controller = Cast<AScalebornPlayerController>(Player())) Controller->QueueProgressSave();
 }
 
-void UScalebornFabGameplay::HealScarlett(float Amount)
+bool UScalebornFabGameplay::ConsumeHealing(float Amount, TFunctionRef<bool()> Spend)
 {
-	if (RiderIsControlled() && Amount > 0.f) Health = FMath::Min(MaxHealth, Health + Amount);
+	if (!RiderIsControlled() || !FMath::IsFinite(Amount) || Amount <= 0.f || Health >= MaxHealth) return false;
+	const float Previous = Health;
+	Health = FMath::Min(MaxHealth, Health + Amount);
+	if (Spend()) return true;
+	Health = Previous;
+	return false;
 }
 
 void UScalebornFabGameplay::AwardDefeat()
@@ -585,6 +693,7 @@ void UScalebornFabGameplay::AwardDefeat()
 	{
 		WriteNumber(FabProperty<FProperty>(Fn, TEXT("amounttoincreaseby")), Params, 50);
 	});
+	if (auto* Controller = Cast<AScalebornPlayerController>(Player())) Controller->QueueProgressSave();
 }
 
 void UScalebornFabGameplay::ToggleStats()
@@ -602,25 +711,26 @@ void UScalebornFabGameplay::PreviousAttribute() { if (bShowStats && Attributes.N
 
 void UScalebornFabGameplay::UpgradeAttribute()
 {
-	if (!bShowStats || !Attributes.IsValidIndex(SelectedAttribute) || !RiderIsControlled())
+	if (!bShowStats || !Attributes.IsValidIndex(SelectedAttribute) || !Attributes[SelectedAttribute].bCanUpgrade || !RiderIsControlled())
 		return;
 	const double Currency = ReadNumber(Leveling, TEXT("upgradecurrency"));
 	const double Price = ReadNumber(Leveling, TEXT("neededupgradecurrnecy"));
-	if (!Stats || !Leveling || Currency < Price)
+	if (!Stats || !Leveling || !FMath::IsFinite(Price) || Price <= 0.0 || Currency < Price)
 		return;
 	const double PreviousLevel = ReadNumber(Leveling, TEXT("level"));
-	const FString PreviousAttribute = Attributes[SelectedAttribute].Value;
+	const FString PreviousAttribute = Attributes[SelectedAttribute].Text;
 	CallFab(Stats, TEXT("modifybaseattributes"), [this](UFunction* Fn, void* Params)
 	{
 		WriteNumber(FabProperty<FProperty>(Fn, TEXT("key")), Params, Attributes[SelectedAttribute].Key);
 	});
 	RefreshStats(false);
-	if (Attributes.IsValidIndex(SelectedAttribute) && Attributes[SelectedAttribute].Value != PreviousAttribute)
+	if (Attributes.IsValidIndex(SelectedAttribute) && Attributes[SelectedAttribute].Text != PreviousAttribute)
 	{
 		if (ReadNumber(Leveling, TEXT("level")) == PreviousLevel)
 			CallFab(Leveling, TEXT("increasecurrentlevel"));
 		if (ReadNumber(Leveling, TEXT("upgradecurrency")) == Currency)
 			WriteNumber(FabProperty<FProperty>(Leveling->GetClass(), TEXT("upgradecurrency")), Leveling, Currency - Price);
+		if (auto* Controller = Cast<AScalebornPlayerController>(Player())) Controller->QueueProgressSave();
 	}
 }
 
@@ -631,13 +741,13 @@ void UScalebornFabGameplay::DrawStats(AScalebornHUD& HUD)
 	HUD.DrawText(FString::Printf(TEXT("Health %.0f / %.0f"), Health, MaxHealth), FLinearColor(0.88f, 0.78f, 0.64f), 35, 34);
 	if (!bShowStats)
 		return;
-	HUD.DrawRect(FLinearColor(0.04f, 0.035f, 0.043f, 0.92f), 24, 62, 315, 90 + 24 * Attributes.Num());
+	HUD.DrawRect(FLinearColor(0.04f, 0.035f, 0.043f, 0.92f), 24, 62, 365, 90 + 24 * Attributes.Num());
 	const FString Title = FString::Printf(TEXT("Level %d    Currency %d / %d"), FMath::RoundToInt32(ReadNumber(Leveling, TEXT("level"))),
 		FMath::RoundToInt32(ReadNumber(Leveling, TEXT("upgradecurrency"))), FMath::RoundToInt32(ReadNumber(Leveling, TEXT("neededupgradecurrnecy"))));
 	HUD.DrawText(Title, FLinearColor::White, 38, 74);
 	for (int32 Index = 0; Index < Attributes.Num(); ++Index)
 	{
-		HUD.DrawText(Attributes[Index].Value, Index == SelectedAttribute ? FLinearColor(1.0f, 0.76f, 0.32f) : FLinearColor::White,
+		HUD.DrawText(Attributes[Index].Text, Index == SelectedAttribute ? FLinearColor(1.0f, 0.76f, 0.32f) : FLinearColor::White,
 			38, 101 + 24 * Index);
 	}
 	HUD.DrawText(TEXT("PgUp / PgDn select    Enter upgrade"), FLinearColor(0.8f, 0.76f, 0.69f), 38, 108 + 24 * Attributes.Num());
@@ -651,4 +761,5 @@ void UScalebornFabGameplay::RespawnRider()
 	Health = MaxHealth;
 	if (auto* Actions = Scarlett->FindComponentByClass<UScalebornRiderActionComponent>()) Actions->ResupplyFirearms();
 	Controller->RespawnScarlett(*Scarlett);
+	Controller->QueueProgressSave();
 }

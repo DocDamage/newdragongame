@@ -50,6 +50,10 @@ def run():
     regions = unreal.GameplayStatics.get_actor_of_class(world, unreal.ScalebornFabRegions)
     assert systems and regions, "The Pirate Beach game mode did not initialize the expansion"
     moves = rider.get_component_by_class(unreal.CharacterMovementComponent)
+    actions = rider.get_component_by_class(unreal.ScalebornRiderActionComponent)
+    animation = rider.get_component_by_class(unreal.ScalebornRiderAnimationComponent)
+    yield from wait_for(lambda: unreal.GameplayStatics.get_time_seconds(world) > 1 and moves.is_moving_on_ground(),
+                        35, "The Pirate Beach spawn did not settle")
     origin = rider.get_actor_location()
     orientation = rider.get_actor_rotation()
     hostiles = [s for s in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.ScalebornBeachSentry)
@@ -57,10 +61,18 @@ def run():
     for hostile in hostiles:
         hostile.set_actor_tick_enabled(False)
 
-    def tap(key):
+    def tap(key, shifted=False):
+        if shifted:
+            player.simulate_key("LeftShift", True)
+            yield
         player.simulate_key(key, True)
-        yield from ticks(3)
-        player.simulate_key(key, False)
+        try:
+            yield from ticks(3)
+        finally:
+            player.simulate_key(key, False)
+            if shifted:
+                player.simulate_key("LeftShift", False)
+        yield
 
     def aim(point):
         for _ in range(12):
@@ -92,6 +104,7 @@ def run():
             assert systems.get_locked_target() == first, f"Lock-on selected {systems.get_locked_target()} instead of {first}"
             yield from tap("RightBracket")
             assert systems.get_locked_target() == second, "Right target switch missed the second sentry"
+            assert actions.get_equipped_weapon() == unreal.ScalebornRiderWeapon.NONE, "Target switch equipped a shield"
             yield from tap("LeftBracket")
             assert systems.get_locked_target() == first, "Left target switch missed the first sentry"
             yield from tap("MiddleMouseButton")
@@ -143,7 +156,54 @@ def run():
             mesh.set_enable_gravity(True)
         yield from ticks(3)
         assert not systems.has_force_prop() and mesh.get_physics_linear_velocity().length() > 250, "Release did not launch the prop"
-        return {"grab_and_release": True}
+        mesh.set_enable_gravity(False)
+        prop[0].set_actor_location(prep, False, True)
+        mesh.set_physics_linear_velocity(unreal.Vector())
+        yield from aim(prop[0].get_actor_bounds(False)[0])
+        player.simulate_key("M", True)
+        try:
+            yield from wait_for(systems.has_force_prop, 12, "Could not grab the prop a second time")
+            player.toggle_pause_menu()
+            yield from wait_for(lambda: unreal.GameplayStatics.is_game_paused(world), 10, "Pause menu did not open")
+            assert not systems.has_force_prop(), "Pause left force engaged"
+        finally:
+            player.simulate_key("M", False)
+            mesh.set_enable_gravity(True)
+            if unreal.GameplayStatics.is_game_paused(world):
+                player.toggle_pause_menu()
+        yield from wait_for(lambda: not unreal.GameplayStatics.is_game_paused(world), 10, "Pause menu did not close")
+        assert not systems.has_force_prop(), "Resume reengaged force without a fresh press"
+        rider.set_actor_location_and_rotation(origin, orientation, False, True)
+        player.set_control_rotation(orientation)
+        moves.set_movement_mode(unreal.MovementMode.MOVE_FALLING)
+        return {"grab_and_release": True, "pause_cancelled_force": True}
+
+    def crawl_and_style():
+        yield from wait_for(moves.is_moving_on_ground, 15, "No ground for the input fixture")
+        animation_name = lambda: str(animation.get_active_rider_animation())
+        yield from tap("X")
+        yield from wait_for(lambda: animation_name() == "anim_Prone_Idle", 10, "X did not enter crawl")
+        yield from tap("X")
+        yield from wait_for(lambda: "Prone" not in animation_name(), 10, "X did not exit crawl")
+
+        def walk():
+            player.simulate_key("W", True)
+            try:
+                yield from ticks(22)
+                return animation_name()
+            finally:
+                player.simulate_key("W", False)
+                yield
+
+        yield from tap("M")
+        ordinary = yield from walk()
+        assert "Boxing" not in ordinary and "Capoeira" not in ordinary, ordinary
+        yield from tap("M", shifted=True)
+        boxing = yield from walk()
+        assert "Boxing_Walking" in boxing, boxing
+        yield from tap("M")
+        assert "Boxing_Walking" in (yield from walk()), "Force key changed the chosen unarmed style"
+        return {"crawl_key": True, "unmodified_key_preserved_style": True, "shift_style_clip": boxing}
 
     def reflect():
         pad = unreal.GameplayStatics.get_all_actors_with_tag(world, "ScalebornReflectPad")
@@ -193,6 +253,10 @@ def run():
         yield from log_case("stats_lock_damage_and_sky", stats_lock_and_damage())
         yield from log_case("force", force())
         yield from log_case("velocity_reflect", reflect())
+    if selected_regions == "controls":
+        yield from log_case("lock_target_dispatch", stats_lock_and_damage())
+        yield from log_case("force_release_and_pause", force())
+        yield from log_case("crawl_and_style_dispatch", crawl_and_style())
     for name, x, y, axis, sign in (("VolcanoLand", 220000, 0, "x", 1),
                                   ("PostApocalypticDesert", 9000, 121000, "y", 1),
                                   ("MedievalKingdom", -119000, 5100, "x", -1),

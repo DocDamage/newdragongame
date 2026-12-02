@@ -250,6 +250,7 @@ def build_cap(mpc):
     mat = new_asset("M_SB_SnowCap", unreal.Material, unreal.MaterialFactoryNew())
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
     mat.set_editor_property("opacity_mask_clip_value", 0.5)
+    MEL.set_base_material_usage(mat, unreal.MaterialUsage.MATUSAGE_NANITE, True)
     inputs = mask_inputs(mat, mpc, -1800, 0)
     for i, kind in enumerate(("BC", "N", "ORD")):
         inputs.append((f"Snow{kind}", tex_object(mat, texture("T_SB_WindsweptSnow", kind), -1800, 500 + i * 130, normal=kind == "N")))

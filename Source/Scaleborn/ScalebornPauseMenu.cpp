@@ -1,4 +1,5 @@
 #include "ScalebornPauseMenu.h"
+#include "ScalebornPresentationSettings.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateColorBrush.h"
@@ -32,6 +33,7 @@
 #include "ScalebornOathShard.h"
 #include "ScalebornOutfitComponent.h"
 #include "ScalebornPlayerController.h"
+#include "ScalebornResidentMemory.h"
 #include "ScalebornFabWeaponWheel.h"
 #include "ScalebornFabGameplay.h"
 #include "ScalebornRiderActionComponent.h"
@@ -118,8 +120,11 @@ void UScalebornPauseMenu::NativeOnInitialized()
 	ResumeButton->OnClicked.AddDynamic(this, &UScalebornPauseMenu::ResumeGame);
 	AddButton(TEXT("SaveButton"), LOCTEXT("Save", "Save Game"))->OnClicked.AddDynamic(this, &UScalebornPauseMenu::SaveGame);
 	AddButton(TEXT("LoadButton"), LOCTEXT("Load", "Load Game"))->OnClicked.AddDynamic(this, &UScalebornPauseMenu::LoadGame);
+	AddButton(TEXT("CampaignsButton"), LOCTEXT("Campaigns", "Campaigns"))->OnClicked.AddDynamic(this, &UScalebornPauseMenu::OpenCampaigns);
 	AddButton(TEXT("ExpeditionJournalButton"), LOCTEXT("ExpeditionJournal", "Expedition Journal"))->OnClicked.AddDynamic(this, &UScalebornPauseMenu::OpenExpeditionJournal);
 	AddButton(TEXT("ControllerSettingsButton"), LOCTEXT("ControllerSettings", "Controller Settings"))->OnClicked.AddDynamic(this, &UScalebornPauseMenu::OpenControllerSettings);
+	AddButton(TEXT("ControlsButton"), LOCTEXT("Controls", "Controls"))->OnClicked.AddDynamic(this, &UScalebornPauseMenu::OpenControls);
+	AddButton(TEXT("AudioVideoButton"), LOCTEXT("AudioVideo", "Audio and Video"))->OnClicked.AddDynamic(this, &UScalebornPauseMenu::OpenAudioVideo);
 	if (const auto* Controller = GetOwningPlayer<AScalebornPlayerController>(); Controller && IsValid(Controller->Rider))
 	{
 		const auto* Outfit = Controller->Rider->FindComponentByClass<UScalebornOutfitComponent>();
@@ -373,6 +378,7 @@ void UScalebornPauseMenu::FocusResume()
 
 void UScalebornPauseMenu::NativeDestruct()
 {
+	RevertPendingDisplayMode();
 	if (AppearanceMenu) AppearanceMenu->ClosePreview();
 	Super::NativeDestruct();
 }
@@ -644,8 +650,14 @@ void UScalebornPauseMenu::RefreshShopBalance(bool bPurchased, bool bAttempted)
 void UScalebornPauseMenu::CloseDetailPage()
 {
 	if (!DetailPage) return;
+	RevertPendingDisplayMode();
 	DetailPage->RemoveFromParent();
 	DetailPage = nullptr;
+	KeyboardGroups = nullptr;
+	KeyboardStatus = nullptr;
+	CampaignStatus = nullptr;
+	PendingKeyboardBinding = EKeys::Invalid;
+	DisplayModeSelection = nullptr;
 	JournalScroll = nullptr;
 	if (bShopPage || StorageSite.IsValid())
 	{
@@ -693,6 +705,7 @@ void UScalebornPauseMenu::ApplyControllerSettings()
 FReply UScalebornPauseMenu::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
 	const FKey Key = Event.GetKey();
+	if (HandleKeyboardBinding(Key)) return FReply::Handled();
 	if (JournalScroll && (Key == EKeys::Gamepad_DPad_Up || Key == EKeys::Gamepad_DPad_Down))
 	{
 		const float Shift = Key == EKeys::Gamepad_DPad_Up ? -55.f : 55.f;
@@ -707,6 +720,12 @@ FReply UScalebornPauseMenu::NativeOnPreviewKeyDown(const FGeometry& Geometry, co
 		return FReply::Handled();
 	}
 	return Super::NativeOnPreviewKeyDown(Geometry, Event);
+}
+
+FReply UScalebornPauseMenu::NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	return HandleKeyboardBinding(Event.GetEffectingButton()) ? FReply::Handled()
+		: Super::NativeOnPreviewMouseButtonDown(Geometry, Event);
 }
 
 void UScalebornPauseMenu::ResumeGame()
@@ -728,6 +747,8 @@ void UScalebornPauseMenu::LoadGame()
 	if (!Controller) return;
 	if (!Controller->HasProgressSave())
 		Status->SetText(LOCTEXT("NoSave", "No saved game yet."));
+	else if (const auto* Memory = UScalebornResidentMemory::Find(GetWorld()); Memory && Memory->IsReplyPending())
+		Status->SetText(LOCTEXT("ResidentReplyPending", "Wait for the resident to finish answering, then try loading again."));
 	else if (!Controller->CanLoadProgress())
 		Status->SetText(LOCTEXT("LoadBlocked", "Get Scarlett on foot and finish the current action, then pause again to load."));
 	else if (Controller->ScalebornLoad())
@@ -757,6 +778,7 @@ void AScalebornPlayerController::TogglePauseMenu()
 		return;
 	}
 	PauseMenu = Menu;
+	FabGameplay->EndForce(false);
 	Menu->bShowScreenMessagesBeforePause = GAreScreenMessagesEnabled;
 	GAreScreenMessagesEnabled = false;
 	if (auto* Wheel = URWWheelComponent::FindWheelComponent(GetPawn())) Wheel->CloseWheel(false);

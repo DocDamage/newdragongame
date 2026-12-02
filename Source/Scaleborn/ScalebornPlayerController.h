@@ -102,7 +102,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Expeditions")
 	bool IsOathRouteUnlocked(FName GateId) const;
 	UInteractionComponent* GetRiderInteraction() const;
-	bool OpenResidentDialogue(const AScalebornPopulationCharacter& Resident);
+	bool OpenResidentDialogue(const AScalebornPopulationCharacter& Resident, const FString& OpeningLine = FString());
 	void SetNavigationWaypoint(TOptional<FVector> Point);
 	void SetCompassVisible(bool bVisible);
 
@@ -172,6 +172,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Exec, Category = "Scaleborn|Save")
 	bool ScalebornLoad();
+	UFUNCTION(BlueprintPure, Category = "Scaleborn|Save")
+	bool CanLoadProgress() const;
+	void QueueProgressSave();
+	void MarkPlayerResourcesChanged();
 
 	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Pause Menu")
 	void TogglePauseMenu();
@@ -238,6 +242,7 @@ protected:
 	virtual void SetupInputComponent() override;
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void PlayerTick(float DeltaTime) override;
+	virtual void FlushPressedKeys() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
@@ -245,7 +250,17 @@ private:
 	friend class UScalebornFabWeaponWheel;
 	void ClosePauseMenu();
 	bool HasProgressSave() const;
-	bool CanLoadProgress() const;
+	bool HasCampaignSave(int32 Campaign) const;
+	bool OpenCampaign(int32 Campaign);
+	FString CampaignSaveSlot(int32 Campaign) const;
+	void DispatchContextKey(FKey Key, bool bPressed);
+	void BindContextKeys();
+	void LoadContextKeys();
+	FKey GetContextKey(FKey DefaultKey) const;
+	bool SetContextKey(FKey DefaultKey, FKey RequestedKey);
+	void ResetContextKeys();
+	TMap<FKey, FKey> ContextKeys;
+	TSet<FKey> BoundContextKeys;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UScalebornPauseMenu> PauseMenu;
@@ -380,7 +395,6 @@ private:
 	void InitializeInventoryProgress();
 	bool ApplyProgress(UScalebornOathProgress& Loaded);
 	bool WriteProgress(const FString& Slot);
-	void QueueProgressSave();
 
 	UFUNCTION()
 	void OnScalebornInventoryUpdated();
@@ -394,6 +408,7 @@ private:
 	bool bRestoringProgress = false;
 	bool bProgressSaveBlocked = false;
 	bool bProgressDirty = false;
+	int32 ActiveCampaign = 1;
 	FTransform RiderSpawnTransform;
 	bool bSwitchingRide = false;
 	bool bKillCamEnabled = true;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "ScalebornGroundFootLock.h"
 #include "Components/ActorComponent.h"
 #include "ScalebornDragonActionComponent.generated.h"
 
@@ -51,6 +52,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Dragon|Actions")
 	FName GetCurrentAction() const { return Current.Clip; }
 
+	/** Read the last evaluated native ground blend for a development capture. */
+	UFUNCTION(BlueprintPure, Category = "Dragon|Locomotion")
+	FString GetGroundBlendEvidence() const;
+
 	/** True while an action's clip holds the DefaultSlot (the flight component leaves it alone then). */
 	UFUNCTION(BlueprintPure, Category = "Dragon|Actions")
 	bool OwnsSlot() const;
@@ -69,6 +74,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Dragon|Health")
 	bool IsDowned() const { return bDowned; }
+	UFUNCTION(BlueprintPure, Category = "Dragon|Health")
+	bool CanBeMounted() const { return !bDowned && RecoveryRemaining <= 0.f; }
 
 	/** Hurt the dragon from a world position (the reaction picks its side from it). Also fed by Unreal damage events. */
 	UFUNCTION(BlueprintCallable, Category = "Dragon|Health")
@@ -145,6 +152,7 @@ private:
 		float Time = 0.f;
 		float Length = 0.f;
 		float Rate = 1.f;
+		float AppliedGroundRate = 1.f;
 		float MaxTime = -1.f;      // stop (blending out) this long in, if set
 		float MoveScale = 0.f;     // ground speed while it plays (1 = free)
 		bool bLoop = false;
@@ -187,6 +195,9 @@ private:
 	void OnDamaged(AActor* DamagedActor, float Damage, const class UDamageType* DamageType, AController* InstigatedBy, AActor* DamageCauser);
 	void React(float Amount, const FVector& FromWorld);
 	void Revive();
+	void ApplyGroundFootLock();
+	FScalebornGroundFootLock GroundFootLock;
+	FDelegateHandle GroundFootLockHandle;
 
 	ACharacter* Dragon() const;
 	UCharacterMovementComponent* Move() const;
@@ -198,6 +209,7 @@ private:
 	float Health = 1000.f;
 	double RiderWardUntil = -1.0;
 	bool bDowned = false;
+	float RecoveryRemaining = 0.f;
 	bool bKeepFallingWithoutController = false;
 	float DownTime = 0.f;
 	float IdleTime = 0.f;
@@ -227,5 +239,4 @@ private:
 	float LookPitch = 0.f;
 	float LookAlpha = 0.f;
 	float Clock = 0.f;
-	TArray<TWeakObjectPtr<APhysicsVolume>> Water;
 };

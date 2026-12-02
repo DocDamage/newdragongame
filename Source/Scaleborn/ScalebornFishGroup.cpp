@@ -70,6 +70,10 @@ UAnimSequence* AScalebornFishGroup::ClipNamed(const TCHAR* Name)
 		return *Found;
 	}
 	UAnimSequence* S = LoadObject<UAnimSequence>(nullptr, *(ClipPrefix + Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (S && S->GetPlayLength() <= UE_SMALL_NUMBER)
+	{
+		S = nullptr;
+	}
 	Clips.Add(Name, S);
 	return S;
 }
@@ -110,6 +114,14 @@ void AScalebornFishGroup::BeginPlay()
 	{
 		ClipNamed(N);
 	}
+	UAnimSequence* InitialSwim = ClipNamed(TEXT("Swim_RM"));
+	if (!InitialSwim) InitialSwim = ClipNamed(TEXT("Swim_Slow_RM"));
+	if (!InitialSwim) InitialSwim = ClipNamed(TEXT("Swim_Fast_RM"));
+	if (!InitialSwim)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("%s has no swim animation at %s. Using procedural swimming."), *GetName(), *ClipPrefix);
+		InitialSwim = ClipNamed(TEXT("Idle"));
+	}
 
 	const FVector Start = RandomPoint();
 	Fish.SetNum(FishCount);
@@ -141,7 +153,7 @@ void AScalebornFishGroup::BeginPlay()
 		M->SetAnimInstanceClass(UScalebornFishAnimInstance::StaticClass());
 		M->RegisterComponent();
 		Meshes.Add(M);
-		Play(F, i, ClipNamed(TEXT("Swim_RM")), 0.f, true);
+		Play(F, i, InitialSwim, 0.f, true);
 		F.ClipTime = Rng.FRandRange(0.f, F.Clip ? F.Clip->GetPlayLength() : 1.f);
 	}
 }
@@ -307,7 +319,7 @@ void AScalebornFishGroup::GatherPredators(const UWorld* World, const FVector& Lo
 	}
 }
 
-void AScalebornFishGroup::SteerSwim(FFish& F, int32 I, float Dt, const TArray<FVector4>& Threats)
+bool AScalebornFishGroup::SteerSwim(FFish& F, int32 I, float Dt, const TArray<FVector4>& Threats)
 {
 	const float BL = BodyLength * F.Scale;
 	const float Ceil = CeilingZ() - BL * 0.15f;
@@ -470,11 +482,14 @@ void AScalebornFishGroup::SteerSwim(FFish& F, int32 I, float Dt, const TArray<FV
 	const float YawErr = FMath::FindDeltaAngleDegrees(YawOf(Fwd), YawOf(Want));
 	if (F.State == EScalebornFishState::Swim && F.Panic < 0.2f && FMath::Abs(YawErr) > 120.f && F.StateTime > 2.f)
 	{
-		F.State = EScalebornFishState::Turn; F.StateTime = 0.f;
-		F.TurnSign = YawErr > 0.f ? 1.f : -1.f;     // always turn towards the goal, whatever the clip's own handedness
-		F.TurnTotal = FMath::Clamp(FMath::Abs(YawErr), 45.f, 100.f);
-		Play(F, I, ClipNamed(YawErr > 0.f ? TEXT("Turn_R_RM") : TEXT("Turn_L_RM")), 0.2f, false, 1.2f);
-		return;
+		if (UAnimSequence* Turn = ClipNamed(YawErr > 0.f ? TEXT("Turn_R_RM") : TEXT("Turn_L_RM")))
+		{
+			F.State = EScalebornFishState::Turn; F.StateTime = 0.f;
+			F.TurnSign = YawErr > 0.f ? 1.f : -1.f;     // always turn towards the goal, whatever the clip's own handedness
+			F.TurnTotal = FMath::Clamp(FMath::Abs(YawErr), 45.f, 100.f);
+			Play(F, I, Turn, 0.2f, false, 1.2f);
+			return true;
+		}
 	}
 
 	// smooth steering (yaw and a limited pitch)
@@ -491,11 +506,20 @@ void AScalebornFishGroup::SteerSwim(FFish& F, int32 I, float Dt, const TArray<FV
 	UAnimSequence* Slow = ClipNamed(TEXT("Swim_Slow_RM"));
 	UAnimSequence* Norm = ClipNamed(TEXT("Swim_RM"));
 	UAnimSequence* Fast = ClipNamed(TEXT("Swim_Fast_RM"));
+	if (!Norm) Norm = Slow ? Slow : Fast;
+	if (!Norm)
+	{
+		Play(F, I, ClipNamed(TEXT("Idle")), 0.3f, true);
+		return false;
+	}
+	if (!Slow) Slow = Norm;
+	if (!Fast) Fast = Norm;
 	const float VS = NominalSpeed(Slow) * F.Scale, VN = NominalSpeed(Norm) * F.Scale, VF = NominalSpeed(Fast) * F.Scale;
 	UAnimSequence* Pick = WantSpeed < (VS + VN) * 0.5f ? Slow : (WantSpeed > (VN + VF) * 0.5f ? Fast : Norm);
 	const float V = Pick == Slow ? VS : (Pick == Fast ? VF : VN);
 	// tail beat speeds up with swimming speed (fleeing, hurrying to be fed): up to 3x the clip
 	Play(F, I, Pick, 0.3f, true, FMath::Clamp(WantSpeed / FMath::Max(V, 1.f), 0.5f, 3.0f));
+	return true;
 }
 
 void AScalebornFishGroup::Splash(const FVector& At, float Size, int32 Count)
@@ -617,9 +641,10 @@ void AScalebornFishGroup::Tick(float DeltaTime)
 		case EScalebornFishState::Turn:
 		case EScalebornFishState::Forage:
 		{
+			bool bProceduralSwim = false;
 			if (F.State == EScalebornFishState::Swim)
 			{
-				SteerSwim(F, i, Dt, Threats);
+				bProceduralSwim = !SteerSwim(F, i, Dt, Threats);
 				// habits on timers (only when calm)
 				if (F.Panic < 0.05f)
 				{
@@ -638,9 +663,13 @@ void AScalebornFishGroup::Tick(float DeltaTime)
 			{
 				// the clip's turn, whatever axis the root bone turns about; left/right from the clip
 				// the turn clip bends the body; the heading swings by the error it was started for, over the clip
-				const float Frac = F.Clip->GetPlayLength() > 0.f ? Dt * F.ClipRate / F.Clip->GetPlayLength() : 1.f;
-				F.Rot = FQuat(FVector::UpVector, FMath::DegreesToRadians(F.TurnSign * F.TurnTotal * Frac)) * F.Rot;
-				if (F.ClipTime >= F.Clip->GetPlayLength() - 1e-3f)
+				const float TurnLength = F.Clip ? F.Clip->GetPlayLength() : 0.f;
+				if (TurnLength > UE_SMALL_NUMBER)
+				{
+					const float Frac = Dt * F.ClipRate / TurnLength;
+					F.Rot = FQuat(FVector::UpVector, FMath::DegreesToRadians(F.TurnSign * F.TurnTotal * Frac)) * F.Rot;
+				}
+				if (TurnLength <= UE_SMALL_NUMBER || F.ClipTime >= TurnLength - 1e-3f)
 				{
 					F.State = EScalebornFishState::Swim; F.StateTime = 0.f;
 				}
@@ -660,7 +689,8 @@ void AScalebornFishGroup::Tick(float DeltaTime)
 			}
 			// root motion: the clip's own travel, in fish space, scaled to this fish
 			// the clip's root travel, whatever the root bone's axes: its length moves the fish along its heading
-			const float Travel = RootDelta.GetTranslation().Size() * ClipScale * F.Scale;
+			const float Travel = bProceduralSwim && F.State == EScalebornFishState::Swim
+				? F.WantSpeed * Dt : RootDelta.GetTranslation().Size() * ClipScale * F.Scale;
 			const FVector Move = F.Rot.GetForwardVector() * Travel;
 			F.Pos += Move;
 			F.Speed = Move.Size() / Dt;
@@ -670,7 +700,14 @@ void AScalebornFishGroup::Tick(float DeltaTime)
 		{
 			// air breather: up to the surface, gulp, back down
 			const float Top = WaterSurfaceZ - BL * 0.12f;
-			if (!F.Clip || F.Clip->GetName() != TEXT("A_Arapaima_Air_Gulp"))
+			UAnimSequence* Gulp = ClipNamed(TEXT("Air_Gulp"));
+			const auto FinishGulp = [&]()
+			{
+				F.State = EScalebornFishState::Swim; F.StateTime = 0.f;
+				F.NextGulp = Rng.FRandRange(AirGulpInterval.X, AirGulpInterval.Y);
+				FRotator R = F.Rot.Rotator(); R.Pitch = -25.f; F.Rot = R.Quaternion();
+			};
+			if (!Gulp || F.Clip != Gulp)
 			{
 				FRotator R = F.Rot.Rotator();
 				R.Pitch = FMath::FInterpTo(R.Pitch, 35.f, Dt, 2.f);
@@ -681,8 +718,9 @@ void AScalebornFishGroup::Tick(float DeltaTime)
 				F.Pos.Z = FMath::FInterpTo(F.Pos.Z, Top, Dt, 0.8f);
 				if (F.Pos.Z > Top - BL * 0.2f || F.StateTime > 12.f)
 				{
-					Play(F, i, ClipNamed(TEXT("Air_Gulp")), 0.3f, false, 1.f);
 					Splash(F.Pos + F.Rot.GetForwardVector() * BL * 0.4f, BL * 0.5f, 40);
+					if (Gulp) Play(F, i, Gulp, 0.3f, false, 1.f);
+					else FinishGulp();
 				}
 			}
 			else
@@ -692,11 +730,9 @@ void AScalebornFishGroup::Tick(float DeltaTime)
 				R.Pitch = FMath::FInterpTo(R.Pitch, 10.f, Dt, 2.f);
 				F.Rot = R.Quaternion();
 				F.Pos.Z = FMath::FInterpTo(F.Pos.Z, Top, Dt, 2.f);
-				if (F.ClipTime >= F.Clip->GetPlayLength() - 1e-3f)
+				if (F.ClipTime >= Gulp->GetPlayLength() - 1e-3f)
 				{
-					F.State = EScalebornFishState::Swim; F.StateTime = 0.f;
-					F.NextGulp = Rng.FRandRange(AirGulpInterval.X, AirGulpInterval.Y);
-					FRotator R2 = F.Rot.Rotator(); R2.Pitch = -25.f; F.Rot = R2.Quaternion();
+					FinishGulp();
 				}
 			}
 			break;

@@ -44,6 +44,7 @@ namespace
 	const FLinearColor Panel(.028f, .043f, .058f);
 	const FLinearColor Row(.043f, .065f, .084f);
 	const FRotator StudioKey(-34.f, -122.f, 0.f);
+	constexpr int32 PortraitResolveFrames = 8;
 	constexpr int32 MaxLookNameLength = 32;
 
 	UTextBlock* Text(UWidgetTree& Tree, const FText& Label, int32 Size, FLinearColor Color, FName Name = NAME_None)
@@ -813,11 +814,12 @@ void UScalebornAppearanceMenu::CreatePreview(UScalebornOutfitComponent& Source)
 	Capture = NewObject<USceneCaptureComponent2D>(GetTransientPackage());
 	Capture->bCaptureEveryFrame = false;
 	Capture->bCaptureOnMovement = false;
+	Capture->bAlwaysPersistRenderingState = true;
 	Capture->CaptureSource = SCS_FinalColorLDR;
 	Capture->TextureTarget = Portrait;
 	Capture->FOVAngle = 40.f;
 	Capture->ShowFlags.SetMotionBlur(false);
-	Capture->ShowFlags.SetTemporalAA(false);
+	Capture->ShowFlags.SetTemporalAA(true);
 	Capture->ShowFlags.SetGrain(false);
 	Capture->ShowFlags.SetFog(false);
 	Capture->ShowFlags.SetAtmosphere(false);
@@ -846,7 +848,7 @@ void UScalebornAppearanceMenu::UpdateCamera()
 	const FVector Direction = Offset.RotateAngleAxis(ViewAngle, FVector::UpVector);
 	Capture->SetWorldLocationAndRotation(Center + Direction, (-Direction).Rotation());
 	Scene->SetLightDirection(StudioKey + FRotator(0.f, ViewAngle, 0.f));
-	CaptureFrames = 4;
+	CaptureFrames = PortraitResolveFrames;
 }
 
 void UScalebornAppearanceMenu::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
@@ -889,7 +891,7 @@ void UScalebornAppearanceMenu::RefreshPreview()
 		Source->PaintAppearance(PreviewParts, *DisplayedLook, Draft, bPreviewPainted ? &Displayed : nullptr);
 		Displayed = Draft;
 		bPreviewPainted = true;
-		CaptureFrames = 4;
+		CaptureFrames = PortraitResolveFrames;
 	}
 	else if (!PendingLook)
 	{

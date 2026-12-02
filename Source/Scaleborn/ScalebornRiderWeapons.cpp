@@ -1,4 +1,5 @@
 #include "ScalebornRiderActionComponent.h"
+#include "ScalebornFabGameplay.h"
 #include "ScalebornCampGear.h"
 #include "Misc/PackageName.h"
 #include "ScalebornInventory.h"
@@ -61,8 +62,8 @@ namespace
 		}
 		return Local.X < 0.0 ? 1 : 0;
 	}
-	const FName LeftHand(TEXT("hand_l"));
-	const FName RightHand(TEXT("hand_r"));
+	const FName WeaponLeftHandBone(TEXT("hand_l"));
+	const FName WeaponRightHandBone(TEXT("hand_r"));
 	const FName QuiverBone(TEXT("spine_03"));
 	const FVector LeftGrip(6.56f, 0.58f, -0.13f);
 	const FVector RightGrip(-6.56f, -0.58f, 0.13f);
@@ -445,7 +446,7 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 		HeldWeapon->SetStaticMesh(Model);
 		HeldWeapon->SetBoundsScale(bBow ? 1.2f : 1.f);
 		HeldWeapon->AttachToComponent(Rider->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale,
-			(bBow || Weapon == EScalebornRiderWeapon::Torch) ? LeftHand : RightHand);
+			(bBow || Weapon == EScalebornRiderWeapon::Torch) ? WeaponLeftHandBone : WeaponRightHandBone);
 		if (bBow)
 		{
 			const FBowShape& Shape = BowShapes[BowModel];
@@ -546,8 +547,8 @@ void UScalebornRiderActionComponent::UpdateTwoHandedWeaponGrip()
 		return;
 	}
 	const USkeletalMeshComponent* Mesh = Rider->GetMesh();
-	const FTransform RightHandTransform = Mesh->GetSocketTransform(RightHand);
-	const FVector Left = Mesh->GetSocketTransform(LeftHand).TransformPosition(LeftGrip);
+	const FTransform RightHandTransform = Mesh->GetSocketTransform(WeaponRightHandBone);
+	const FVector Left = Mesh->GetSocketTransform(WeaponLeftHandBone).TransformPosition(LeftGrip);
 	const FVector ToLeftHand = RightHandTransform.InverseTransformPosition(Left) - RightGrip;
 	const FVector Shaft = bHammer || bPackOneHandedSpear || IsOneHandedSpearGrip() ? FVector(0.075, -0.057, 0.996).GetSafeNormal()
 		: ToLeftHand.SizeSquared() >= FMath::Square(9.0) ? ToLeftHand.GetSafeNormal()
@@ -593,7 +594,7 @@ void UScalebornRiderActionComponent::SetUpBowstring()
 
 FVector UScalebornRiderActionComponent::GetBowNockPosition() const
 {
-	return Rider->GetMesh()->GetSocketTransform(RightHand).TransformPosition(RightGrip);
+	return Rider->GetMesh()->GetSocketTransform(WeaponRightHandBone).TransformPosition(RightGrip);
 }
 
 void UScalebornRiderActionComponent::TickBowstring(float DeltaTime)
@@ -1075,7 +1076,7 @@ void UScalebornRiderActionComponent::UpdateNockedArrow()
 	}
 	const USkeletalMeshComponent* Mesh = Rider->GetMesh();
 	const FVector Nock = GetBowNockPosition();
-	const FVector Rest = Mesh->GetSocketTransform(LeftHand).TransformPosition(LeftGrip) + Mesh->GetUpVector() * 5.f;
+	const FVector Rest = Mesh->GetSocketTransform(WeaponLeftHandBone).TransformPosition(LeftGrip) + Mesh->GetUpVector() * 5.f;
 	const FRotator Rotation = (Rest - Nock).Rotation();
 	NockedArrow->SetWorldLocationAndRotation(Nock + Rotation.RotateVector(FVector(AScalebornArrow::HalfLength, 0.f, -AScalebornArrow::MeshHeight)), Rotation);
 	NockedArrow->SetVisibility(CombatAction != ECombatAction::BowDraw || Elapsed >= GroundNockTime);
@@ -1109,7 +1110,7 @@ void UScalebornRiderActionComponent::FireBow()
 		Aim = Target.ImpactPoint;
 	}
 	// Start behind the bow grip so a wall between the hand and tip can still stop the arrow.
-	const FVector Origin = FMath::Lerp(Rider->GetMesh()->GetSocketLocation(LeftHand), Tip, 0.2f);
+	const FVector Origin = FMath::Lerp(Rider->GetMesh()->GetSocketLocation(WeaponLeftHandBone), Tip, 0.2f);
 	const float FlightTime = FVector::Distance(Origin, Aim) / AScalebornArrow::Speed;
 	Aim.Z -= 0.5f * GetWorld()->GetGravityZ() * AScalebornArrow::GravityScale * FMath::Square(FlightTime);
 	const FVector Direction = (Aim - Origin).GetSafeNormal();
@@ -1119,7 +1120,8 @@ void UScalebornRiderActionComponent::FireBow()
 	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	if (AScalebornArrow* Arrow = GetWorld()->SpawnActor<AScalebornArrow>(Origin, Direction.Rotation(), Spawn))
 	{
-		Arrow->Launch(ArrowMesh, Direction, Mount, bChargedBow ? 55.f : 32.f);
+		const float Damage = UScalebornFabGameplay::ScaleRiderDamage(Controller, EScalebornRiderDamage::Ranged, bChargedBow ? 55.f : 32.f);
+		Arrow->Launch(ArrowMesh, Direction, Mount, Damage);
 	}
 }
 

@@ -1,18 +1,184 @@
 #include "ScalebornFlightAnimComponent.h"
+#include "ScalebornWater.h"
 
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/ScopedMovementUpdate.h"
+#include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PhysicsVolume.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornDragonActionComponent.h"
 #include "ScalebornFishGroup.h"
 #include "ScalebornFishSchool.h"
 #include "ScalebornRiderAnimationComponent.h"
+#include "UObject/Class.h"
+#include "CoreGlobals.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogScalebornShoreMotion, Log, All);
+
+namespace
+{
+	TAutoConsoleVariable<bool> CVarDragonShoreClearance(
+		TEXT("scaleborn.Dragon.ShoreClearance"), false,
+		TEXT("Require walkable support for wading and allow swept clearance at a shallow reference coast bank."), ECVF_Default);
+
+	TAutoConsoleVariable<bool> CVarDragonShoreIncremental(TEXT("scaleborn.Dragon.ShoreIncremental"), false,
+		TEXT("Advance the validated mounted shallow-shore path with bounded swept steps."), ECVF_Default);
+
+	TAutoConsoleVariable<bool> CVarDragonShoreWadeLead(TEXT("scaleborn.Dragon.ShoreWadeLead"), false,
+		TEXT("Preview the authored shore reach during the verified incremental forward sweep."), ECVF_Default);
+	// The authored forehand plant envelope starts near 0.326 seconds. Keep the preview before it.
+	constexpr float WadeLeadMaxPosition = 0.28f;
+	// Stock PhysCustom has no movement of its own. Reserve this mode only for the verified synchronous stock owner.
+	constexpr uint8 IncrementalShoreMode = 253;
+	constexpr double ShoreStepTolerance = 0.5;
+	constexpr double ShoreRetryDelay = 0.5;
+
+	bool OwnsShoreMovement(const UCharacterMovementComponent& Move)
+	{
+		return Move.MovementMode == MOVE_Custom && Move.CustomMovementMode == IncrementalShoreMode;
+	}
+
+	bool IsShoreMovementCompatible(ACharacter& Dragon, const UCharacterMovementComponent& Move)
+	{
+		const IConsoleVariable* AsyncMovement = IConsoleManager::Get().FindConsoleVariable(TEXT("p.AsyncCharacterMovement"));
+		const UFunction* ScriptedCustomMovement = Dragon.FindFunction(TEXT("K2_UpdateCustomMovement"));
+		return Dragon.GetNetMode() == NM_Standalone && Dragon.IsLocallyControlled() && Dragon.HasAuthority()
+			&& Move.GetClass() == UCharacterMovementComponent::StaticClass() && AsyncMovement && AsyncMovement->GetInt() == 0
+			&& (!ScriptedCustomMovement || ScriptedCustomMovement->Script.IsEmpty()) && !Dragon.IsPlayingRootMotion()
+			&& !Move.HasAnimRootMotion() && !Move.HasRootMotionSources() && Move.GetGravityDirection().Equals(FVector::DownVector);
+	}
+
+	bool IsSeatedShoreRider(const ACharacter& Dragon, const ACharacter& Rider)
+	{
+		const USceneComponent* Root = Rider.GetRootComponent();
+		const auto* Animation = Rider.FindComponentByClass<UScalebornRiderAnimationComponent>();
+		return Root && Root->GetAttachParent() == Dragon.GetMesh()
+			&& Root->GetAttachSocketName() == TEXT("DEF-chest") && Animation && Animation->IsSeated()
+			&& !Animation->IsRideTransitionActive();
+	}
+
+	struct FShoreClearancePath
+	{
+		FVector Start;
+		FVector Raised;
+		FVector Target;
+		TWeakObjectPtr<UPrimitiveComponent> Bank;
+	};
+
+	bool FindShallowShorePath(ACharacter& Dragon, const UCharacterMovementComponent& Move, double WaterZ,
+		double WadeDepth, FShoreClearancePath& Path)
+	{
+		UCapsuleComponent* Capsule = Dragon.GetCapsuleComponent();
+		if (Move.UpdatedComponent != Capsule || !Move.GetGravityDirection().Equals(FVector::DownVector))
+		{
+			return false;
+		}
+
+		const FVector PendingInput = Dragon.GetPendingMovementInputVector();
+		const FVector Input = PendingInput.IsNearlyZero() ? Move.GetLastInputVector() : PendingInput;
+		const FVector Direction = Input.GetSafeNormal2D();
+		const FVector Start = Capsule->GetComponentLocation();
+		if (Direction.IsNearlyZero() || Start.Z < WaterZ - WadeDepth || Start.Z > WaterZ)
+		{
+			return false;
+		}
+
+		const double MaxBankHeight = FMath::Min(WadeDepth * 0.5, 40.0);
+		const double Radius = Capsule->GetScaledCapsuleRadius();
+		const double HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+		const FVector Advance = Direction * FMath::Min(2.5 * Radius, 225.0);
+		const FQuat Rotation = Capsule->GetComponentQuat();
+		const FCollisionShape Shape = Capsule->GetCollisionShape();
+		const ECollisionChannel Channel = Capsule->GetCollisionObjectType();
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(DragonShoreClearance), false, &Dragon);
+		FCollisionResponseParams Response;
+		Capsule->InitSweepCollisionParams(Query, Response);
+		TArray<AActor*> Attached;
+		Dragon.GetAttachedActors(Attached);
+		Query.AddIgnoredActors(Attached);
+		UWorld& World = *Dragon.GetWorld();
+
+		FHitResult Lip;
+		static const FName ReferenceTerrainTag(TEXT("ScalebornReferenceTerrain"));
+		if (!World.SweepSingleByChannel(Lip, Start, Start + Advance, Rotation, Channel, Shape, Query, Response)
+			|| !Lip.GetActor() || !Lip.GetActor()->ActorHasTag(ReferenceTerrainTag))
+		{
+			return false;
+		}
+
+		const FVector LandingXY = Start + Advance;
+		FHitResult Bank;
+		if (!World.LineTraceSingleByChannel(Bank, FVector(LandingXY.X, LandingXY.Y, WaterZ + MaxBankHeight + HalfHeight),
+			FVector(LandingXY.X, LandingXY.Y, WaterZ - 2.0), Channel, Query, Response)
+			|| Bank.GetComponent() != Lip.GetComponent() || !Move.IsWalkable(Bank)
+			|| Bank.ImpactPoint.Z > WaterZ + MaxBankHeight || Bank.ImpactPoint.Z < WaterZ)
+		{
+			return false;
+		}
+
+		// When the center is still in the water, the rise also needs to clear the capsule's lower half.
+		constexpr double FloorClearance = 2.15;
+		const double Lift = Bank.ImpactPoint.Z + HalfHeight + FloorClearance - Start.Z;
+		const FVector Raised = Start + FVector::UpVector * Lift;
+		const FVector Target = Raised + Advance;
+		if (Lift <= 0.0 || Lift > HalfHeight + WadeDepth + MaxBankHeight + FloorClearance
+			|| World.SweepTestByChannel(Start, Raised, Rotation, Channel, Shape, Query, Response)
+			|| World.SweepTestByChannel(Raised, Target, Rotation, Channel, Shape, Query, Response)
+			|| World.OverlapBlockingTestByChannel(Target, Rotation, Channel, Shape, Query, Response))
+		{
+			return false;
+		}
+
+		Path = {Start, Raised, Target, Bank.GetComponent()};
+		return true;
+	}
+
+	bool TryClearShallowShore(ACharacter& Dragon, UCharacterMovementComponent& Move, double WaterZ, double WadeDepth)
+	{
+		FShoreClearancePath Path;
+		if (!FindShallowShorePath(Dragon, Move, WaterZ, WadeDepth, Path))
+		{
+			return false;
+		}
+
+		UCapsuleComponent* Capsule = Dragon.GetCapsuleComponent();
+		const FQuat Rotation = Capsule->GetComponentQuat();
+		{
+			FScopedMovementUpdate ShoreMove(Capsule, EScopedUpdate::DeferredUpdates);
+			const auto MoveTo = [&](const FVector& Location)
+			{
+				FHitResult Hit;
+				return Move.MoveUpdatedComponent(Location - Capsule->GetComponentLocation(), Rotation, true, &Hit)
+					&& !Hit.bBlockingHit && Capsule->GetComponentLocation().Equals(Location, 0.5);
+			};
+			FFindFloorResult Floor;
+			if (MoveTo(Path.Raised) && MoveTo(Path.Target))
+			{
+				Move.FindFloor(Capsule->GetComponentLocation(), Floor, false);
+			}
+			if (!Floor.IsWalkableFloor() || Floor.HitResult.GetComponent() != Path.Bank.Get())
+			{
+				ShoreMove.RevertMove();
+				return false;
+			}
+		}
+
+		// The scoped move updates the physics volume. Walking initializes the engine floor and base.
+		Move.SetMovementMode(MOVE_Walking);
+		UE_LOG(LogScalebornShoreMotion, Verbose, TEXT("Swept clearance %s -> %s on %s"),
+			*Path.Start.ToCompactString(), *Capsule->GetComponentLocation().ToCompactString(), *GetNameSafe(Path.Bank.Get()));
+		return true;
+	}
+}
 
 const TCHAR* UScalebornFlightAnimComponent::TraversalAnimationName(ETraversalAnimation Animation)
 {
@@ -33,7 +199,8 @@ bool UScalebornFlightAnimComponent::IsTraversalAnimationPlaying() const
 	}
 	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
 	const UAnimInstance* Anim = Dragon && Dragon->GetMesh() ? Dragon->GetMesh()->GetAnimInstance() : nullptr;
-	return Anim && Anim->Montage_IsPlaying(ActiveMontage);
+	return Anim && (Anim->Montage_IsPlaying(ActiveMontage)
+		|| (IncrementalShore.WadeLeadMontage.Get() == ActiveMontage.Get() && Anim->Montage_IsActive(ActiveMontage)));
 }
 
 FName UScalebornFlightAnimComponent::GetActiveTraversalAnimation() const
@@ -41,22 +208,311 @@ FName UScalebornFlightAnimComponent::GetActiveTraversalAnimation() const
 	return IsTraversalAnimationPlaying() ? FName(TraversalAnimationName(ETraversalAnimation(ActiveClip))) : NAME_None;
 }
 
-bool UScalebornFlightAnimComponent::PlayTraversalAnimation(ETraversalAnimation Animation, float StartAt)
+bool UScalebornFlightAnimComponent::PlayTraversalAnimation(ETraversalAnimation Animation, float StartAt, bool bPreviewInPlace)
 {
+	const TCHAR* Name = TraversalAnimationName(Animation);
+	const FString Path = FString::Printf(TEXT("/Game/Scaleborn/Dragon/Actions/AS_SB_Dragon_%s.AS_SB_Dragon_%s"), Name, Name);
+	const TSoftObjectPtr<UAnimSequence> Asset{FSoftObjectPath(Path)};
+	if (bPreviewInPlace)
+	{
+		const UAnimSequence* Sequence = Asset.LoadSynchronous();
+		if (!Sequence || Sequence->HasRootMotion() || !Sequence->Notifies.IsEmpty()
+			|| Sequence->GetPlayLength() <= WadeLeadMaxPosition)
+		{
+			return false;
+		}
+	}
 	if (UScalebornDragonActionComponent* Actions = GetOwner()->FindComponentByClass<UScalebornDragonActionComponent>();
 		Actions && !Actions->YieldPassiveAction())
 	{
 		return false;
 	}
-	const TCHAR* Name = TraversalAnimationName(Animation);
-	const FString Path = FString::Printf(TEXT("/Game/Scaleborn/Dragon/Actions/AS_SB_Dragon_%s.AS_SB_Dragon_%s"), Name, Name);
-	PlayClip(int32(Animation), TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(Path)), 1, StartAt, 1.f, 0.12f);
+	PlayClip(int32(Animation), Asset, 1, StartAt, 1.f, 0.12f);
 	return ActiveClip == int32(Animation) && IsTraversalAnimationPlaying();
 }
 
-void UScalebornFlightAnimComponent::TickShoreTransition(UCharacterMovementComponent& Move)
+bool UScalebornFlightAnimComponent::BeginIncrementalShore(ACharacter& Dragon, UCharacterMovementComponent& Move, float WaterZ)
 {
-	const ACharacter* Dragon = CastChecked<ACharacter>(GetOwner());
+	APhysicsVolume* Volume = Move.GetPhysicsVolume();
+	if (!Volume || !Volume->bWaterVolume || Dragon.GetMovementBaseObject() || !IsShoreMovementCompatible(Dragon, Move))
+	{
+		return false;
+	}
+	TArray<AActor*> Attached;
+	Dragon.GetAttachedActors(Attached);
+	ACharacter* Rider = nullptr;
+	for (AActor* Actor : Attached)
+	{
+		if (ACharacter* AttachedRider = Cast<ACharacter>(Actor); AttachedRider && IsSeatedShoreRider(Dragon, *AttachedRider))
+		{
+			if (Rider) return false;
+			Rider = AttachedRider;
+		}
+	}
+	FShoreClearancePath Path;
+	if (!Rider || !FindShallowShorePath(Dragon, Move, WaterZ, WadeDepth, Path))
+	{
+		return false;
+	}
+
+	const UPrimitiveComponent* Bank = Path.Bank.Get();
+	if (!Bank || !Bank->IsRegistered() || Bank->Mobility != EComponentMobility::Static)
+	{
+		return false;
+	}
+	UCapsuleComponent* Capsule = Dragon.GetCapsuleComponent();
+	FIncrementalShore& Shore = IncrementalShore;
+	if (++LastShoreGeneration == 0) ++LastShoreGeneration;
+	const uint32 Generation = Shore.Generation = LastShoreGeneration;
+	Shore.Rider = Rider;
+	Shore.Controller = Dragon.GetController();
+	Shore.Movement = &Move;
+	Shore.Capsule = Capsule;
+	Shore.Bank = Path.Bank;
+	Shore.SourceWater = Volume;
+	Shore.BankTransform = Bank->GetComponentTransform();
+	Shore.LastCenter = Path.Start;
+	Shore.Raised = Path.Raised;
+	Shore.Target = Path.Target;
+	Shore.CapsuleRadius = Capsule->GetScaledCapsuleRadius();
+	Shore.CapsuleHalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	Shore.EntryVelocity = Move.Velocity;
+	Move.Velocity = FVector::ZeroVector;
+	Move.SetMovementMode(MOVE_Custom, IncrementalShoreMode);
+	if (Shore.Generation != Generation || !OwnsShoreMovement(Move) || !Path.Bank.IsValid())
+	{
+		if (Shore.Generation == Generation) CancelIncrementalShore(TEXT("mode_acquisition"));
+		return false;
+	}
+	UE_LOG(LogScalebornShoreMotion, Verbose,
+		TEXT("Incremental begin gen=%u start=%s raised=%s target=%s bank=%s"),
+		Generation, *Path.Start.ToCompactString(), *Path.Raised.ToCompactString(), *Path.Target.ToCompactString(), *Bank->GetPathName());
+	return true;
+}
+
+void UScalebornFlightAnimComponent::UpdateIncrementalWadeLead(ACharacter& Dragon, bool bFinal)
+{
+	FIncrementalShore& Shore = IncrementalShore;
+	if (!CVarDragonShoreWadeLead.GetValueOnGameThread())
+	{
+		StopIncrementalWadeLead(Shore.Generation, Shore.WadeLeadMontage.Get(), TEXT("preview_disabled"));
+		Shore.WadeLeadMontage.Reset();
+		return;
+	}
+
+	UAnimInstance* Anim = Dragon.GetMesh() ? Dragon.GetMesh()->GetAnimInstance() : nullptr;
+	if (!Anim) return;
+	if (!Shore.bWadeLeadAttempted && !bFinal)
+	{
+		const uint32 Generation = Shore.Generation;
+		Shore.bWadeLeadAttempted = true;
+		if (PlayTraversalAnimation(ETraversalAnimation::SwimToWade, 0.f, true))
+		{
+			UAnimMontage* Preview = ActiveMontage.Get();
+			if (Shore.Generation != Generation)
+			{
+				StopIncrementalWadeLead(Generation, Preview, TEXT("owner_changed"));
+				return;
+			}
+			Shore.WadeLeadMontage = Preview;
+			// A playing montage at rate zero accumulates substep time. Pause keeps the slot active without that backlog.
+			Anim->Montage_Pause(Preview);
+			UE_LOG(LogScalebornShoreMotion, Verbose, TEXT("Shore wade lead begin gen=%u montage=%s"),
+				Generation, *GetPathNameSafe(Preview));
+		}
+	}
+	UAnimMontage* Montage = Shore.WadeLeadMontage.Get();
+	if (!Montage || ActiveMontage != Montage || !Anim->Montage_IsActive(Montage)) return;
+
+	const double Span = FVector::Dist2D(Shore.Raised, Shore.Target);
+	if (Span <= UE_SMALL_NUMBER) return;
+	const double Elapsed = FVector::Dist2D(Shore.Raised, Shore.LastCenter);
+	const float Position = WadeLeadMaxPosition * static_cast<float>(FMath::Clamp(Elapsed / Span, 0.0, 1.0));
+	Anim->Montage_SetPosition(Montage, Position);
+}
+
+void UScalebornFlightAnimComponent::StopIncrementalWadeLead(uint32 Generation, UAnimMontage* Montage, const TCHAR* Reason)
+{
+	if (!Montage) return;
+	const ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	UAnimInstance* Anim = IsValid(Dragon) && Dragon->GetMesh() ? Dragon->GetMesh()->GetAnimInstance() : nullptr;
+	if (Anim) Anim->Montage_Stop(0.12f, Montage);
+	if (ActiveMontage == Montage)
+	{
+		ActiveMontage = nullptr;
+		ActiveClip = -1;
+	}
+	UE_LOG(LogScalebornShoreMotion, Verbose, TEXT("Shore wade lead stop gen=%u montage=%s reason=%s"),
+		Generation, *GetPathNameSafe(Montage), Reason);
+}
+
+void UScalebornFlightAnimComponent::CancelIncrementalShore(const TCHAR* Reason)
+{
+	if (!IncrementalShore.Generation) return;
+	const FIncrementalShore Shore = IncrementalShore;
+	IncrementalShore = {};
+	StopIncrementalWadeLead(Shore.Generation, Shore.WadeLeadMontage.Get(), Reason);
+	if (const UWorld* World = GetWorld()) ShoreRetryAt = World->GetTimeSeconds() + ShoreRetryDelay;
+	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
+	UCharacterMovementComponent* Move = Shore.Movement.Get();
+	if (IsValid(Dragon) && Move && Move->GetOwner() == Dragon
+		&& (OwnsShoreMovement(*Move) || (Shore.bCommittingWalk && Move->MovementMode == MOVE_Walking)))
+	{
+		const APhysicsVolume* Volume = Move->GetPhysicsVolume();
+		Move->Velocity = FVector::ZeroVector;
+		bWading = false;
+		bPreviouslySwimming = false;
+		Move->SetMovementMode(Volume && Volume->bWaterVolume ? MOVE_Swimming : MOVE_Falling);
+	}
+	UE_LOG(LogScalebornShoreMotion, Verbose, TEXT("Incremental abort gen=%u reason=%s last=%s"),
+		Shore.Generation, Reason, *Shore.LastCenter.ToCompactString());
+}
+
+UScalebornFlightAnimComponent::EShoreAdvance UScalebornFlightAnimComponent::AdvanceIncrementalShore(
+	ACharacter& Dragon, UCharacterMovementComponent& Move, float DeltaTime)
+{
+	const FIncrementalShore Path = IncrementalShore;
+	const auto Abort = [this, Generation = Path.Generation](const TCHAR* Reason)
+	{
+		if (IncrementalShore.Generation == Generation) CancelIncrementalShore(Reason);
+		return EShoreAdvance::Aborted;
+	};
+	if (!CVarDragonShoreClearance.GetValueOnGameThread() || !CVarDragonShoreIncremental.GetValueOnGameThread())
+		return Abort(TEXT("switch_disabled"));
+	if (IsDiveInputHeld() || bDiving || bSubmerged) return Abort(TEXT("dive"));
+	if (Phase != EPhase::None || ActionOwnsSlot()) return Abort(TEXT("action"));
+	const APhysicsVolume* SourceWater = Path.SourceWater.Get();
+	if (!SourceWater || !SourceWater->bWaterVolume) return Abort(TEXT("water_unloaded"));
+	const ACharacter* Rider = Path.Rider.Get();
+	if (!Rider || !IsSeatedShoreRider(Dragon, *Rider) || Dragon.GetController() != Path.Controller.Get())
+		return Abort(TEXT("mount_changed"));
+	if (Path.Movement.Get() != &Move || !OwnsShoreMovement(Move) || Dragon.GetMovementBaseObject()
+		|| !IsShoreMovementCompatible(Dragon, Move))
+		return Abort(TEXT("movement_owner_changed"));
+
+	UCapsuleComponent* Capsule = Path.Capsule.Get();
+	UPrimitiveComponent* Bank = Path.Bank.Get();
+	const auto ValidBank = [&]()
+	{
+		return Path.Bank.Get() == Bank && IsValid(Bank) && Bank->IsRegistered()
+			&& Bank->GetComponentTransform().Equals(Path.BankTransform);
+	};
+	if (!Capsule || Move.UpdatedComponent != Capsule || !ValidBank()
+		|| !Capsule->GetUpVector().Equals(FVector::UpVector)
+		|| !FMath::IsNearlyEqual(Capsule->GetScaledCapsuleRadius(), Path.CapsuleRadius)
+		|| !FMath::IsNearlyEqual(Capsule->GetScaledCapsuleHalfHeight(), Path.CapsuleHalfHeight)
+		|| !Capsule->GetComponentLocation().Equals(Path.LastCenter, ShoreStepTolerance))
+		return Abort(TEXT("geometry_changed"));
+	if (DeltaTime <= 0.f || Path.LastStepFrame == GFrameCounter) return EShoreAdvance::Active;
+	IncrementalShore.LastStepFrame = GFrameCounter;
+
+	const FVector From = Capsule->GetComponentLocation();
+	const FVector Goal = Path.bRaised ? Path.Target : Path.Raised;
+	const double Budget = (Path.bRaised ? 900.0 : 1200.0) * FMath::Min<double>(DeltaTime, 1.0 / 30.0);
+	const FVector Offset = Goal - From;
+	const bool bSegmentDone = Offset.SizeSquared() <= FMath::Square(Budget);
+	const bool bFinal = Path.bRaised && bSegmentDone;
+	const FVector Next = bSegmentDone ? Goal : From + Offset.GetSafeNormal() * Budget;
+	const TCHAR* Failure = nullptr;
+	FString Obstruction;
+	{
+		FScopedMovementUpdate Step(Capsule, EScopedUpdate::DeferredUpdates);
+		FHitResult Hit;
+		if (!Move.MoveUpdatedComponent(Next - From, Capsule->GetComponentQuat(), true, &Hit)
+			|| Hit.bBlockingHit || Hit.bStartPenetrating || !Capsule->GetComponentLocation().Equals(Next, ShoreStepTolerance))
+		{
+			Failure = TEXT("sweep_blocked");
+			Obstruction = GetPathNameSafe(Hit.GetComponent());
+		}
+		else if (bFinal)
+		{
+			FFindFloorResult Floor;
+			Move.FindFloor(Capsule->GetComponentLocation(), Floor, false);
+			if (!Floor.IsWalkableFloor() || Floor.HitResult.bStartPenetrating || Floor.HitResult.GetComponent() != Bank
+				|| !ValidBank())
+				Failure = TEXT("landing_support");
+		}
+		if (Failure) Step.RevertMove();
+	}
+	if (Failure)
+	{
+		if (!Obstruction.IsEmpty())
+		{
+			UE_LOG(LogScalebornShoreMotion, Verbose, TEXT("Incremental obstruction gen=%u blocker=%s"),
+				Path.Generation, *Obstruction);
+		}
+		return Abort(Failure);
+	}
+	if (IncrementalShore.Generation != Path.Generation) return EShoreAdvance::Aborted;
+	if (!OwnsShoreMovement(Move)) return Abort(TEXT("volume_changed"));
+	IncrementalShore.LastCenter = Capsule->GetComponentLocation();
+	IncrementalShore.bRaised |= bSegmentDone;
+	UE_LOG(LogScalebornShoreMotion, Verbose, TEXT("Incremental step gen=%u segment=%s from=%s to=%s"),
+		Path.Generation, Path.bRaised ? TEXT("forward") : TEXT("rise"), *From.ToCompactString(),
+		*IncrementalShore.LastCenter.ToCompactString());
+	if (Path.bRaised) UpdateIncrementalWadeLead(Dragon, bFinal);
+	if (IncrementalShore.Generation != Path.Generation) return EShoreAdvance::Aborted;
+	if (!bFinal) return EShoreAdvance::Active;
+
+	IncrementalShore.bCommittingWalk = true;
+	Move.Velocity = FVector(Path.EntryVelocity.X, Path.EntryVelocity.Y, 0.0);
+	Move.SetMovementMode(MOVE_Walking);
+	if (IncrementalShore.Generation != Path.Generation) return EShoreAdvance::Aborted;
+	if (Move.MovementMode != MOVE_Walking || Dragon.GetMovementBaseObject() != Bank || !ValidBank()
+		|| !Move.CurrentFloor.IsWalkableFloor() || Move.CurrentFloor.HitResult.bStartPenetrating
+		|| Move.CurrentFloor.HitResult.GetComponent() != Bank || !Capsule->GetComponentLocation().Equals(Path.Target, 3.0))
+		return Abort(TEXT("walking_support"));
+	if (UAnimMontage* Montage = IncrementalShore.WadeLeadMontage.Get())
+	{
+		UAnimInstance* Anim = Dragon.GetMesh() ? Dragon.GetMesh()->GetAnimInstance() : nullptr;
+		if (Anim && ActiveMontage == Montage && Anim->Montage_IsActive(Montage))
+		{
+			Anim->Montage_Resume(Montage);
+			UE_LOG(LogScalebornShoreMotion, Verbose, TEXT("Shore wade lead continue gen=%u montage=%s position=%.4f"),
+				Path.Generation, *GetPathNameSafe(Montage), Anim->Montage_GetPosition(Montage));
+		}
+		else
+		{
+			StopIncrementalWadeLead(Path.Generation, Montage, TEXT("preview_replaced"));
+		}
+	}
+	IncrementalShore = {};
+	UE_LOG(LogScalebornShoreMotion, Verbose, TEXT("Incremental finish gen=%u landed=%s bank=%s base=%s"),
+		Path.Generation, *Capsule->GetComponentLocation().ToCompactString(), *Bank->GetPathName(), *GetPathNameSafe(Dragon.GetMovementBaseObject()));
+	return EShoreAdvance::Complete;
+}
+
+bool UScalebornFlightAnimComponent::TickShoreTransition(UCharacterMovementComponent& Move, float DeltaTime)
+{
+	ACharacter* Dragon = CastChecked<ACharacter>(GetOwner());
+	bool bClearedShore = false;
+	const bool bHadIncremental = IncrementalShore.Generation != 0;
+	if (bHadIncremental)
+	{
+		const EShoreAdvance Result = AdvanceIncrementalShore(*Dragon, Move, DeltaTime);
+		if (Result == EShoreAdvance::Active) return true;
+		bClearedShore = Result == EShoreAdvance::Complete;
+	}
+	// A same-tick dive request still belongs to TickSwim. The shore move would skip that tick's swim input.
+	if (!bHadIncremental && GetWorld()->GetTimeSeconds() >= ShoreRetryAt && CVarDragonShoreClearance.GetValueOnGameThread() && Phase == EPhase::None && Move.IsSwimming()
+		&& !bSubmerged && !bDiving && !ActionOwnsSlot() && Dragon->GetLocalRole() != ROLE_SimulatedProxy
+		&& !IsDiveInputHeld())
+	{
+		float WaterZ = 0.f;
+		if (WaterSurfaceBelow(Dragon->GetActorLocation(), WaterZ))
+		{
+			if (CVarDragonShoreIncremental.GetValueOnGameThread())
+			{
+				if (BeginIncrementalShore(*Dragon, Move, WaterZ))
+					return true;
+			}
+			else
+			{
+				bClearedShore = TryClearShallowShore(*Dragon, Move, WaterZ, WadeDepth);
+			}
+		}
+	}
+
 	const APhysicsVolume* Volume = Move.GetPhysicsVolume();
 	const bool bInWater = Volume && Volume->bWaterVolume;
 	if (Phase == EPhase::None && bWading && bInWater && Move.IsFalling())
@@ -83,7 +539,7 @@ void UScalebornFlightAnimComponent::TickShoreTransition(UCharacterMovementCompon
 		{
 			PlayTraversalAnimation(ETraversalAnimation::WadeToSwim);
 		}
-		else if (bWalking && bPreviouslySwimming)
+		else if (bWalking && (bPreviouslySwimming || bClearedShore))
 		{
 			bWading = bInWater;
 			if (ActiveClip != int32(ETraversalAnimation::SwimToWade))
@@ -105,6 +561,21 @@ void UScalebornFlightAnimComponent::TickShoreTransition(UCharacterMovementCompon
 	{
 		LastWalkAt = -1.0;
 	}
+	return false;
+}
+
+bool UScalebornFlightAnimComponent::CanUseWadingFloor(const UCharacterMovementComponent& Move, double BaseZ, double SeabedZ) const
+{
+	if (!CVarDragonShoreClearance.GetValueOnGameThread()) return true;
+	// A line from the capsule center can see the seabed even when it crosses the lower capsule.
+	// Entering Walking from that pose leaves penetration recovery to move the dragon and rider.
+	if (BaseZ < SeabedZ - UCharacterMovementComponent::MAX_FLOOR_DIST || !Move.UpdatedComponent)
+	{
+		return false;
+	}
+	FFindFloorResult Floor;
+	Move.FindFloor(Move.UpdatedComponent->GetComponentLocation(), Floor, false);
+	return Floor.IsWalkableFloor() && !Floor.HitResult.bStartPenetrating && Floor.GetDistanceToFloor() < WadeDepth;
 }
 
 bool UScalebornFlightAnimComponent::CanLaunchFromCliff(const ACharacter& Dragon) const
@@ -305,13 +776,7 @@ void UScalebornFlightAnimComponent::TickFishCatch(ACharacter& Dragon, UCharacter
 	}
 	bFishStrikePending = false;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(DragonFishCatch), false, &Dragon);
-	for (const TWeakObjectPtr<APhysicsVolume>& Volume : WaterVolumes)
-	{
-		if (Volume.IsValid())
-		{
-			Query.AddIgnoredActor(Volume.Get());
-		}
-	}
+	ScalebornWater::IgnoreVolumes(*GetWorld(), Query);
 	const bool bInReach = FVector::DistSquared(Head, Target) <= FMath::Square(420.f)
 		&& !GetWorld()->LineTraceTestByChannel(Head, Target, ECC_Visibility, Query);
 	const bool bCaught = bInReach && (Group ? Group->CatchFishForDragon(HuntFishIndex) : School->CatchFishForDragon(HuntFishIndex));

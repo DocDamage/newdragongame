@@ -18,7 +18,17 @@ VARIETY = os.environ.get("SCALEBORN_BOSS_TEST_VARIETY") == "1"
 SIGNATURES = os.environ.get("SCALEBORN_BOSS_TEST_SIGNATURES") == "1"
 EXTENDED = os.environ.get("SCALEBORN_BOSS_TEST_EXTENDED") == "1"
 AIR_DEFEAT = os.environ.get("SCALEBORN_BOSS_TEST_AIR_DEFEAT") == "1"
+RECORD_ENVELOPE = os.environ.get("SCALEBORN_BOSS_TEST_ENVELOPE") == "1"
+RECORD_SKINNED = RECORD_ENVELOPE and os.environ.get("SCALEBORN_BOSS_TEST_SKINNED") == "1"
+SKINNED_SAMPLE_FRAMES = {
+    "IDLE": (4, 12), "MOVE": (4, 8), "ATTACK": (4, 12), "RUSH": (4, 12),
+    "AERIAL_RISE": (4, 12), "AERIAL_DIVE": (4, 12), "AERIAL_LAND": (4, 12),
+}
 AERIAL_HEIGHT = {"Reaper": 330, "Vaelith": 242, "Infernal": 360}
+ENVELOPE_BONES = {
+    "Infernal": {"head": "Bip01-HeadNub", "left_foot": "Bip01-L-Foot", "right_foot": "Bip01-R-Foot",
+                 "left_wing": "L_Wing06", "right_wing": "R_Wing06"},
+}
 BOSSES = {
     "Empress": ("Boss.Empress", None, None),
     "Reaper": ("Oath.Wreck", None, None),
@@ -33,9 +43,62 @@ tree = ast.parse(HELPERS.read_text(encoding="utf8"))
 exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in {"frames", "until"}], type_ignores=[]),
              str(HELPERS), "exec"))
 results = {}
+envelopes = {}
+active_measurement = None
+
+
+def sample_active_boss():
+    name, boss, mesh = active_measurement
+    action = boss.get_boss_action().name
+    center, half_size, _ = unreal.SystemLibrary.get_component_bounds(mesh)
+    origin = boss.capsule_component.get_world_location()
+    local_center = center - origin
+    minimum = (local_center - half_size).to_tuple()
+    maximum = (local_center + half_size).to_tuple()
+    rows = envelopes[name]["actions"]
+    if action not in rows:
+        unreal.log(f"SCALEBORN BOSS ENVELOPE {name} {action} {boss.get_active_boss_clip()}")
+    row = rows.setdefault(action, {
+        "clips": [],
+        "frames": 0,
+        "min_relative_to_capsule_cm": list(minimum),
+        "max_relative_to_capsule_cm": list(maximum),
+        "largest_world_box_cm": [0, 0, 0],
+    })
+    clip = str(boss.get_active_boss_clip())
+    if clip not in row["clips"]:
+        row["clips"].append(clip)
+    row["frames"] += 1
+    if RECORD_SKINNED and name == "Infernal" and clip != "None":
+        # Avoid sampling a new action before its single-node pose receives an update.
+        same_clip_calls = row.setdefault("skinned_clip_update_counts", {})
+        clip_calls = same_clip_calls.get(clip, 0) + 1
+        same_clip_calls[clip] = clip_calls
+        if clip_calls in SKINNED_SAMPLE_FRAMES.get(action, ()):
+            label = f"{action.lower()}_{clip_calls:02d}"
+            row.setdefault("skinned_sample_requests", []).append(label)
+            command = f"scaleborn.TestInfernalSkinnedBounds {action.replace('_', '')} {label}"
+            unreal.SystemLibrary.execute_console_command(EDITOR.get_game_world(), command)
+    for axis in range(3):
+        row["min_relative_to_capsule_cm"][axis] = min(row["min_relative_to_capsule_cm"][axis], minimum[axis])
+        row["max_relative_to_capsule_cm"][axis] = max(row["max_relative_to_capsule_cm"][axis], maximum[axis])
+        row["largest_world_box_cm"][axis] = max(row["largest_world_box_cm"][axis], maximum[axis] - minimum[axis])
+    if joints := envelopes[name].get("bone_witnesses"):
+        points = {label: mesh.get_socket_location(bone) for label, bone in joints.items()}
+        lowest_foot = min(points["left_foot"].z, points["right_foot"].z)
+        observations = {
+            "vertical_head_to_foot_joint_cm": points["head"].z - lowest_foot,
+            "lowest_foot_joint_relative_to_capsule_cm": lowest_foot - origin.z,
+            "outer_wing_joint_span_cm": (points["right_wing"] - points["left_wing"]).length(),
+        }
+        for metric, value in observations.items():
+            ends = row.setdefault(metric, {"min": value, "max": value})
+            ends["min"] = min(ends["min"], value)
+            ends["max"] = max(ends["max"], value)
 
 
 def run():
+    global active_measurement
     assert LEVELS.load_level("/Game/Maps/PirateBeach/LV_PirateBeach")
     LEVELS.editor_request_begin_play()
     yield from until(EDITOR.get_game_world, "PIE did not start", 180)
@@ -48,6 +111,8 @@ def run():
     half = rider.capsule_component.get_scaled_capsule_half_height()
     regions, = unreal.GameplayStatics.get_all_actors_of_class(world, unreal.ScalebornFabRegions)
     static = [unreal.ObjectTypeQuery.OBJECT_TYPE_QUERY1]
+    yield from until(lambda: unreal.GameplayStatics.get_time_seconds(world) > 1.5 and movement.is_moving_on_ground(),
+                     "Scarlett did not settle on the coast before the expedition", 45)
 
     def actors(cls):
         return unreal.GameplayStatics.get_all_actors_of_class(world, cls)
@@ -65,7 +130,7 @@ def run():
     def trace(a, b, ignored):
         return unreal.SystemLibrary.line_trace_single_for_objects(world, a, b, static, False, ignored, unreal.DrawDebugTrace.NONE, True)
 
-    def battle_spot(boss, distance, room_for_step=False, favor_retreat=False, favor_charge=False):
+    def battle_spot(boss, distance, room_for_step=False, favor_retreat=False, favor_charge=False, arena_center=None):
         origin = boss.get_actor_location()
         capsule = boss.get_component_by_class(unreal.CapsuleComponent)
         floor = origin.z - capsule.get_scaled_capsule_half_height()
@@ -75,8 +140,12 @@ def run():
             target = origin + direction * distance
             if trace(origin + unreal.Vector(0, 0, 30), target, [boss, rider]):
                 continue
+            arena_distance = (target - arena_center).length() if arena_center is not None else 0
             if not (room_for_step or favor_retreat or favor_charge):
-                return target
+                if arena_center is None:
+                    return target
+                choices.append((0, -arena_distance, target))
+                continue
             right = unreal.Vector(-direction.y, direction.x, 0)
             clear = 0
             for index, step in enumerate((-direction, right, -right, direction)):
@@ -87,21 +156,27 @@ def run():
                 if hit and hit.to_tuple()[7].z > .69:
                     favored = (favor_retreat and index == 0) or (favor_charge and index == 3)
                     clear += 4 if favored else 1
-            choices.append((clear, target))
+            choices.append((clear, -arena_distance, target))
         if choices:
-            return max(choices, key=lambda entry: entry[0])[1]
+            return max(choices, key=lambda entry: entry[:2])[2]
         raise AssertionError(f"No open line around {boss.get_encounter_id()} from {origin}")
 
     def boss_clip(boss):
         return str(boss.get_active_boss_clip())
 
-    def aerial_spot(boss, height):
+    def aerial_spot(boss, height, arena_center=None):
         start = boss.get_actor_location()
         apex = start + unreal.Vector(0, 0, height)
         capsule = boss.get_component_by_class(unreal.CapsuleComponent)
         radius = capsule.get_scaled_capsule_radius()
         half_height = capsule.get_scaled_capsule_half_height()
         ignored = [boss, rider]
+        if arena_center is not None:
+            ascent = unreal.SystemLibrary.capsule_trace_single_for_objects(
+                world, start, apex, radius, half_height, static, False, ignored, unreal.DrawDebugTrace.NONE, True)
+            if ascent:
+                return None
+        choices = []
         for yaw in (0, 45, 90, 135, 180, -45, -90, -135):
             direction = unreal.MathLibrary.get_forward_vector(unreal.Rotator(yaw=yaw))
             target = start + direction * 750
@@ -116,7 +191,11 @@ def run():
                 continue
             if not unreal.SystemLibrary.capsule_trace_single_for_objects(
                     world, apex, landing, radius, half_height, static, False, ignored, unreal.DrawDebugTrace.NONE, True):
-                return target
+                if arena_center is None:
+                    return target
+                choices.append(((target - arena_center).length(), target))
+        if arena_center is not None:
+            return min(choices, key=lambda entry: entry[0])[1] if choices else None
         raise AssertionError(f"No collision-free aerial lane around {boss.get_encounter_id()}")
 
     def tap(key):
@@ -136,15 +215,30 @@ def run():
         raise AssertionError(f"Shard {shard.get_gate_id()} is unreachable")
 
     def verify(name):
+        global active_measurement
         encounter, region, travel = BOSSES[name]
         if region:
-            teleport(unreal.ScalebornFabRegions.move_legacy_region_position(region, unreal.Vector(*travel)))
+            if RECORD_ENVELOPE and name == "Infernal":
+                destination = unreal.ScalebornFabRegions.get_region_center(region)
+                destination.z = 60000
+            else:
+                destination = unreal.ScalebornFabRegions.move_legacy_region_position(region, unreal.Vector(*travel))
+            teleport(destination)
             unreal.log(f"SCALEBORN BOSS streaming {region}")
             yield from frames(25)
+
+            def region_loaded():
+                if RECORD_ENVELOPE and name == "Infernal" and (rider.get_actor_location() - destination).length() > 250:
+                    assert player.get_controlled_pawn() == rider, "Scarlett lost possession while staging the arena"
+                    unreal.log(f"SCALEBORN BOSS restaging {region} from {rider.get_actor_location()} to {destination}")
+                    teleport(destination)
+                return regions.is_region_visible(region)
+
             try:
-                yield from until(lambda: regions.is_region_visible(region), f"{region} did not become visible", 415)
+                yield from until(region_loaded, f"{region} did not become visible", 180)
             except AssertionError as error:
-                raise AssertionError(f"{error}. {regions.get_streaming_status(region)}") from error
+                raise AssertionError(f"{error}. {regions.get_streaming_status(region)}. Rider at {rider.get_actor_location()},"
+                                     f" requested {destination}") from error
         yield from until(lambda: find_boss(encounter), f"Boss {name} did not spawn", 15)
         boss = find_boss(encounter)
         for other in actors(unreal.ScalebornWorldBoss):
@@ -154,6 +248,19 @@ def run():
         mesh = boss.get_component_by_class(unreal.SkeletalMeshComponent)
         assert mesh.get_skeletal_mesh_asset().get_name() == f"SK_{name}"
         assert boss_clip(boss) == f"A_{name}_Idle"
+        if RECORD_ENVELOPE:
+            capsule = boss.capsule_component
+            envelopes[name] = {"mesh": mesh.get_skeletal_mesh_asset().get_path_name(),
+                "world_scale": mesh.get_world_scale().to_tuple(), "capsule_radius_cm": capsule.get_scaled_capsule_radius(),
+                "capsule_half_height_cm": capsule.get_scaled_capsule_half_height(), "actions": {}}
+            if bones := ENVELOPE_BONES.get(name):
+                missing = [bone for bone in bones.values() if not mesh.does_socket_exist(bone)]
+                assert not missing, f"{name} envelope bones are absent: {missing}"
+                mesh.set_editor_property("visibility_based_anim_tick_option",
+                                         unreal.VisibilityBasedAnimTickOption.ALWAYS_TICK_POSE_AND_REFRESH_BONES)
+                envelopes[name]["bone_witnesses"] = bones
+            active_measurement = (name, boss, mesh)
+            sample_active_boss()
         shard = next((a for a in actors(unreal.ScalebornOathShard) if str(a.get_gate_id()) == encounter), None)
         before = player.get_oath_shard_count()
         if encounter.startswith("Oath."):
@@ -363,6 +470,9 @@ def run():
                     "first_signature_dodged": True, "second_signature_damage": dealt, "signature_recovery": True}
 
         def extended_moves():
+            # Keep the staged Infernal lane near its spawn so the actual arena leash remains active.
+            arena_center = start if RECORD_ENVELOPE and name == "Infernal" else None
+
             def sequence_damage(message, prefer_forward=False):
                 center = boss.get_strike_center()
                 rotation = marker.get_world_rotation()
@@ -392,7 +502,7 @@ def run():
                     outside = boss.get_strike_center() + side * (marker.get_world_scale().y * 50 + 80)
                     teleport(outside + unreal.Vector(0, 0, half + 12))
                 else:
-                    teleport(battle_spot(boss, distance))
+                    teleport(battle_spot(boss, distance, arena_center=arena_center))
                 yield from until(lambda: not marker.is_visible(), "The warning did not resolve", 8)
                 assert stats.get_health() >= previous - .5, "Scarlett was hit outside the warning"
 
@@ -425,15 +535,39 @@ def run():
 
             aerial_damage = None
             if name in AERIAL_HEIGHT:
-                teleport(battle_spot(boss, 750, favor_charge=True))
+                teleport(battle_spot(boss, 750, favor_charge=True, arena_center=arena_center))
                 yield from wait_state(action.RUSH)
                 yield from dodge_warning(1120)
                 yield from until(lambda: boss.get_boss_action() != action.RUSH, "Rush did not finish", 8)
-                teleport(aerial_spot(boss, AERIAL_HEIGHT[name]))
-                yield from wait_state(action.AERIAL_RISE)
+                if arena_center is not None:
+                    boss_move = boss.get_component_by_class(unreal.CharacterMovementComponent)
+                    lane = {"staged_targets_cm": [], "frames_without_clear_static_lane": 0}
+                    envelopes[name]["aerial_staging"] = lane
+                    yield from until(boss_move.is_moving_on_ground, "Infernal did not ground after Rush", 6)
+                    deadline = monotonic() + 12
+                    while boss.get_boss_action() != action.AERIAL_RISE and monotonic() < deadline:
+                        offset = rider.get_actor_location() - boss.get_actor_location()
+                        distance = (offset.x ** 2 + offset.y ** 2) ** .5
+                        if boss_move.is_moving_on_ground() and (not 685 <= distance <= 815 or abs(offset.z) > 150):
+                            target = aerial_spot(boss, AERIAL_HEIGHT[name], arena_center)
+                            if target is None:
+                                lane["frames_without_clear_static_lane"] += 1
+                            else:
+                                teleport(target)
+                                lane["staged_targets_cm"].append(tuple(round(v, 2) for v in target.to_tuple()))
+                        yield from frames(1)
+                    assert boss.get_boss_action() == action.AERIAL_RISE, (
+                        f"Infernal missed the staged aerial rise with {len(lane['staged_targets_cm'])} target placements "
+                        f"and {lane['frames_without_clear_static_lane']} blocked static preflights. "
+                        f"Action {boss.get_boss_action()}, move {boss_move.movement_mode}")
+                    assert boss_clip(boss) == "A_Infernal_AerialRise", boss_clip(boss)
+                else:
+                    teleport(aerial_spot(boss, AERIAL_HEIGHT[name]))
+                    yield from wait_state(action.AERIAL_RISE)
                 launch = boss.get_actor_location()
                 yield from wait_state(action.AERIAL_DIVE)
-                assert boss.get_actor_location().z - launch.z >= AERIAL_HEIGHT[name] * .85, "Takeoff stayed on the ground"
+                rise = boss.get_actor_location().z - launch.z
+                assert rise >= AERIAL_HEIGHT[name] * .85, "Takeoff stayed on the ground"
                 assert marker.is_visible(), "Dive lacked a landing warning"
                 if AIR_DEFEAT:
                     unreal.GameplayStatics.apply_damage(boss, boss.get_maximum_health() * 3, player, None, None)
@@ -447,20 +581,23 @@ def run():
                 assert landing.x * landing.x + landing.y * landing.y > 250**2, "Dive did not travel"
                 movement = boss.get_component_by_class(unreal.CharacterMovementComponent)
                 yield from until(movement.is_moving_on_ground, "The boss did not finish landing", 6)
+                if arena_center is not None:
+                    lane["completed"] = {"apex_rise_cm": rise, "landing_delta_cm": landing.to_tuple(),
+                                         "damage": aerial_damage, "grounded": True}
 
-            teleport(battle_spot(boss, 302))
+            teleport(battle_spot(boss, 302, arena_center=arena_center))
             unreal.GameplayStatics.apply_damage(boss, boss.get_health() - boss.get_maximum_health() * .40, player, None, None)
             yield from wait_state(action.PHASE)
             yield from wait_state(action.PHASE_THREAT)
             assert str(boss.get_encounter_line()).strip()
             yield from wait_state(action.SIGNATURE_WINDUP)
-            teleport(battle_spot(boss, 1130))
+            teleport(battle_spot(boss, 1130, arena_center=arena_center))
             yield from wait_state(action.SIGNATURE_RECOVER)
-            teleport(battle_spot(boss, 302))
+            teleport(battle_spot(boss, 302, arena_center=arena_center))
             yield from wait_state(action.PHASE_STRIKE)
             yield from dodge_warning()
             yield from wait_state(action.PHASE_RECOVER)
-            teleport(battle_spot(boss, 302))
+            teleport(battle_spot(boss, 302, arena_center=arena_center))
             unreal.GameplayStatics.apply_damage(boss, boss.get_health() - boss.get_maximum_health() * .31, player, None, None)
             yield from wait_state(action.SUPER_CHARGE)
             assert marker.is_visible(), "Super wind-up lacked an opening warning"
@@ -552,22 +689,31 @@ def run():
             results[name] = {"passed": True, **(yield from verify(name))}
         except Exception:
             results[name] = {"passed": False, "error": traceback.format_exc()}
+        finally:
+            active_measurement = None
         unreal.log(f"SCALEBORN BOSS {name} {json.dumps(results[name])}")
 
 
 sequence = run()
 last = None
+last_advance = monotonic()
 
 
 def step(_):
-    global last
+    global last, last_advance
     world = EDITOR.get_game_world()
-    if world and world.get_world_settings():
-        now = unreal.GameplayStatics.get_time_seconds(world)
-        if now == last:
-            return
-        last = now
     try:
+        if world and world.get_world_settings():
+            now = unreal.GameplayStatics.get_time_seconds(world)
+            if now == last:
+                if RECORD_ENVELOPE and monotonic() - last_advance > 8:
+                    state = active_measurement[1].get_boss_action() if active_measurement else None
+                    paused = unreal.GameplayStatics.is_game_paused(world)
+                    raise AssertionError(f"Simulation time stopped at {now:.3f}, paused={paused}, action={state}")
+                return
+            last, last_advance = now, monotonic()
+        if active_measurement is not None:
+            sample_active_boss()
         next(sequence)
         return
     except StopIteration:
@@ -581,7 +727,17 @@ def step(_):
         suffix += "_signatures"
     elif VARIETY:
         suffix += "_variety"
-    (PROJECT / "Saved" / f"world_boss_playtest{suffix}.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    output = PROJECT / "Saved"
+    if RECORD_ENVELOPE:
+        output /= "PlanVerification"
+        output.mkdir(parents=True, exist_ok=True)
+        (output / f"world_boss_envelope{suffix}.json").write_text(json.dumps({
+            "metric": "live world-axis skeletal component bounds",
+            "results": results,
+            "envelopes": envelopes,
+        }, indent=2), encoding="utf-8")
+    else:
+        (output / f"world_boss_playtest{suffix}.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     unreal.log("SCALEBORN BOSS " + ("PASS" if results and all(v["passed"] for v in results.values()) else "FAIL"))
     unreal.unregister_slate_post_tick_callback(handle)
     LEVELS.editor_request_end_play()

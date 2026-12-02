@@ -1,7 +1,9 @@
 #include "ScalebornRiderActionComponent.h"
 
+#include "Components/PrimitiveComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "ScalebornGroundMotion.h"
 #include "ScalebornRiderAnimationComponent.h"
 
 namespace ScalebornGunMotion
@@ -15,6 +17,24 @@ namespace ScalebornGunMotion
 	{
 		const FVector Local = FRotator(0, ViewYaw, 0).UnrotateVector(Input);
 		return (FMath::RoundToInt(FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)) / 45.0) + 8) % 8;
+	}
+
+	float PredictBrakingDistance(const UCharacterMovementComponent& Movement)
+	{
+		const float Friction = FMath::Max(0.f, Movement.BrakingFrictionFactor
+			* (Movement.bUseSeparateBrakingFriction ? Movement.BrakingFriction : Movement.GroundFriction));
+		const float Deceleration = FMath::Max(0.f, Movement.GetMaxBrakingDeceleration());
+		const float StopSpeed = Deceleration > 0.f ? UCharacterMovementComponent::BRAKE_TO_STOP_VELOCITY : 0.1f;
+		const float Step = FMath::Clamp(Movement.BrakingSubStepTime, 1.f / 75.f, 1.f / 20.f);
+		float Speed = Movement.Velocity.Size2D();
+		float Distance = 0.f;
+		for (float Time = 0.f; Time < .7f && Speed > StopSpeed; Time += Step)
+		{
+			const float Next = FMath::Max(0.f, Speed - (Friction * Speed + Deceleration) * Step);
+			Distance += (Speed + Next) * .5f * Step;
+			Speed = Next;
+		}
+		return Speed <= StopSpeed ? Distance : 0.f;
 	}
 }
 
@@ -57,6 +77,11 @@ bool UScalebornRiderActionComponent::TickFirearmLocomotion(const FVector& Input,
 	const bool bForward = Direction == 0 || Direction == 1 || Direction == 7;
 	Motion.SprintAge = bRunning && bForward ? Motion.SprintAge + DeltaTime : 0.f;
 	const EGait Gait = bCrouched ? Crouch : Motion.SprintAge >= .7f ? Sprint : bRunning ? Run : Walk;
+	const auto* Movement = Rider->GetCharacterMovement();
+	const auto* Base = Rider->GetMovementBaseObject();
+	const auto* BaseComponent = Cast<UPrimitiveComponent>(Base);
+	const bool bCanMatchStop = UScalebornGroundMotion::IsRifleStopCalibrationEnabled() && EquippedWeapon == EScalebornRiderWeapon::Rifle
+		&& Movement->IsMovingOnGround() && (!Base || (BaseComponent && BaseComponent->GetMobility() == EComponentMobility::Static));
 	const auto StartTransition = [&](const FString& Label, float Length)
 	{
 		const FName Clip = GetFirearmMotion(Label);
@@ -65,10 +90,20 @@ bool UScalebornRiderActionComponent::TickFirearmLocomotion(const FVector& Input,
 			Motion.Transition = Clip;
 			Motion.TransitionAge = 0.f;
 			Motion.TransitionDuration = Length;
+			Motion.StopDistance = 0.f;
+			return true;
 		}
+		return false;
 	};
 	Motion.TransitionAge += DeltaTime;
-	if (Motion.TransitionAge >= Motion.TransitionDuration || Motion.bWasAiming != bAim) Motion.Transition = NAME_None;
+	const bool bMatchedStop = Motion.StopDistance > 0.f;
+	const float ExtraBraking = bMatchedStop && bCanMatchStop && Motion.TransitionAge < .52f && Movement->Velocity.SizeSquared2D() > 225.f ? .12f : 0.f;
+	if (Motion.TransitionAge >= Motion.TransitionDuration + ExtraBraking || Motion.bWasAiming != bAim
+		|| (bMatchedStop && (bMoving || !bCanMatchStop)))
+	{
+		Motion.Transition = NAME_None;
+		Motion.StopDistance = 0.f;
+	}
 	if (!bAim)
 	{
 		if (bMoving && (!Motion.bWasMoving || (Gait == Sprint && Motion.Gait != Sprint)))
@@ -79,8 +114,15 @@ bool UScalebornRiderActionComponent::TickFirearmLocomotion(const FVector& Input,
 		}
 		else if (!bMoving && Motion.bWasMoving)
 		{
-			StartTransition(FString::Printf(TEXT("%sStop%s%s"), GaitNames[Motion.Gait], DirectionNames[Motion.Direction],
+			const bool bStarted = StartTransition(FString::Printf(TEXT("%sStop%s%s"), GaitNames[Motion.Gait], DirectionNames[Motion.Direction],
 				Motion.bOtherFoot ? TEXT("") : TEXT("Alt")), .40f);
+			if (bStarted && bCanMatchStop && Motion.Gait == Walk && Motion.Direction == 0)
+			{
+				Motion.StopOrigin = Rider->GetActorLocation();
+				Motion.StopDirection = Movement->Velocity.GetSafeNormal2D();
+				Motion.StopDistance = PredictBrakingDistance(*Movement);
+				Motion.BrakingTravel = 0.f;
+			}
 		}
 		else if (bMoving && Motion.bWasMoving && Motion.Transition.IsNone())
 		{
@@ -133,11 +175,24 @@ bool UScalebornRiderActionComponent::TickFirearmLocomotion(const FVector& Input,
 	if (Animation->GetActiveRiderAnimation() != Clip)
 	{
 		const float Rate = bTransition ? FMath::Clamp(Animation->GetClipLength(Clip) / Motion.TransitionDuration, .8f, 3.5f) : 1.f;
-		if (!Animation->PlayRiderAnimation(Clip, !bTransition, Rate, !bTransition, true)) return false;
+		if (Motion.StopDistance <= 0.f || !Animation->PlayGroundStop(Clip, Motion.StopDistance))
+		{
+			Motion.StopDistance = 0.f;
+			if (!Animation->PlayRiderAnimation(Clip, !bTransition, Rate, !bTransition, true)) return false;
+		}
+	}
+	if (bTransition && Motion.StopDistance > 2.f)
+	{
+		const float Travel = FVector::DotProduct(Rider->GetActorLocation() - Motion.StopOrigin, Motion.StopDirection);
+		Motion.BrakingTravel = FMath::Max(Motion.BrakingTravel, Travel);
+		const float SpeedAlong = FMath::Max(0.f, static_cast<float>(FVector::DotProduct(Movement->Velocity, Motion.StopDirection)));
+		const float Remaining = SpeedAlong <= 15.f ? 0.f : FMath::Max(0.f, Motion.StopDistance - Motion.BrakingTravel);
+		Animation->UpdateGroundStopRate(Clip, Remaining, SpeedAlong, DeltaTime);
 	}
 	const float Speed = bAim ? (bCrouched ? 128.f : 165.f) : bCrouched ? 145.f : Gait == Sprint ? 710.f : Gait == Run ? 485.f : 275.f;
 	SetParagonMovement(Speed, bMoving || bAim || bTransition, LookYaw, DeltaTime);
 	LocomotionClip = Clip;
+	if (!bTransition && bMoving) Animation->UpdateGroundLoopRate(Clip, DeltaTime);
 	Motion.bWasMoving = bMoving;
 	Motion.bWasAiming = bAim;
 	Motion.Direction = Direction;

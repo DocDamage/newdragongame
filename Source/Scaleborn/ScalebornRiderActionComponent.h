@@ -115,6 +115,8 @@ public:
 	bool ReloadFirearm();
 	bool IsAimingFirearm() const { return bFirearmAimHeld; }
 	void ResupplyFirearms();
+	void CaptureFirearms(struct FScalebornFirearmSnapshot& Out) const;
+	void RestoreFirearms(const struct FScalebornFirearmSnapshot& Saved);
 	FString GetFirearmAmmoPrompt() const;
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Firearms")
@@ -227,6 +229,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Traversal")
 	bool IsLandingRollActive() const { return CombatAction == ECombatAction::LandingRoll; }
 	float ModifyIncomingDamage(float Damage, const AActor* Source) const;
+	void ReactToIncomingDamage(float Damage, const UDamageType* DamageType, const AActor* Source, const AActor* Causer, bool bBlocked);
 
 	UFUNCTION(BlueprintPure, Category = "Scarlett|Fishing")
 	EScalebornFishingPhase GetFishingPhase() const { return FishingPhase; }
@@ -247,7 +250,7 @@ protected:
 private:
 	enum class ECombatAction : uint8
 	{
-		None, Draw, Stow, DrawSlash, Attack, MountedAttack, GuardIntro, Guard, Evade, React, LandingRoll, LandingDraw,
+		None, Draw, Stow, DrawSlash, Attack, MountedAttack, GuardIntro, Guard, GuardHit, Evade, React, LandingRoll, LandingDraw,
 		BowDraw, BowAim, BowFire, MountedBowEquip, MountedBowStow, Technique, HeavyRecovery, WeaponPackMotion, MixamoMotion, CatalogMotion, EquipmentDraw, EquipmentStow, SpearGripChange, GunFire, GunDryFire, GunReload, ShurikenThrow
 	};
 	enum class ETechniqueAction : uint8
@@ -452,6 +455,13 @@ private:
 	FName GetGameplayGuard(const TCHAR* Phase, FName DefaultClip, double Forward = 1.0, double Side = 0.0) const;
 	FName GetGameplayHitReact(double Forward, double Side, FName DefaultClip) const;
 	bool HasGameplayGuard() const;
+	struct FGuardProfile
+	{
+		float DamageMultiplier = 1.f;
+		bool bCanParry = false;
+	};
+	FGuardProfile GetGuardProfile() const;
+	void BeginGuardPhase(ECombatAction Phase, FName Clip, float Rate = 1.f);
 	bool BeginLoadoutStrike(const FAttackRequest& Request, int32 Index);
 	bool SelectBackwardJog(const FVector& Input, float LookYaw, FName& Clip, bool& bLoop, float& Rate);
 	void SetParagonMovement(float Speed, bool bFaceCamera, float LookYaw, float DeltaTime);
@@ -460,6 +470,8 @@ private:
 	bool BeginKatanaGroundPound(const FVector& Facing);
 	bool ApplySweepingImpact();
 	bool ApplyAttackImpact(bool bMounted, const UStaticMeshComponent* Blade = nullptr, bool bDownward = false, float Progress = 0.f);
+	bool TraceWeaponContact(float Progress, float PreviousProgress, bool& bHasWeaponSpan);
+	bool ApplyMeleeContact(const FHitResult& Hit, const FVector& Direction, AController* Instigator, bool bMounted);
 	void SetBladeStyle(EScalebornBladeStyle Style);
 	void LoadWeaponMeshes();
 	void LoadAdditionalLoadoutMeshes();
@@ -523,8 +535,6 @@ private:
 	void TickBow(float Progress, float DeltaTime);
 	void UpdateNockedArrow();
 	void FireBow();
-	UFUNCTION()
-	void OnOwnerDamaged(AActor* DamagedActor, float Damage, const UDamageType* DamageType, AController* Instigator, AActor* Causer);
 	UFUNCTION()
 	void OnOwnerLanded(const FHitResult& Hit);
 	void StartLandingRecovery(const FVector& ImpactVelocity, bool bFromDragon, bool bTimedRoll, bool bFromLowHover);
@@ -686,6 +696,10 @@ private:
 		FName Transition;
 		float TransitionAge = 0.f;
 		float TransitionDuration = 0.f;
+		FVector StopOrigin = FVector::ZeroVector;
+		FVector StopDirection = FVector::ZeroVector;
+		float StopDistance = 0.f;
+		float BrakingTravel = 0.f;
 		float IdleAge = 0.f;
 		float SprintAge = 0.f;
 		float IdleLookYaw = 0.f;
@@ -820,6 +834,8 @@ private:
 	bool bQuickSwapFollowUp = false;
 	TOptional<FVector> QueuedEvade;
 	const FScalebornCombatMove* ActiveMove = nullptr;
+	FVector StrikeDirection = FVector::ForwardVector;
+	TMap<TWeakObjectPtr<UStaticMeshComponent>, TPair<FVector, FVector>> PreviousWeaponSpans;
 	FVector FishingSpot = FVector::ZeroVector;
 	FVector RodTip = FVector::ZeroVector;
 	EScalebornFishingPhase FishingPhase = EScalebornFishingPhase::Idle;

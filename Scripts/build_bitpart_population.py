@@ -110,8 +110,8 @@ def rot(q, v):
     return unreal.Vector(x, y, z)
 
 
-def facing_rotation(source, target):
-    a = source["thigh_l"].translation - source["thigh_r"].translation
+def facing_rotation(source, target, bone_map):
+    a = source[bone_map["leftupleg"]].translation - source[bone_map["rightupleg"]].translation
     b = target["leftupleg"].translation - target["rightupleg"].translation
     yaw = atan2(b.y, b.x) - atan2(a.y, a.x)
     return (0., 0., sin(yaw / 2), cos(yaw / 2))
@@ -137,12 +137,15 @@ def source_motion(mesh, reference, role, stems):
 
 
 class Retarget:
-    def __init__(self, folder, mannequin):
-        mesh = require(f"{folder}/SK_Model")
-        self.target = Rig(mesh, require(f"{folder}/A_GatherIdle"))
-        self.mapped = {key: self.target.bones[key] for key in BONE_MAP if key in self.target.bones}
-        if "hips" not in self.mapped or len(self.mapped) < 14:
-            raise RuntimeError(f"Could not map the humanoid joints of {folder}")
+    def __init__(self, mesh, idle, mannequin, bone_map=BONE_MAP, target_aliases=None):
+        self.target = Rig(mesh, idle)
+        self.bone_map = bone_map
+        target_aliases = target_aliases or {}
+        self.mapped = {key: self.target.bones[target_aliases.get(key, key)] for key in bone_map
+                       if target_aliases.get(key, key) in self.target.bones}
+        required = {"hips", "leftupleg", "rightupleg", "leftarm", "rightarm", "leftfoot", "rightfoot"}
+        if not required <= self.mapped.keys() or len(self.mapped) < 14:
+            raise ValueError(f"Could not map the humanoid joints of {mesh.get_path_name()}")
         self.locals = {str(b): POSES.get_bone_pose(self.target.pose, b, LOCAL) for b in POSES.get_bone_names(self.target.pose)}
         self.rest = {key: POSES.get_bone_pose(self.target.pose, bone, WORLD) for key, bone in self.mapped.items()}
         self.scale = self.target.height / (2 * mannequin.get_bounds().box_extent.z)
@@ -150,24 +153,25 @@ class Retarget:
         component.set_skeletal_mesh_asset(mesh)
         self.parents = {bone: str(component.get_parent_bone(bone)) for bone in self.locals}
 
-    def write(self, folder, motion, source, frames):
-        axis = facing_rotation(source, self.rest)
+    def write(self, folder, motion, source, frames, prefix="A_Bitpart"):
+        bone_map = self.bone_map
+        axis = facing_rotation(source, self.rest, bone_map)
         reference = {}
         reverse = {}
         for key, bone in self.mapped.items():
-            source_key = BONE_MAP[key]
+            source_key = bone_map[key]
             target_rotation = quat(self.rest[key].rotation)
             child = AIM_CHILDREN.get(key)
             if child in self.rest:
                 direction = self.rest[child].translation - self.rest[key].translation
-                aim = rot(axis, source[BONE_MAP[child]].translation - source[source_key].translation)
+                aim = rot(axis, source[bone_map[child]].translation - source[source_key].translation)
                 if min(aim.length(), direction.length()) > .001:
                     target_rotation = mul(rotation_between(direction, aim), target_rotation)
             name = str(bone)
             reference[name] = target_rotation
             reverse[name] = key
 
-        name = f"A_Bitpart{motion}"
+        name = f"{prefix}{motion}"
         path = f"{folder}/{name}"
         asset = unreal.load_asset(path) if ASSETS.does_asset_exist(path) else None
         if asset is None:
@@ -179,8 +183,9 @@ class Retarget:
             raise RuntimeError(f"Could not create {path} on the resident's skeleton")
 
         tracks = {bone: ([], [], []) for bone in reverse}
-        root = source["pelvis"].translation
-        first = frames[0]["pelvis"].translation
+        pelvis = bone_map["hips"]
+        root = source[pelvis].translation
+        first = frames[0][pelvis].translation
         for pose in frames:
             desired = {}
 
@@ -190,7 +195,7 @@ class Retarget:
                 if bone not in self.locals:
                     return (0., 0., 0., 1.)
                 if bone in reverse:
-                    key = BONE_MAP[reverse[bone]]
+                    key = bone_map[reverse[bone]]
                     delta = mul(quat(pose[key].rotation), inverse(quat(source[key].rotation)))
                     result = mul(mul(axis, mul(delta, inverse(axis))), reference[bone])
                 else:
@@ -203,7 +208,7 @@ class Retarget:
                 local = self.locals[bone]
                 position = local.translation
                 if reverse[bone] == "hips":
-                    moved = pose["pelvis"].translation
+                    moved = pose[pelvis].translation
                     offset = moved - first
                     height = moved.z - root.z
                     slide = rot(axis, unreal.Vector(offset.x, offset.y, 0)) * .3
@@ -220,7 +225,7 @@ class Retarget:
 
         controller = asset.get_editor_property("controller")
         existing = set(map(str, asset.get_editor_property("data_model_interface").get_bone_track_names()))
-        controller.open_bracket(f"Retarget Bitpart {motion}", False)
+        controller.open_bracket(f"Retarget {motion}", False)
         try:
             controller.set_frame_rate(unreal.FrameRate(FPS, 1), False)
             controller.set_number_of_frames(unreal.FrameNumber(len(frames) - 1), False)
@@ -259,7 +264,7 @@ def main():
     for name, activities in RESIDENTS.items():
         folder = f"{POPULATION}/{name}"
         try:
-            rig = Retarget(folder, mannequin)
+            rig = Retarget(require(f"{folder}/SK_Model"), require(f"{folder}/A_GatherIdle"), mannequin)
             report["characters"][name] = {activity: rig.write(folder, activity, *motions[activity]) for activity in activities}
             unreal.log(f"Scaleborn Bitpart retargeted {name} with {len(activities)} routines")
         except Exception:
@@ -269,4 +274,5 @@ def main():
     (PROJECT / "Saved/bitpart_population_retarget.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
-main()
+if __name__ == "__main__":
+    main()

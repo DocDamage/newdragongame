@@ -5,11 +5,18 @@
 #include "GameFramework/Character.h"
 #include "ItemInstance.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/PackageName.h"
+#include "Misc/Parse.h"
+#include "ScalebornCampaignSlots.h"
+#include "ScalebornFabGameplay.h"
 #include "ScalebornFabWeaponWheel.h"
 #include "ScalebornExpedition.h"
 #include "ScalebornHyperSite.h"
 #include "ScalebornInventory.h"
 #include "ScalebornOathShard.h"
+#include "ScalebornOutdoorEncounters.h"
+#include "ScalebornResidentMemory.h"
 #include "ScalebornRiderActionComponent.h"
 #include "TimerManager.h"
 
@@ -20,7 +27,74 @@ namespace
 
 	const FString& ExplicitSlot(const UWorld& World)
 	{
-		return World.WorldType == EWorldType::PIE ? EditorProgressSlot : ProgressSlot;
+		if (World.WorldType != EWorldType::PIE) return ProgressSlot;
+#if WITH_EDITOR
+		static const FString FixtureSlot = []
+		{
+			FString Suffix;
+			if (FParse::Value(FCommandLine::Get(), TEXT("ScalebornFixtureSlot="), Suffix)
+				&& !Suffix.IsEmpty() && Suffix.Len() <= 40)
+			{
+				for (const TCHAR Ch : Suffix)
+					if (!FChar::IsAlnum(Ch) && Ch != TEXT('_')) return EditorProgressSlot;
+				return EditorProgressSlot + TEXT("_") + Suffix;
+			}
+			return EditorProgressSlot;
+		}();
+		return FixtureSlot;
+#else
+		return EditorProgressSlot;
+#endif
+	}
+
+	bool IsKnownProgressVersion(const UScalebornOathProgress& Save)
+	{
+		return Save.ProgressVersion >= 0 && Save.ProgressVersion <= UScalebornOathProgress::CurrentVersion
+			&& (Save.ProgressVersion < 2 || Save.ResidentMemory.DataVersion <= 1);
+	}
+
+	bool IsSupportedProgress(const UScalebornOathProgress& Save)
+	{
+		return IsKnownProgressVersion(Save) && (Save.ProgressVersion == 0 || Save.PlayerState.IsValid())
+			&& (Save.ProgressVersion < 2 || UScalebornResidentMemory::IsSupportedCheckpoint(Save.ResidentMemory));
+	}
+
+	UScalebornOathProgress* ReadProgress(const FString& Slot, bool& bRecovered)
+	{
+		bRecovered = false;
+		if (auto* Save = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(Slot, 0)))
+		{
+			if (!IsKnownProgressVersion(*Save)) return nullptr;
+			if (IsSupportedProgress(*Save)) return Save;
+		}
+		auto* Backup = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(Slot + TEXT("_Previous"), 0));
+		bRecovered = Backup && IsSupportedProgress(*Backup);
+		return bRecovered ? Backup : nullptr;
+	}
+
+	bool PersistProgress(UScalebornOathProgress& Save, const FString& Slot)
+	{
+		TArray<uint8> Payload;
+		if (!UGameplayStatics::SaveGameToMemory(&Save, Payload)) return false;
+
+		TArray<uint8> Previous;
+		if (UGameplayStatics::LoadDataFromSlot(Previous, Slot, 0))
+		{
+			if (auto* Existing = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromMemory(Previous)))
+			{
+				if (!IsKnownProgressVersion(*Existing)) return false;
+				if (IsSupportedProgress(*Existing))
+				{
+					const FString Backup = Slot + TEXT("_Previous");
+					const FString Legacy = Slot + TEXT("_Legacy");
+					if (!UGameplayStatics::SaveDataToSlot(Previous, Backup, 0)
+						|| (Existing->ProgressVersion == 0 && !UGameplayStatics::DoesSaveGameExist(Legacy, 0)
+							&& !UGameplayStatics::SaveDataToSlot(Previous, Legacy, 0)))
+						return false;
+				}
+			}
+		}
+		return UGameplayStatics::SaveDataToSlot(Payload, Slot, 0);
 	}
 }
 
@@ -89,12 +163,21 @@ bool AScalebornPlayerController::IsOathRouteUnlocked(FName GateId) const
 
 void AScalebornPlayerController::LoadOathProgress()
 {
-	if (IsLocalController() && GetWorld()->WorldType != EWorldType::PIE
-		&& UGameplayStatics::DoesSaveGameExist(ProgressSlot, 0))
+	const bool bLocal = IsLocalController();
+	bool bSwitchedCampaign = false;
+	if (auto* Slots = UScalebornCampaignSlots::Find(GetWorld()); bLocal && Slots)
+		ActiveCampaign = Slots->ClaimCampaign(bSwitchedCampaign);
+	if (bLocal && (GetWorld()->WorldType != EWorldType::PIE || bSwitchedCampaign) && HasProgressSave())
 	{
-		OathProgress = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(ProgressSlot, 0));
+		bool bRecovered = false;
+		OathProgress = ReadProgress(CampaignSaveSlot(ActiveCampaign), bRecovered);
 		bProgressSaveBlocked = !OathProgress;
-		if (bProgressSaveBlocked) UE_LOG(LogTemp, Warning, TEXT("Could not read the existing Scaleborn save"));
+		if (bProgressSaveBlocked)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Could not read the existing Scaleborn save. Writes are disabled."));
+			ClientMessage(TEXT("Progress could not load. The existing save was kept."));
+		}
+		else if (bRecovered) ClientMessage(TEXT("Loaded the previous progress backup"));
 	}
 	if (!OathProgress) OathProgress = NewObject<UScalebornOathProgress>(this);
 }
@@ -112,12 +195,15 @@ void AScalebornPlayerController::InitializeInventoryProgress()
 	if (auto* Previous = TrackedEquipment.Get()) Previous->OnEquipmentChanged.RemoveAll(this);
 	TrackedInventory = Inventory;
 	TrackedEquipment = Equipment;
-	if (!ApplyProgress(*OathProgress))
+	const bool bApplied = ApplyProgress(*OathProgress);
+	if (!bApplied)
 	{
 		Inventory->SeedArmory();
 		Inventory->SetOathRestored(GetOathShardCount() == ScalebornOath::ShardCount);
 		bProgressSaveBlocked = true;
 	}
+	if (auto* Memory = UScalebornResidentMemory::Find(GetWorld()); Memory && !Memory->HasCampaign(ActiveCampaign))
+		Memory->RestoreCheckpoint(bApplied && OathProgress->ProgressVersion >= 2 ? OathProgress->ResidentMemory : FCometforgeMemorySnapshot{}, ActiveCampaign);
 	Inventory->OnInventoryUpdated.AddUniqueDynamic(this, &AScalebornPlayerController::OnScalebornInventoryUpdated);
 	Equipment->OnEquipmentChanged.AddUObject(this, &AScalebornPlayerController::QueueProgressSave);
 	const TGuardValue<bool> SuppressSave(bRestoringProgress, true);
@@ -128,17 +214,21 @@ bool AScalebornPlayerController::ApplyProgress(UScalebornOathProgress& Loaded)
 {
 	auto* Inventory = TrackedInventory.Get();
 	auto* Equipment = TrackedEquipment.Get();
-	if (!Inventory || !Equipment) return false;
+	if (!Inventory || !Equipment || !FabGameplay || !IsSupportedProgress(Loaded)) return false;
 
 	const TGuardValue<bool> SuppressSave(bRestoringProgress, true);
 	if (!Inventory->Restore(Loaded.Inventory)) return false;
+	const FScalebornPlayerSnapshot* Snapshot = Loaded.ProgressVersion > 0 ? &Loaded.PlayerState : nullptr;
 	Equipment->StowCannabis(true);
+	Equipment->ResetActions();
+	FabGameplay->RestorePlayerStats(Snapshot);
 	OathProgress = &Loaded;
 	Inventory->SetOathRestored(GetOathShardCount() == ScalebornOath::ShardCount);
 	const FScalebornEquipmentSave& Saved = Loaded.Inventory.Equipped;
 	if (Saved.ItemId == TEXT("ShatteredOath") && GetOathShardCount() == ScalebornOath::ShardCount)
 		Loaded.Inventory.bOathManuallyEquipped = true;
 	Equipment->RestoreEquipment(Inventory->Owns(Saved.ItemId) ? Saved : FScalebornEquipmentSave{});
+	Equipment->RestoreFirearms(Snapshot ? Snapshot->Firearms : FScalebornFirearmSnapshot{});
 	if (auto* Wheel = Rider->FindComponentByClass<UScalebornFabWeaponWheel>())
 	{
 		Wheel->RefreshRestoredInventory(Equipment->CaptureEquipment().ItemId);
@@ -146,6 +236,7 @@ bool AScalebornPlayerController::ApplyProgress(UScalebornOathProgress& Loaded)
 	for (TActorIterator<AScalebornOathShard> Shard(GetWorld()); Shard; ++Shard) Shard->RefreshGate();
 	ScalebornExpedition::RefreshSettlementChanges(*this);
 	AScalebornHyperSite::RestoreHomestead(*this);
+	if (auto* Encounters = GetWorld()->GetSubsystem<UScalebornOutdoorEncounters>()) Encounters->Reconcile(*this);
 	return true;
 }
 
@@ -205,68 +296,137 @@ void AScalebornPlayerController::QueueProgressSave()
 	}
 }
 
+void AScalebornPlayerController::MarkPlayerResourcesChanged()
+{
+	if (!bRestoringProgress && !bProgressSaveBlocked && GetWorld()->WorldType != EWorldType::PIE)
+		bProgressDirty = true;
+}
+
 bool AScalebornPlayerController::WriteProgress(const FString& Slot)
 {
-	if (!IsLocalController() || bProgressSaveBlocked || !OathProgress || bRestoringProgress) return false;
-	if (auto* Inventory = TrackedInventory.Get())
+	const auto* Inventory = TrackedInventory.Get();
+	const auto* Equipment = TrackedEquipment.Get();
+	if (!IsLocalController() || bProgressSaveBlocked || !OathProgress || bRestoringProgress
+		|| !Inventory || !Equipment || !FabGameplay) return false;
+	GetWorldTimerManager().ClearTimer(ProgressSaveTimer);
+	// Stage the durable state. A disk failure leaves the live game and the last loaded snapshot intact.
+	auto* Save = DuplicateObject<UScalebornOathProgress>(OathProgress, this);
+	FScalebornInventorySave Snapshot;
+	bool bSaved = Inventory->Capture(Snapshot);
+	if (bSaved)
 	{
-		FScalebornInventorySave Snapshot;
-		if (!Inventory->Capture(Snapshot)) return false;
-		if (auto* Equipment = TrackedEquipment.Get())
-		{
-			const FScalebornEquipmentSave Equipped = Equipment->CaptureEquipment();
-			if (Inventory->Owns(Equipped.ItemId)) Snapshot.Equipped = Equipped;
-		}
+		const FScalebornEquipmentSave Equipped = Equipment->CaptureEquipment();
+		if (Inventory->Owns(Equipped.ItemId)) Snapshot.Equipped = Equipped;
 		Snapshot.QuickSwapPrimary = GetQuickSwapSlot(0);
 		Snapshot.QuickSwapSecondary = GetQuickSwapSlot(1);
 		Snapshot.bOathManuallyEquipped = HasManuallyEquippedOath();
-		OathProgress->Inventory = MoveTemp(Snapshot);
+		Save->Inventory = MoveTemp(Snapshot);
+		Save->ProgressVersion = UScalebornOathProgress::CurrentVersion;
+		FabGameplay->CapturePlayerStats(Save->PlayerState);
+		Equipment->CaptureFirearms(Save->PlayerState.Firearms);
+		if (const auto* Memory = UScalebornResidentMemory::Find(GetWorld()); Memory && Memory->HasCampaign(ActiveCampaign))
+			Save->ResidentMemory = Memory->CaptureCheckpoint();
+		bSaved = IsSupportedProgress(*Save) && PersistProgress(*Save, Slot);
+		if (bSaved)
+		{
+			OathProgress->Inventory = MoveTemp(Save->Inventory);
+			OathProgress->PlayerState = MoveTemp(Save->PlayerState);
+			OathProgress->ResidentMemory = MoveTemp(Save->ResidentMemory);
+			OathProgress->ProgressVersion = Save->ProgressVersion;
+		}
 	}
-	GetWorldTimerManager().ClearTimer(ProgressSaveTimer);
-	const bool bSaved = UGameplayStatics::SaveGameToSlot(OathProgress, Slot, 0);
 	bProgressDirty = !bSaved && GetWorld()->WorldType != EWorldType::PIE;
-	if (!bSaved) UE_LOG(LogTemp, Warning, TEXT("Could not write the Scaleborn save"));
+	if (!bSaved)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Could not write the Scaleborn save"));
+		if (GetWorld()->WorldType != EWorldType::PIE) ClientMessage(TEXT("Progress could not be saved"));
+	}
 	return bSaved;
 }
 
 void AScalebornPlayerController::SaveOathProgress()
 {
-	if (GetWorld()->WorldType != EWorldType::PIE) WriteProgress(ProgressSlot);
+	if (GetWorld()->WorldType != EWorldType::PIE) WriteProgress(CampaignSaveSlot(ActiveCampaign));
 }
 
 bool AScalebornPlayerController::ScalebornSave()
 {
-	const bool bSaved = TrackedInventory.IsValid() && WriteProgress(ExplicitSlot(*GetWorld()));
+	const bool bSaved = TrackedInventory.IsValid() && WriteProgress(CampaignSaveSlot(ActiveCampaign));
 	ClientMessage(bSaved ? TEXT("Progress saved") : TEXT("Could not save progress"));
 	return bSaved;
 }
 
 bool AScalebornPlayerController::HasProgressSave() const
 {
-	return UGameplayStatics::DoesSaveGameExist(ExplicitSlot(*GetWorld()), 0);
+	return HasCampaignSave(ActiveCampaign);
+}
+
+FString AScalebornPlayerController::CampaignSaveSlot(int32 Campaign) const
+{
+	const FString& Base = ExplicitSlot(*GetWorld());
+	if (Campaign == 1) return Base;
+	return Base + FString::Printf(TEXT("_Campaign%d"), Campaign);
+}
+
+bool AScalebornPlayerController::HasCampaignSave(int32 Campaign) const
+{
+	const FString Slot = CampaignSaveSlot(Campaign);
+	return UGameplayStatics::DoesSaveGameExist(Slot, 0) || UGameplayStatics::DoesSaveGameExist(Slot + TEXT("_Previous"), 0);
+}
+
+bool AScalebornPlayerController::OpenCampaign(int32 Campaign)
+{
+	auto* Slots = UScalebornCampaignSlots::Find(GetWorld());
+	if (!Slots || GetNetMode() != NM_Standalone || !CanLoadProgress()
+		|| Campaign < 1 || Campaign > UScalebornCampaignSlots::Count || Campaign == ActiveCampaign) return false;
+
+	const FName Map(TEXT("/Game/Maps/PirateBeach/LV_PirateBeach"));
+	if (!FPackageName::DoesPackageExist(Map.ToString())) return false;
+	if (HasCampaignSave(Campaign))
+	{
+		bool bRecovered = false;
+		if (!ReadProgress(CampaignSaveSlot(Campaign), bRecovered)) return false;
+	}
+	if (bProgressDirty && !WriteProgress(CampaignSaveSlot(ActiveCampaign))) return false;
+
+	Slots->StageCampaign(Campaign);
+	ClosePauseMenu();
+	UGameplayStatics::OpenLevel(this, Map);
+	return true;
 }
 
 bool AScalebornPlayerController::CanLoadProgress() const
 {
 	const auto* Equipment = TrackedEquipment.Get();
-	return IsLocalController() && GetPawn() == Rider.Get() && Equipment && Equipment->CanUseFabEquipment();
+	const auto* Memory = UScalebornResidentMemory::Find(GetWorld());
+	const auto* Slots = UScalebornCampaignSlots::Find(GetWorld());
+	return IsLocalController() && !bRestoringProgress && GetPawn() == Rider.Get() && Equipment && Equipment->CanUseFabEquipment()
+		&& (!Memory || !Memory->IsReplyPending()) && (!Slots || !Slots->HasPendingCampaign());
 }
 
 bool AScalebornPlayerController::ScalebornLoad()
 {
 	if (!CanLoadProgress())
 	{
-		ClientMessage(TEXT("Stand on foot with your hands free to load progress"));
+		const auto* Memory = UScalebornResidentMemory::Find(GetWorld());
+		ClientMessage(Memory && Memory->IsReplyPending() ? TEXT("Wait for the resident to finish answering before loading progress")
+			: TEXT("Stand on foot with your hands free to load progress"));
 		return false;
 	}
-	auto* Loaded = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(ExplicitSlot(*GetWorld()), 0));
+	GetWorldTimerManager().ClearTimer(ProgressSaveTimer);
+	bool bRecovered = false;
+	auto* Loaded = ReadProgress(CampaignSaveSlot(ActiveCampaign), bRecovered);
 	const bool bLoaded = Loaded && ApplyProgress(*Loaded);
 	if (bLoaded)
 	{
+		if (auto* Memory = UScalebornResidentMemory::Find(GetWorld()))
+			Memory->RestoreCheckpoint(Loaded->ProgressVersion >= 2 ? Loaded->ResidentMemory : FCometforgeMemorySnapshot{}, ActiveCampaign);
+		const TGuardValue<bool> SuppressSave(bRestoringProgress, true);
 		if (auto* Traveller = Cast<ACharacter>(Rider.Get())) AScalebornExpeditionSite::ResetInteriors(*Traveller);
 		bProgressSaveBlocked = bProgressDirty = false;
-		GetWorldTimerManager().ClearTimer(ProgressSaveTimer);
 	}
-	ClientMessage(bLoaded ? TEXT("Progress loaded") : TEXT("Could not load progress"));
+	else if (HasProgressSave() && GetWorld()->WorldType != EWorldType::PIE) bProgressSaveBlocked = true;
+	ClientMessage(bLoaded ? (bRecovered ? TEXT("Loaded the previous progress backup") : TEXT("Progress loaded"))
+		: TEXT("Could not load progress"));
 	return bLoaded;
 }

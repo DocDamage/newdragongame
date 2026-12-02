@@ -45,9 +45,15 @@ def run():
     origin = platform(world)
 
     def tap(key):
+        shifted = key == "Shift+RightBracket"
+        if shifted:
+            pc.simulate_key("LeftShift", True)
+            key = "RightBracket"
         pc.simulate_key(key, True)
         yield from frames(2)
         pc.simulate_key(key, False)
+        if shifted:
+            pc.simulate_key("LeftShift", False)
         yield
 
     def clip():
@@ -104,7 +110,7 @@ def run():
         target = spawn_on_platform(unreal.ScalebornPracticeTarget, rider.get_actor_location() + unreal.Vector(130, 0, -87))
         for key, weapon, group in (
                 ("Equals", unreal.ScalebornRiderWeapon.GREAT_SWORD, "Great_Sword"),
-                ("RightBracket", unreal.ScalebornRiderWeapon.SWORD_SHIELD, "Sword_And_Shield")):
+                ("Shift+RightBracket", unreal.ScalebornRiderWeapon.SWORD_SHIELD, "Sword_And_Shield")):
             yield from weapon_swap(key, weapon)
             before = target.hits
             yield from tap("LeftMouseButton")
@@ -120,7 +126,7 @@ def run():
         shield = next(part for part in rider.get_components_by_class(unreal.StaticMeshComponent)
                       if part.get_name() == "EquippedShield")
         assert shield.is_visible(), "Shield prop was hidden"
-        yield from weapon_swap("RightBracket", unreal.ScalebornRiderWeapon.NONE)
+        yield from weapon_swap("Shift+RightBracket", unreal.ScalebornRiderWeapon.NONE)
         assert not shield.is_visible(), "Stowing left the shield attached visibly"
         hits = target.hits
         target.destroy_actor()

@@ -12,6 +12,8 @@
 
 #if WITH_SCALEBORN_FOOTSTEP_LITE
 #include "FSLFootstepComponent.h"
+#include "FSLSoundSet.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #endif
 
 namespace
@@ -63,6 +65,17 @@ namespace
 		const auto* Material = Part.GetMaterial(Slot);
 		return Material && Material->GetVectorParameterValue(FMaterialParameterInfo(Parameter), Unused)
 			? EditableMaterial(Part, Slot, bReuse) : nullptr;
+	}
+
+	bool CanDyeImportedSlot(const FSkeletalMaterial& Slot)
+	{
+		const auto IsCloth = [](FName Name)
+		{
+			return Name == TEXT("Poncho_poncho") || Name == TEXT("RoyalDress_Dress_Linker")
+				|| Name == TEXT("BlueArmor_M_Shirt") || Name == TEXT("BlueArmor_M_Shirt_Tile2")
+				|| Name == TEXT("BlueArmor_M_Skirt") || Name == TEXT("BlueArmor_M_Skirt_Tile2");
+		};
+		return IsCloth(Slot.MaterialSlotName);
 	}
 }
 
@@ -183,6 +196,35 @@ void UScalebornOutfitComponent::BeginPlay()
 	if (!Character->FindComponentByClass<UFSLFootstepComponent>())
 	{
 		UFSLFootstepComponent* Footsteps = NewObject<UFSLFootstepComponent>(Character, TEXT("ScarlettFootsteps"));
+		UFSLSoundSet* BaseSounds = LoadObject<UFSLSoundSet>(nullptr,
+			TEXT("/Game/Scaleborn/Audio/SurfaceFootsteps/DA_SB_SurfaceFootsteps.DA_SB_SurfaceFootsteps"),
+			nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!BaseSounds) BaseSounds = Footsteps->GetSoundSet();
+		if (BaseSounds)
+		{
+			UFSLSoundSet* Sounds = DuplicateObject<UFSLSoundSet>(BaseSounds, Footsteps);
+			const TPair<const TCHAR*, EFSLSurface> Mappings[] = {
+				{TEXT("PM_SB_Ash"), EFSLSurface::Dirt},
+				{TEXT("PM_SB_WetSand"), EFSLSurface::Mud},
+				{TEXT("PM_SB_Stone"), EFSLSurface::Stone},
+				{TEXT("PM_SB_Grass"), EFSLSurface::Grass},
+				{TEXT("PM_SB_Gravel"), EFSLSurface::Gravel},
+				{TEXT("PM_SB_VolcanicSand"), EFSLSurface::Sand},
+				{TEXT("PM_SB_BurntSoil"), EFSLSurface::Dirt},
+			};
+			for (const auto& Mapping : Mappings)
+			{
+				const FString Path = FString::Printf(TEXT("/Game/Scaleborn/World/ReferenceCoast/SurfacePilot/%s.%s"),
+					Mapping.Key, Mapping.Key);
+				if (auto* Material = LoadObject<UPhysicalMaterial>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet))
+				{
+					FFSLSurfaceRule& Rule = Sounds->Rules.InsertDefaulted_GetRef(0);
+					Rule.PhysicalMaterial = Material;
+					Rule.Surface = Mapping.Value;
+				}
+			}
+			Footsteps->SoundSet = Sounds;
+		}
 		Footsteps->SetMesh(Driver);
 		Footsteps->AddTickPrerequisiteComponent(Driver);
 		Character->AddInstanceComponent(Footsteps);
@@ -404,12 +446,14 @@ void UScalebornOutfitComponent::PaintAppearance(const FScalebornAppearanceParts&
 		return Look.Get(Field) != 0 || Look.HasCustomColor(Field);
 	};
 	const bool bHadOutfitDye = Previous && HasDye(*Previous, EField::OutfitDye);
+	const USkeletalMesh* ImportedOutfit = bImported ? Parts.Torso->GetSkeletalMeshAsset() : nullptr;
 	if (HasDye(Choices, EField::OutfitDye))
 	{
 		const FLinearColor Color = Choices.Swatch(EField::OutfitDye);
-		const int32 DyeSlots = bImported ? Parts.Torso->GetNumMaterials() : 1;
+		const int32 DyeSlots = ImportedOutfit ? ImportedOutfit->GetMaterials().Num() : 1;
 		for (int32 Slot = 0; Slot < DyeSlots; ++Slot)
 		{
+			if (bImported && (!ImportedOutfit || !CanDyeImportedSlot(ImportedOutfit->GetMaterials()[Slot]))) continue;
 			if (auto* Dye = GetDye(*Parts.Torso, Slot, TEXT("ClothColourA"), bHadOutfitDye))
 			{
 				Dye->SetVectorParameterValue(TEXT("ClothColourA"), Color);
@@ -423,7 +467,13 @@ void UScalebornOutfitComponent::PaintAppearance(const FScalebornAppearanceParts&
 	}
 	else if (bHadOutfitDye)
 	{
-		ResetOutfitMaterials();
+		if (ImportedOutfit)
+		{
+			const auto& Materials = ImportedOutfit->GetMaterials();
+			for (int32 Slot = 0; Slot < Materials.Num(); ++Slot)
+				if (CanDyeImportedSlot(Materials[Slot])) Parts.Torso->SetMaterial(Slot, nullptr);
+		}
+		else if (!bImported) ResetOutfitMaterials();
 	}
 
 	const bool bHadHairDye = Previous && HasDye(*Previous, EField::HairColor);
@@ -538,7 +588,7 @@ bool UScalebornOutfitComponent::CommitAppearance(UScalebornRiderLook& Look, cons
 {
 	if (!CanCustomizeAppearance() || !Look.IsReady()) return false;
 	RestoringLook = nullptr;
-	PaintAppearance(GetAppearanceParts(), Look, Choices);
+	PaintAppearance(GetAppearanceParts(), Look, Choices, AppliedLook ? &Appearance : nullptr);
 	RefreshPonchoPoseDriver();
 	AppliedLook = &Look;
 	Appearance = Choices;

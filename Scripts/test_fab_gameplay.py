@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 from pathlib import Path
 from time import monotonic
 import traceback
@@ -10,6 +11,8 @@ import unreal
 
 
 project = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
+resident_only = os.getenv("SCALEBORN_FAB_SCENARIO") == "resident_response"
+report_path = project / "Saved/PlanVerification/resident_response.json" if resident_only else project / "Saved/fab_gameplay_playtest.json"
 editor = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
 levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 report = {}
@@ -25,10 +28,14 @@ def record(name, case):
     except Exception:
         report[name] = {"passed": False, "error": traceback.format_exc()}
     unreal.log(f"SCALEBORN FAB {name} {json.dumps(report[name])}")
-    (project / "Saved/fab_gameplay_playtest.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
 def run():
+    if resident_only:
+        saved = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir())).resolve()
+        root = Path(os.environ["SCALEBORN_RESIDENT_FIXTURE_ROOT"]).resolve()
+        assert root.name.startswith("ScalebornResidentVerification-") and saved == root / "Saved", "An isolated -UserDir is required for generated replies"
     assert levels.load_level("/Game/Maps/PirateBeach/LV_PirateBeach")
     levels.editor_request_begin_play()
     yield from until(editor.get_game_world, "PIE did not start", 120)
@@ -255,22 +262,67 @@ def run():
         return {"formed_and_dissolved": True}
 
     def dialogue():
+        yield from until(lambda: unreal.GameplayStatics.get_time_seconds(world) > 1.5, "The Pirate Beach spawn never settled")
         friendly = [actor for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.ScalebornPopulationCharacter)
                     if actor.get_resident_greeting()]
         assert friendly, "No resident loaded"
         yield from place()
         resident = friendly[0]
         resident.set_actor_tick_enabled(False)
-        resident.set_actor_location(rider.get_actor_location() + unreal.Vector(160, 0, 0), False, True)
-        yield from tap("E")
+        resident_move = resident.get_component_by_class(unreal.CharacterMovementComponent)
+        resident_move.disable_movement()
+        target = rider.get_actor_location() + unreal.Vector(150, 0, 0)
+        resident.set_actor_location(target, False, True)
+        assert (resident.get_actor_location() - target).length() < 1.0, "The resident did not reach the fixture"
+        yield from until(pc.can_load_progress, "Scarlett was busy before the interaction")
+        yield from frames(12)
         npc_id = str(resident.get_population_id())
-        widget = next((item for item in unreal.ObjectIterator(unreal.CometforgeDialogueWidget)
-                       if str(item.get_editor_property("npc_id")).endswith(npc_id)), None)
-        assert widget, f"Dialogue did not open for {resident.get_population_name()}"
+        def find_dialogue():
+            return next((item for item in unreal.ObjectIterator(unreal.CometforgeDialogueWidget)
+                         if str(item.get_editor_property("npc_id")).endswith(npc_id) and item.is_in_viewport()), None)
+        yield from tap("E")
+        yield from until(find_dialogue, f"Dialogue did not open for {resident.get_population_name()}. Prompt was {pc.get_traversal_prompt()!r}")
+        widget = find_dialogue()
         script = widget.get_editor_property("dialogue_script")
         assert script.get_editor_property("entries")[0].lines[0] == resident.get_resident_greeting()
-        unreal.CometforgeFunctions.close_dialogue(widget)
-        return {"resident": resident.get_population_name()}
+        evidence = {"resident": resident.get_population_name(), "resident_id": str(widget.get_editor_property("npc_id"))}
+        try:
+            if resident_only:
+                reply_view = next((item for item in unreal.ObjectIterator(unreal.TextBlock)
+                                   if item.get_name() == "NpcReply" and item.get_outer()
+                                   and item.get_outer().get_outer() == widget), None)
+                assert reply_view, "The transcript widget did not load"
+                greeting = str(reply_view.call_method("GetText"))
+                assert resident.get_resident_greeting() in greeting, greeting
+                prompt = "In one sentence, how would you describe this place to Scarlett?"
+                attempted_duplicate = "This input should be ignored while the resident is thinking."
+                before = unreal.GameplayStatics.get_time_seconds(world)
+                inventory = rider.get_component_by_class(unreal.InventoryComponent)
+                item_count = len(inventory.get_all_items()) if inventory else 0
+                started = monotonic()
+                submit = getattr(widget, "submit_resident_line", widget.submit)
+                submit(prompt)
+                transcript = lambda: str(reply_view.call_method("GetText"))
+                assert "is thinking" in transcript()
+                submit(attempted_duplicate)
+                yield from until(lambda: "is thinking" not in transcript(), "The resident did not answer", 100)
+                elapsed = monotonic() - started
+                _, separator, reply = transcript().partition(f"Scarlett: {prompt}\n{resident.get_population_name()}: ")
+                assert separator and reply.strip() and "[Cometforge]" not in reply, transcript()
+                assert attempted_duplicate not in transcript()
+                assert not inventory or len(inventory.get_all_items()) == item_count
+                advanced = unreal.GameplayStatics.get_time_seconds(world) - before
+                assert advanced > 0.0, "World simulation did not advance during the request"
+                evidence.update({"greeting": greeting, "submitted": prompt, "reply": reply, "elapsed_seconds": round(elapsed, 3),
+                                 "simulation_seconds": round(advanced, 3), "duplicate_blocked": True})
+        finally:
+            unreal.CometforgeFunctions.close_dialogue(widget)
+        assert not widget.is_in_viewport(), "Dialogue remained on screen after closing"
+        return evidence
+
+    if resident_only:
+        yield from record("generated_resident_reply", dialogue())
+        return
 
     for name, case in (("catalog", catalog_case()), ("weapon_wheel", weapon_wheel()), ("crowd_spin", crowd_attack()),
                        ("dash_slash", dash_attack()), ("sword_sweep", sword_heavy()), ("takedown", paired_scene("Takedown")),
@@ -297,7 +349,7 @@ def tick(_delta):
         pass
     except Exception:
         report["setup"] = {"passed": False, "error": traceback.format_exc()}
-    (project / "Saved/fab_gameplay_playtest.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     unreal.unregister_slate_post_tick_callback(handle)
     levels.editor_request_end_play()
     unreal.SystemLibrary.quit_editor()

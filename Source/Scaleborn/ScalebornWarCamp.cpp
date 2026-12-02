@@ -24,6 +24,7 @@ struct FCampDefinition
 	const TCHAR* Approach;
 	const TCHAR* Name;
 	const TCHAR* Structure;
+	double StructureWidth;
 	const TCHAR* Leader;
 	const TCHAR* Models[3];
 	const TCHAR* Day;
@@ -37,25 +38,25 @@ namespace
 {
 	using ELoss = ECampLoss;
 	const FCampDefinition Camps[] = {
-		{TEXT("PirateBeach"),TEXT("Tidemark"),TEXT("Wreckers' salvage yard"),TEXT("Ruined_Cottage"),TEXT("Wreckmaster"),
+		{TEXT("PirateBeach"),TEXT("Tidemark"),TEXT("Wreckers' salvage yard"),TEXT("Ruined_Cottage"),600,TEXT("Wreckmaster"),
 			{TEXT("Black_Orc"),TEXT("Orc_Raider"),TEXT("Crouching_Goblin")},TEXT("hauling salvage from the tide road"),TEXT("guarding the salvage piles"),ELoss::Scatter,false,TEXT("/Game/Viking_Village/Meshes/Props/WoodCart/SM_WoodCart_01a")},
-		{TEXT("NativeAmericanVillage"),TEXT("PlainsVillage"),TEXT("Splitstone hunting lodge"),TEXT("Stone_Ritual_Circle"),TEXT("Splitstone huntmaster"),
+		{TEXT("NativeAmericanVillage"),TEXT("PlainsVillage"),TEXT("Splitstone hunting lodge"),TEXT("Stone_Ritual_Circle"),635,TEXT("Splitstone huntmaster"),
 			{TEXT("Axe_Giant_Rigged"),TEXT("Leather_Giant_Rigged"),TEXT("Orc_Wieh")},TEXT("tracking game along the sanctuary trail"),TEXT("keeping watch at the stone circle"),ELoss::Charge,false,TEXT("/Game/Viking_Village/Meshes/Props/FishnMeat/SM_Meat_01b")},
-		{TEXT("MedievalKingdom"),TEXT("KeepMarket"),TEXT("Broken Banner watchtower"),TEXT("Ruined_Gothic_Tower"),TEXT("Banner captain"),
+		{TEXT("MedievalKingdom"),TEXT("KeepMarket"),TEXT("Broken Banner watchtower"),TEXT("Ruined_Gothic_Tower"),680,TEXT("Banner captain"),
 			{TEXT("Azure_Deathlord"),TEXT("Azure_Iceblade_Guardian"),TEXT("Crimson_Dark_Knight")},TEXT("inspecting the market road"),TEXT("changing the tower watch"),ELoss::Succession,false,TEXT("/Game/Viking_Village/Meshes/Props/VikingShield/SM_VikingShield_01c")},
-		{TEXT("PostApocalypticDesert"),TEXT("ThreeWells"),TEXT("Copper Jackal toll fort"),TEXT("Sandstone_Fortress_Ruins"),TEXT("Jackal tollmaster"),
+		{TEXT("PostApocalypticDesert"),TEXT("ThreeWells"),TEXT("Copper Jackal toll fort"),TEXT("Sandstone_Fortress_Ruins"),950,TEXT("Jackal tollmaster"),
 			{TEXT("Orc_Monster"),TEXT("Desert_Devil_Rigged"),TEXT("Desert_Ghoul_Rigged")},TEXT("sheltering beside the toll stores"),TEXT("intercepting cistern caravans"),ELoss::FallBack,true,TEXT("/Game/Viking_Village/Meshes/Props/FoodBag_01a/SM_FoodBagPack_01b")},
-		{TEXT("DragonCave"),TEXT("DragonCave"),TEXT("Ossuary watch"),TEXT("Jade_Skeleton_Throne"),TEXT("Ossuary cantor"),
+		{TEXT("DragonCave"),TEXT("DragonCave"),TEXT("Ossuary watch"),TEXT("Jade_Skeleton_Throne"),635,TEXT("Ossuary cantor"),
 			{TEXT("Skull_Lich_Villain"),TEXT("Hollow_Bone_Horror"),TEXT("Shardbound_Wraith")},TEXT("holding vigil at the ossuary"),TEXT("walking the burial passage"),ELoss::GuardBody,true,TEXT("/Game/Scaleborn/World/ArchiveArchitecture/Silent_Echo_Skull_Block/SM_Silent_Echo_Skull_Block")},
-		{TEXT("VolcanoLand"),TEXT("Emberforge"),TEXT("Cinderjaw den"),TEXT("Ancient_Lava_Gateway_Ruins"),TEXT("Cinderjaw alpha"),
+		{TEXT("VolcanoLand"),TEXT("Emberforge"),TEXT("Cinderjaw den"),TEXT("Ancient_Lava_Gateway_Ruins"),635,TEXT("Cinderjaw alpha"),
 			{TEXT("Crimson_Eyed_Hellhound"),TEXT("Cinder_Hellhound"),TEXT("Crimson_Eyed_Hellhound")},TEXT("bedding down at the vent"),TEXT("hunting the vent trail together"),ELoss::EnragePack,true,TEXT("/Game/Cave/Asset/FirePit/FirePit_B/SM_FirePit_B")},
-		{TEXT("NortheastReach"),TEXT("Fjordstead"),TEXT("Mistbound tollhouse"),TEXT("Stone_Longhouse"),TEXT("Mistbound road warden"),
+		{TEXT("NortheastReach"),TEXT("Fjordstead"),TEXT("Mistbound tollhouse"),TEXT("Stone_Longhouse"),710,TEXT("Mistbound road warden"),
 			{TEXT("Orc_Warden"),TEXT("Orc_Raider"),TEXT("Black_Orc")},TEXT("collecting tolls on the fjord road"),TEXT("guarding the longhouse doors"),ELoss::HoldRoad,false,TEXT("/Game/Viking_Village/Meshes/Props/WoodChest/SM_WoodChest_01a")},
-		{TEXT("SoutheastCoast"),TEXT("Saltglass"),TEXT("Blackwake customs post"),TEXT("Ruined_Stone_Courtyard"),TEXT("Blackwake smuggler chief"),
+		{TEXT("SoutheastCoast"),TEXT("Saltglass"),TEXT("Blackwake customs post"),TEXT("Ruined_Stone_Courtyard"),810,TEXT("Blackwake smuggler chief"),
 			{TEXT("Orc_Raider"),TEXT("Crouching_Goblin"),TEXT("Orc_Jil")},TEXT("posting a lookout above the harbor"),TEXT("moving contraband inland"),ELoss::Ambush,true,TEXT("/Game/Viking_Village/Meshes/Props/WoodBarrel_01a/SM_WoodBarrel_01a")},
-		{TEXT("NorthwestIsland"),TEXT("Keelwick"),TEXT("Stormglass signal post"),TEXT("Blue_Stone_Citadel_Ruins"),TEXT("Stormglass shield captain"),
+		{TEXT("NorthwestIsland"),TEXT("Keelwick"),TEXT("Stormglass signal post"),TEXT("Blue_Stone_Citadel_Ruins"),635,TEXT("Stormglass shield captain"),
 			{TEXT("Azure_Iceblade_Guardian"),TEXT("Crimson_Dark_Knight"),TEXT("Skeleton_Knight")},TEXT("escorting the signal watch"),TEXT("watching the grotto approach"),ELoss::ShieldWall,false,TEXT("/Game/Viking_Village/Meshes/Props/Brasero/SM_Brasero_01a")},
-		{TEXT("SouthwestIsland"),TEXT("Whitevein"),TEXT("Rimefang claim camp"),TEXT("Lanternrock_Mine_Entrance"),TEXT("Rimefang claim boss"),
+		{TEXT("SouthwestIsland"),TEXT("Whitevein"),TEXT("Rimefang claim camp"),TEXT("Lanternrock_Mine_Entrance"),920,TEXT("Rimefang claim boss"),
 			{TEXT("Frost_Giant_Rigged"),TEXT("Bearded_Giant_Rigged"),TEXT("Neon_Ironfang_Tiger")},TEXT("escorting ore down the claim road"),TEXT("guarding the mine stores"),ELoss::FanOut,false,TEXT("/Game/Viking_Village/Meshes/Props/WoodCart/SM_WoodCart_01c")},
 	};
 	FName CampKey(const FCampDefinition& Site) { return FName(FString(TEXT("Camp.")) + Site.Region); }
@@ -80,9 +81,8 @@ namespace
 
 	// Seat the structure against the lowest supported corner. Search behind the
 	// camp so moving a large ruin onto flatter ground cannot block the road.
-	FVector BuildingFooting(UWorld& World, FVector Anchor, FRotator Facing, FVector Size)
+	bool BuildingFooting(UWorld& World, FVector Anchor, FRotator Facing, FVector Size, FVector& Feet, double& Rise)
 	{
-		FVector Best = Anchor;
 		double BestScore = TNumericLimits<double>::Max();
 		for (double Back : {0., 185., 370.})
 			for (double Side : {0., -205., 205., -410., 410.})
@@ -100,14 +100,15 @@ namespace
 					High = FMath::Max(High, Edge.Z);
 				}
 				const double Score = High - Low + .035 * (Back + FMath::Abs(Side));
-				if (bSupported && Score < BestScore)
+				if (bSupported && High - Low <= 80. && Score < BestScore)
 				{
-					Best = FVector(Center.X, Center.Y, Low);
+					Feet = FVector(Center.X, Center.Y, Low);
+					Rise = High - Low;
 					BestScore = Score;
-					if (Score < 5.) return Best;
+					if (Score < 5.) return true;
 				}
 			}
-		return Best;
+		return BestScore < TNumericLimits<double>::Max();
 	}
 
 	bool FindSiteLayout(UWorld& World, const FCampDefinition& Site, FVector Approach, FVector Along,
@@ -240,20 +241,36 @@ void AScalebornWarCamp::BuildCamp()
 		if (auto* Mesh = LoadObject<UStaticMesh>(nullptr, *Package))
 		{
 			const FBox Box = Mesh->GetBoundingBox();
-			const double Scale = 635. / FMath::Max(1., FMath::Max(Box.GetSize().X, Box.GetSize().Y));
-			FVector Feet = BuildingFooting(*GetWorld(), Building, Facing, Box.GetSize()*Scale);
+			const double Scale = Definition->StructureWidth / FMath::Max(1., FMath::Max(Box.GetSize().X, Box.GetSize().Y));
+			// Lanternrock's rail bed and door open on the imported mesh's +Y face.
+			const bool bLanternrock = FCString::Strcmp(Definition->Structure, TEXT("Lanternrock_Mine_Entrance")) == 0;
+			const double EntranceOffset = bLanternrock ? (170.0 - Box.GetCenter().X) * Scale : 0.0;
+			TOptional<ScalebornArchiveArchitecture::FEntranceApproach> Entrance;
+			if (bLanternrock) Entrance = ScalebornArchiveArchitecture::FEntranceApproach{FVector(0, 1, 0), EntranceOffset};
+			const FVector ToRoad = (RoadPoint - Building).GetSafeNormal2D();
+			const FRotator ShelterFacing = bLanternrock && !ToRoad.IsNearlyZero()
+				? FRotator(0.0, ToRoad.Rotation().Yaw - 90.0, 0.0) : Facing;
+			FVector Feet;
 			const FName Region(Definition->Region);
 			double Rise = 0.;
-			if (Region == TEXT("NativeAmericanVillage") || Region == TEXT("NorthwestIsland")
-				|| Region == TEXT("SouthwestIsland") || Region == TEXT("PirateBeach"))
+			const bool bRequiresTerrainLot = Region == TEXT("NativeAmericanVillage") || Region == TEXT("NorthwestIsland")
+				|| Region == TEXT("SouthwestIsland") || Region == TEXT("PirateBeach");
+			const bool bHasLot = bRequiresTerrainLot
+				? ScalebornArchiveArchitecture::FindLot(*GetWorld(), Region, Building, ShelterFacing.Quaternion(),
+					Box.GetSize() * Scale, Base + GetActorForwardVector() * 330., 395., bLanternrock ? 2600. : 1920., Feet, Rise, Entrance)
+				: BuildingFooting(*GetWorld(), Building, Facing, Box.GetSize() * Scale, Feet, Rise);
+			if (bHasLot)
 			{
-				ScalebornArchiveArchitecture::FindLot(*GetWorld(), Region, Building, Facing.Quaternion(),
-					Box.GetSize()*Scale, Base + GetActorForwardVector()*330., 395., 1920., Feet, Rise);
+				Shelter->SetActorLocationAndRotation(Feet, ShelterFacing);
+				const TOptional<FVector> Approach = bLanternrock
+					? TOptional<FVector>(Feet + ShelterFacing.RotateVector(FVector(0, 500, 0))) : TOptional<FVector>{};
+				const FVector Top = ScalebornArchiveArchitecture::SeatOnGrade(*Shelter, Region, Feet, ShelterFacing.Quaternion(),
+					Box.GetSize() * Scale, Rise, Approach, EntranceOffset);
+				const FVector Lift = FVector::UpVector * (Top.Z - Feet.Z);
+				Shelter->AddMesh(*Mesh, FTransform(FQuat::Identity,
+					Lift - FVector(Box.GetCenter().X, Box.GetCenter().Y, Box.Min.Z) * Scale, FVector(Scale)), true);
 			}
-			Shelter->SetActorLocation(Feet);
-			const FVector Top = ScalebornArchiveArchitecture::SeatOnGrade(*Shelter,Feet,Facing.Quaternion(),Box.GetSize()*Scale,Rise);
-			const FVector Lift = FVector::UpVector*(Top.Z-Feet.Z);
-			Shelter->AddMesh(*Mesh, FTransform(FQuat::Identity,Lift-FVector(Box.GetCenter().X,Box.GetCenter().Y,Box.Min.Z)*Scale,FVector(Scale)), true);
+			else UE_LOG(LogTemp, Warning, TEXT("Camp lot rejected for %s in %s"), Definition->Structure, Definition->Region);
 		}
 	}
 	// The work party stops beside its cargo, kill, or watch post on the roadward leg.

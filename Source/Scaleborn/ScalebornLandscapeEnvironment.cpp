@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "LandscapeProxy.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/Crc.h"
@@ -16,6 +17,9 @@
 
 namespace
 {
+	TAutoConsoleVariable<int32> RegionColorGrading(TEXT("scaleborn.World.RegionColorGrading"), 1,
+		TEXT("Apply bounded color grading to the keep, desert, and volcanic regions when they stream in."));
+
 	struct FPlant
 	{
 		const TCHAR* MeshName;
@@ -84,6 +88,8 @@ namespace
 		Bounds->SetRelativeLocation(Position + FVector(0, 0, 650));
 		Bounds->SetBoxExtent(FVector(5100, 5100, 1450));
 		Bounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		// The post-process volume still needs a valid shape for its internal distance query.
+		Bounds->bAlwaysCreatePhysicsState = true;
 		Bounds->RegisterComponent();
 
 		UPostProcessComponent* Haze = NewObject<UPostProcessComponent>(&Owner);
@@ -96,6 +102,47 @@ namespace
 		Haze->Settings.AddBlendable(&Heat, 1.f);
 		Haze->ComponentTags.Add(TEXT("ScalebornVolcanicHeatHaze"));
 		Haze->RegisterComponent();
+	}
+
+	void AddRegionColorGrade(AActor& Owner, FName Region, const FVector& Center, const FVector& Extent)
+	{
+		UBoxComponent* Bounds = NewObject<UBoxComponent>(&Owner);
+		Owner.AddInstanceComponent(Bounds);
+		Bounds->SetupAttachment(Owner.GetRootComponent());
+		Bounds->SetRelativeLocation(Center);
+		Bounds->SetBoxExtent(Extent);
+		Bounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Bounds->bAlwaysCreatePhysicsState = true;
+		Bounds->SetCanEverAffectNavigation(false);
+		Bounds->RegisterComponent();
+
+		UPostProcessComponent* Grade = NewObject<UPostProcessComponent>(&Owner);
+		Owner.AddInstanceComponent(Grade);
+		Grade->SetupAttachment(Bounds);
+		Grade->bUnbound = false;
+		Grade->Priority = 1.f;
+		Grade->BlendRadius = 12000.f;
+		Grade->ComponentTags.Add(TEXT("ScalebornRegionColorGrade"));
+		auto& Settings = Grade->Settings;
+		// Retain a smaller version of the source grade under the shared sky and exposure.
+		if (Region == TEXT("MedievalKingdom"))
+		{
+			Settings.bOverride_ColorContrastHighlights = true;
+			Settings.ColorContrastHighlights = FVector4(1.09, 1.09, 1.09, 1.);
+		}
+		else if (Region == TEXT("PostApocalypticDesert"))
+		{
+			Settings.bOverride_ColorSaturation = true;
+			Settings.ColorSaturation = FVector4(.96, .96, .96, 1.);
+			Settings.bOverride_ColorContrastShadows = true;
+			Settings.ColorContrastShadows = FVector4(.92, .92, .92, 1.);
+		}
+		else
+		{
+			Settings.bOverride_ColorSaturationShadows = true;
+			Settings.ColorSaturationShadows = FVector4(.92, .84, .93, 1.);
+		}
+		Grade->RegisterComponent();
 	}
 }
 
@@ -115,6 +162,23 @@ AActor* AScalebornFabRegions::AddLandscapeEnvironment(FName Name)
 	Decor->SetRootComponent(Root);
 	Decor->AddInstanceComponent(Root);
 	Root->RegisterComponent();
+
+	if (RegionColorGrading.GetValueOnGameThread() != 0)
+	{
+		if (Name == TEXT("MedievalKingdom") || Name == TEXT("PostApocalypticDesert"))
+		{
+			const FVector2D Center = Offset + (Habitat->Min + Habitat->Max) * .5;
+			const FVector2D HalfSize = (Habitat->Max - Habitat->Min) * .5;
+			AddRegionColorGrade(*Decor, Name, FVector(Center, Habitat->MaxHeight * .5),
+				FVector(HalfSize, Habitat->MaxHeight * .5));
+		}
+		else if (Name == TEXT("VolcanoLand"))
+		{
+			const FVector Crater = FVector(231568., 6890., Habitat->MaxHeight * .5) + FVector(Offset, 0.);
+			AddRegionColorGrade(*Decor, Name, Crater, FVector(34500, 36500, Habitat->MaxHeight * .5));
+			AddRegionColorGrade(*Decor, Name, ScalebornWorldLayout::RegionCenter(Name), FVector(39500, 29500, 9200));
+		}
+	}
 
 	TArray<FVector> Lava;
 	if (Name == TEXT("VolcanoLand"))

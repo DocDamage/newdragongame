@@ -3,6 +3,7 @@
 // turns swing, the view leans with the dragon's bank, a stoop shakes it, and under the sea it tints blue.
 
 #include "ScalebornFlightAnimComponent.h"
+#include "ScalebornWater.h"
 
 #include "Camera/CameraComponent.h"
 #include "GameFramework/Character.h"
@@ -12,22 +13,35 @@
 void UScalebornFlightAnimComponent::TickCamera(float DeltaTime)
 {
 	ACharacter* Dragon = Cast<ACharacter>(GetOwner());
-	const UCharacterMovementComponent* Move = Dragon->GetCharacterMovement();
-	if (!bCameraReady)
+	const UCharacterMovementComponent* Move = IsValid(Dragon) ? Dragon->GetCharacterMovement() : nullptr;
+	if (!IsValid(Move))
 	{
-		Boom = Dragon->FindComponentByClass<USpringArmComponent>();
-		Cam = Dragon->FindComponentByClass<UCameraComponent>();
-		if (!Boom || !Cam)
+		return;
+	}
+
+	if (!bCameraReady || !IsValid(Boom.Get()) || !IsValid(Cam.Get()))
+	{
+		USpringArmComponent* DragonBoom = Dragon->FindComponentByClass<USpringArmComponent>();
+		UCameraComponent* DragonCamera = Dragon->FindComponentByClass<UCameraComponent>();
+		if (!IsValid(DragonBoom) || !IsValid(DragonCamera))
 		{
 			return;
 		}
-		BaseArmLength = Boom->TargetArmLength;
-		BaseFov = Cam->FieldOfView;
-		bBaseLag = Boom->bEnableCameraLag;
-		BaseLagSpeed = Boom->CameraLagSpeed;
-		BaseSocketOffset = Boom->SocketOffset;
-		BaseCamLocation = Cam->GetRelativeLocation();
-		BaseCamRotation = Cam->GetRelativeRotation();
+		if (!bCameraReady || Boom.Get() != DragonBoom)
+		{
+			Boom = DragonBoom;
+			BaseArmLength = Boom->TargetArmLength;
+			bBaseLag = Boom->bEnableCameraLag;
+			BaseLagSpeed = Boom->CameraLagSpeed;
+			BaseSocketOffset = Boom->SocketOffset;
+		}
+		if (!bCameraReady || Cam.Get() != DragonCamera)
+		{
+			Cam = DragonCamera;
+			BaseFov = Cam->FieldOfView;
+			BaseCamLocation = Cam->GetRelativeLocation();
+			BaseCamRotation = Cam->GetRelativeRotation();
+		}
 		bCameraReady = true;
 	}
 
@@ -60,7 +74,7 @@ void UScalebornFlightAnimComponent::TickCamera(float DeltaTime)
 	// Under the sea: a blue tint and a darker edge.
 	float WaterZ = 0.f;
 	const FVector CamLoc = Cam->GetComponentLocation();
-	const bool bUnder = WaterSurfaceBelow(CamLoc, WaterZ) && CamLoc.Z < WaterZ;
+	const bool bUnder = ScalebornWater::Immersion(*GetWorld(), CamLoc, WaterZ, SurfaceBelowVolumeTop);
 	const float Before = CamUnderwater;
 	CamUnderwater = FMath::FInterpTo(CamUnderwater, bUnder ? 1.f : 0.f, DeltaTime, 6.f);
 	if (CamUnderwater > 0.001f || Before > 0.001f)

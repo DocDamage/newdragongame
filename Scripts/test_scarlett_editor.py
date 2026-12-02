@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 from pathlib import Path
 from time import monotonic
 import traceback
@@ -14,6 +15,10 @@ PROJECT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_d
 EDITOR = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
 LEVELS = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 REPORT = {"passed": False, "checks": {}}
+MATERIALS_ONLY = os.environ.get("SCALEBORN_WARDROBE_MATERIALS_ONLY") == "1"
+CAPTURE_WARDROBE = os.environ.get("SCALEBORN_CAPTURE_WARDROBE") == "1"
+REPORT_PATH = ("Saved/PlanVerification/wardrobe_materials_playtest.json" if MATERIALS_ONLY
+               else "Saved/scarlett_editor_playtest.json")
 
 
 def wait_for(condition, failure, timeout=45):
@@ -24,6 +29,10 @@ def wait_for(condition, failure, timeout=45):
 
 
 def exercise():
+    if MATERIALS_ONLY:
+        command_line = unreal.SystemLibrary.get_command_line()
+        assert "-UserDir=" in command_line and "ScalebornWardrobeVerification-" in command_line, (
+            "Run the wardrobe materials test with a fresh isolated user directory")
     assert LEVELS.load_level(LEVEL), LEVEL
     pause_class = unreal.load_class(None, "/Script/Scaleborn.ScalebornPauseMenu")
     appearance_class = unreal.load_class(None, "/Script/Scaleborn.ScalebornAppearanceMenu")
@@ -113,8 +122,112 @@ def exercise():
         freckles = face.get_material(0).get_scalar_parameter_value("FrecklesAmount")
         return (eyes.r, eyes.g, eyes.b, freckles)
 
+    def live_materials(mesh_name):
+        torso = parts["Torso"]
+        mesh = torso.get_skinned_asset()
+        assert mesh.get_name() == mesh_name, mesh.get_path_name()
+        slots = mesh.get_editor_property("materials")
+        return {str(slot.get_editor_property("material_slot_name")): torso.get_material(index)
+                for index, slot in enumerate(slots)}
+
+    def material_paths(materials):
+        return {name: material.get_path_name() if material else None for name, material in materials.items()}
+
+    def apply_wardrobe():
+        yield from wait_for(lambda: field(menu, "AppearanceApply").call_method("GetIsEnabled"),
+                            "The requested wardrobe material could not be previewed")
+        click(menu, "AppearanceApply")
+
+    def capture_portrait(name):
+        if not CAPTURE_WARDROBE:
+            return
+        for _ in range(12):
+            yield
+        target = next((item for item in unreal.ObjectIterator(unreal.TextureRenderTarget2D) if item.get_outer() == menu), None)
+        assert target, "The wardrobe portrait render target is missing"
+        directory = PROJECT / "Saved/PlanVerification/WardrobePortraits"
+        directory.mkdir(parents=True, exist_ok=True)
+        unreal.RenderingLibrary.export_render_target(world, target, str(directory), name + ".png")
+
+    def verify_materials():
+        edit = unreal.MaterialEditingLibrary
+        skin_parameters = []
+        for part_name, part in parts.items():
+            if not part.is_visible():
+                continue
+            for slot, material in enumerate(part.get_materials()):
+                if isinstance(material, unreal.MaterialInstanceDynamic):
+                    texture_at = material.get_texture_parameter_value
+                elif isinstance(material, unreal.MaterialInstanceConstant):
+                    texture_at = lambda name: edit.get_material_instance_texture_parameter_value(material, name)
+                else:
+                    continue
+                for parameter in edit.get_texture_parameter_names(material):
+                    texture = texture_at(parameter)
+                    if texture and "/_Master/Materials/Skin/Textures/" in texture.get_path_name():
+                        skin_parameters.append({"part": part_name, "slot": slot, "parameter": str(parameter),
+                                                "path": texture.get_path_name(),
+                                                "virtual_streaming": texture.get_editor_property("virtual_texture_streaming")})
+        REPORT["warrior_visible_skin_texture_parameters"] = skin_parameters
+        click(menu, "AppearanceWardrobe")
+        yield from capture_portrait("Warrior")
+        for _ in range(3):
+            click(menu, "AppearanceNext0")
+        yield from apply_wardrobe()
+        originals = live_materials("SK_Poncho")
+        panel = "Poncho_poncho"
+        assert len(originals) > 1 and panel in originals, list(originals)
+        assert originals[panel].get_name() == "MI_Poncho_WovenFabric"
+        original_paths = material_paths(originals)
+        REPORT["poncho_materials_before_dye"] = original_paths
+        yield from capture_portrait("PonchoOriginal")
+        click(menu, "AppearanceNext1")
+        yield from apply_wardrobe()
+        dyed = live_materials("SK_Poncho")
+        dyed_paths = material_paths(dyed)
+        REPORT["poncho_materials_after_dye"] = dyed_paths
+        assert set(dyed) == set(originals)
+        assert all(dyed_paths[name] == path for name, path in original_paths.items() if name != panel)
+        assert isinstance(dyed[panel], unreal.MaterialInstanceDynamic)
+        tint = dyed[panel].get_vector_parameter_value("ClothColourA")
+        assert abs(tint.r - .49) < .001 and abs(tint.g - .044) < .001 and abs(tint.b - .055) < .001, tint
+        yield from capture_portrait("PonchoOxblood")
+        click(menu, "AppearancePrevious1")
+        yield from apply_wardrobe()
+        assert material_paths(live_materials("SK_Poncho")) == original_paths
+        REPORT["checks"]["Poncho applies Oxblood to the woven panel and restores Original"] = original_paths
+
+        for _ in range(2):
+            click(menu, "AppearanceNext0")
+        yield from apply_wardrobe()
+        plate = live_materials("SK_PlateArmor")
+        plate_sources = {material.get_name() for material in plate.values() if material.get_name().endswith("_SourcePBR")}
+        assert plate_sources == {f"MI_PlateArmor_{slot}_SourcePBR" for slot in ("Arm2", "ArmArmor", "Chest1", "Chest2")}, plate
+        plate_paths = material_paths(plate)
+        yield from capture_portrait("PlateArmor")
+        click(menu, "AppearanceNext1")
+        yield from apply_wardrobe()
+        assert material_paths(live_materials("SK_PlateArmor")) == plate_paths
+        REPORT["checks"]["Plate Armor preserves four source materials when dye changes"] = plate_paths
+
+        click(menu, "AppearanceNext0")
+        yield from apply_wardrobe()
+        atlas, = [material for material in live_materials("SK_VikingSet").values()
+                  if material.get_name() == "MI_VikingSet_aiStandardSurface1_SourcePBR"]
+        metal = edit.get_material_instance_scalar_parameter_value(atlas, "MetallicSourceFactor")
+        roughness = edit.get_material_instance_scalar_parameter_value(atlas, "RoughnessSourceFactor")
+        assert abs(metal) < .001 and abs(roughness - .6) < .001, (metal, roughness)
+        REPORT["checks"]["Viking Set uses the measured atlas and material factors"] = {
+            "atlas": atlas.get_path_name(), "metallic": metal, "roughness": roughness}
+        yield from capture_portrait("VikingSet")
+        REPORT["passed"] = True
+
     world, player, parts = yield from start()
     yield from wait_for(lambda: unreal.GameplayStatics.get_time_seconds(world) > 1., "The beach did not initialize")
+    if MATERIALS_ONLY:
+        menu = yield from open_menu()
+        yield from verify_materials()
+        return
     yield from stand_on_test_floor()
     baseline = weights(parts)
     initial_face = face_settings(parts)
@@ -232,7 +345,9 @@ def tick(_dt):
     except Exception:
         REPORT["error"] = traceback.format_exc()
         unreal.log_error(REPORT["error"])
-    (PROJECT / "Saved/scarlett_editor_playtest.json").write_text(json.dumps(REPORT, indent=2), encoding="utf-8")
+    report = PROJECT / REPORT_PATH
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps(REPORT, indent=2), encoding="utf-8")
     unreal.unregister_slate_post_tick_callback(handle)
     if EDITOR.get_game_world():
         LEVELS.editor_request_end_play()

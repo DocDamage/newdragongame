@@ -319,7 +319,7 @@ void AScalebornFabRegions::PrepareRegionLevels()
 	for (const FRegion& Region : Regions)
 	{
 		const bool bVolcano = Region.Name == TEXT("VolcanoLand");
-		if (!bVolcano && Region.Name != TEXT("NativeAmericanVillage"))
+		if (Region.Name == TEXT("DragonCave"))
 			continue;
 		const FVector LegacyOrigin = ScalebornWorldLayout::LegacyOrigin(Region.Name);
 		const FVector RegionOffset = Region.Placement.GetLocation() - LegacyOrigin;
@@ -329,10 +329,10 @@ void AScalebornFabRegions::PrepareRegionLevels()
 			if (!Loaded || PreparedLevels.Contains(Loaded))
 				continue;
 			PreparedLevels.Add(Loaded);
+			if (const auto* Coast = GetWorld()->GetSubsystem<UScalebornReferenceCoast>())
+				Coast->DisableReplacedSurfaceCollision(*Loaded);
 			if (bVolcano)
 			{
-				if (const auto* Coast = GetWorld()->GetSubsystem<UScalebornReferenceCoast>())
-					Coast->DisableReplacedSurfaceCollision(*Loaded);
 				if (Loaded->bAlreadyMovedActors)
 					PlaceVolcanoTerrain(*Loaded, RegionOffset);
 				else
@@ -342,6 +342,7 @@ void AScalebornFabRegions::PrepareRegionLevels()
 					});
 				continue;
 			}
+			if (Region.Name != TEXT("NativeAmericanVillage")) continue;
 			for (AActor* Actor : Loaded->Actors)
 			{
 				if (!Actor || !Actor->IsA<AStaticMeshActor>())

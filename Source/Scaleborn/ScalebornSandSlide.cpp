@@ -3,6 +3,7 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Components/DecalComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
@@ -12,7 +13,10 @@
 #include "LandscapeHeightfieldCollisionComponent.h"
 #include "LandscapeLayerInfoObject.h"
 #include "LandscapeProxy.h"
+#include "Materials/MaterialInterface.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "ScalebornGroundSurface.h"
+#include "ScalebornSandRenderPatch.h"
 #include "ScalebornSnow.h"
 
 namespace
@@ -24,6 +28,11 @@ namespace
 		TEXT("/Game/Scaleborn/Animations/SandSlide/AS_SB_SandSlide_Right.AS_SB_SandSlide_Right"),
 	};
 	const FName SlideSlot(TEXT("DefaultSlot"));
+	const TCHAR* SnowSprayPath = TEXT("/Game/Scaleborn/Environment/Snow/M_SB_SnowSpray.M_SB_SnowSpray");
+	const TCHAR* AshSprayPath = TEXT("/Game/Scaleborn/World/ReferenceCoast/SurfacePilot/M_SB_AshSpray.M_SB_AshSpray");
+	const TCHAR* AshGroundPath = TEXT("/Game/Scaleborn/World/ReferenceCoast/SurfacePilot/PM_SB_Ash.PM_SB_Ash");
+	const TCHAR* VolcanicSandPath = TEXT("/Game/Scaleborn/World/ReferenceCoast/SurfacePilot/PM_SB_VolcanicSand.PM_SB_VolcanicSand");
+	const TCHAR* VolcanicSandSprayPath = TEXT("/Game/Scaleborn/World/ReferenceCoast/SurfacePilot/M_SB_VolcanicSandSpray.M_SB_VolcanicSandSpray");
 
 	UClass* LoadSlideLogicClass()
 	{
@@ -60,96 +69,114 @@ void UScalebornSandSlideComponent::BeginPlay()
 	{
 		Clips.Add(LoadObject<UAnimSequence>(nullptr, Path));
 	}
+	for (TFieldIterator<FArrayProperty> It(SlideLogic->GetClass()); It; ++It)
+	{
+		const auto* Inner = CastField<FObjectPropertyBase>(It->Inner);
+		if (Inner && Inner->PropertyClass == UPhysicalMaterial::StaticClass()
+			&& It->GetName().Replace(TEXT(" "), TEXT("")).Contains(TEXT("GroundPhysMat")))
+		{
+			GroundListProp = *It;
+			break;
+		}
+	}
+	SetGroundListed(LoadObject<UPhysicalMaterial>(nullptr, AshGroundPath, nullptr, LOAD_NoWarn | LOAD_Quiet), true);
+	SetGroundListed(LoadObject<UPhysicalMaterial>(nullptr, VolcanicSandPath, nullptr, LOAD_NoWarn | LOAD_Quiet), true);
+	SnowGround = UScalebornSnowLibrary::GetSnowPhysMaterial();
+	SnowSpray = LoadObject<UMaterialInterface>(nullptr, SnowSprayPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	AshSpray = LoadObject<UMaterialInterface>(nullptr, AshSprayPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	VolcanicSandSpray = LoadObject<UMaterialInterface>(nullptr, VolcanicSandSprayPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	InitializeContactMarks();
+#if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS && WITH_SCALEBORN_FOOTSTEP_LITE
+	RenderedTrackPatch = FScalebornSandRenderPatch::Create(*Character);
+#endif
 	LastYaw = Character->GetActorRotation().Yaw;
 }
 
 void UScalebornSandSlideComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
+	DisconnectFootstepMarks();
+#if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS && WITH_SCALEBORN_FOOTSTEP_LITE
+	if (RenderedTrackPatch) RenderedTrackPatch->Destroy();
+	RenderedTrackPatch.Reset();
+#endif
 	ACharacter* Character = Cast<ACharacter>(GetOwner());
 	if (Character && Character->GetCharacterMovement() && SavedWalkableAngle > 0.f)
 	{
 		Character->GetCharacterMovement()->SetWalkableFloorAngle(SavedWalkableAngle);
 	}
+	UpdateSprayMaterial(nullptr);
 	StopClip();
+	for (UDecalComponent* Mark : ContactMarks)
+	{
+		if (IsValid(Mark)) Mark->DestroyComponent();
+	}
+	ContactMarks.Reset();
 	Super::EndPlay(Reason);
+}
+
+void UScalebornSandSlideComponent::SetGroundListed(UPhysicalMaterial* Material, bool bListed)
+{
+	if (!Material || !SlideLogic || !GroundListProp) return;
+	FScriptArrayHelper List(GroundListProp, GroundListProp->ContainerPtrToValuePtr<void>(SlideLogic));
+	const auto* Inner = CastFieldChecked<FObjectPropertyBase>(GroundListProp->Inner);
+	for (int32 i = 0; i < List.Num(); ++i)
+	{
+		if (Inner->GetObjectPropertyValue(List.GetRawPtr(i)) == Material)
+		{
+			if (!bListed) List.RemoveValues(i, 1);
+			return;
+		}
+	}
+	if (bListed) Inner->SetObjectPropertyValue(List.GetRawPtr(List.AddValue()), Material);
 }
 
 void UScalebornSandSlideComponent::UpdateSnowGround(ACharacter* Character)
 {
-	// Comp_Slide slides on the physical materials in its GroundPhysMat list. Snowed terrain reports PM_SB_Snow over the
-	// whole Southeast Coast mesh, so it is only listed while the character stands where the snow actually lies.
-	UPhysicalMaterial* Snow = UScalebornSnowLibrary::GetSnowPhysMaterial();
-	if (!SlideLogic || !Snow)
+	// Snow's physical override represents an entire component. Restrict it to covered ground using the snow material mask.
+	if (!SnowGround || !GroundListProp) return;
+	const UCharacterMovementComponent* Move = Character->GetCharacterMovement();
+	const bool bWant = Move && Move->CurrentFloor.IsWalkableFloor()
+		&& UScalebornSnowLibrary::GetSnowAmount(this, Move->CurrentFloor.HitResult.ImpactPoint) > 0.5f;
+	if (bWant != bSnowListed)
 	{
-		return;
-	}
-	if (!GroundListProp)
-	{
-		for (TFieldIterator<FArrayProperty> It(SlideLogic->GetClass()); It; ++It)
-		{
-			if (It->GetName().Replace(TEXT(" "), TEXT("")).Contains(TEXT("GroundPhysMat")) && CastField<FObjectPropertyBase>(It->Inner))
-			{
-				GroundListProp = *It;
-				break;
-			}
-		}
-		if (!GroundListProp)
-		{
-			return;
-		}
-	}
-	const bool bWant = UScalebornSnowLibrary::GetSnowAmount(this, Character->GetActorLocation()) > 0.5f;
-	if (bWant == bSnowListed)
-	{
-		return;
-	}
-	bSnowListed = bWant;
-	FScriptArrayHelper List(GroundListProp, GroundListProp->ContainerPtrToValuePtr<void>(SlideLogic));
-	const FObjectPropertyBase* Inner = CastField<FObjectPropertyBase>(GroundListProp->Inner);
-	int32 Found = INDEX_NONE;
-	for (int32 i = 0; i < List.Num(); ++i)
-	{
-		if (Inner->GetObjectPropertyValue(List.GetRawPtr(i)) == Snow)
-		{
-			Found = i;
-			break;
-		}
-	}
-	if (bWant && Found == INDEX_NONE)
-	{
-		Inner->SetObjectPropertyValue(List.GetRawPtr(List.AddValue()), Snow);
-	}
-	else if (!bWant && Found != INDEX_NONE)
-	{
-		List.RemoveValues(Found, 1);
+		bSnowListed = bWant;
+		SetGroundListed(SnowGround, bWant);
 	}
 }
 
-void UScalebornSandSlideComponent::UpdateSprayMaterial(bool bSnow)
+void UScalebornSandSlideComponent::UpdateSprayMaterial(UMaterialInterface* Material)
 {
-	// The pack's slide smoke is sand coloured; on snow, swap its material for a white snow spray.
 	const FObjectPropertyBase* Prop = SlideLogic ? FindFProperty<FObjectPropertyBase>(SlideLogic->GetClass(), TEXT("ParticleComp")) : nullptr;
 	UPrimitiveComponent* Particles = Prop ? Cast<UPrimitiveComponent>(Prop->GetObjectPropertyValue_InContainer(SlideLogic)) : nullptr;
-	if (!Particles)
+	if (!IsValid(Particles))
 	{
 		return;
 	}
-	static TWeakObjectPtr<UMaterialInterface> Spray;
-	if (!Spray.IsValid())
+	const int32 MaterialCount = Particles->GetNumMaterials();
+	if (Particles != SprayParticles.Get() || MaterialCount != OriginalSprayMaterials.Num())
 	{
-		Spray = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Scaleborn/Environment/Snow/M_SB_SnowSpray.M_SB_SnowSpray"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		SprayParticles = Particles;
+		AppliedSpray.Reset();
+		OriginalSprayMaterials.Reset();
+		for (int32 Index = 0; Index < MaterialCount; ++Index)
+		{
+			OriginalSprayMaterials.Add(Particles->GetMaterial(Index));
+		}
 	}
-	if (Particles == SprayParticles.Get() && bSnow == bSprayApplied)
+	if (Material == AppliedSpray.Get())
 	{
 		return;
 	}
-	SprayParticles = Particles;
-	bSprayApplied = bSnow;
-	// nullptr puts each emitter back on its own material.
-	for (int32 Index = 0; Index < FMath::Max(1, Particles->GetNumMaterials()); ++Index)
+	// Cascade retains its current emitter material after a null override. Restore the authored
+	// material explicitly so the renderer and the live emitter agree on the material in use.
+	for (int32 Index = 0; Index < OriginalSprayMaterials.Num(); ++Index)
 	{
-		Particles->SetMaterial(Index, bSnow ? Spray.Get() : nullptr);
+		if (UMaterialInterface* Original = OriginalSprayMaterials[Index])
+		{
+			Particles->SetMaterial(Index, Material ? Material : Original);
+		}
 	}
+	AppliedSpray = Material;
 }
 
 bool UScalebornSandSlideComponent::ReadSliding() const
@@ -170,6 +197,9 @@ void UScalebornSandSlideComponent::TickComponent(float DeltaTime, ELevelTick Tic
 	{
 		return;
 	}
+#if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS && WITH_SCALEBORN_FOOTSTEP_LITE
+	if (RenderedTrackPatch) RenderedTrackPatch->Tick();
+#endif
 	// Yaw rate of the travel direction. Skip near-frozen frames (time dilation): dividing by them makes noise huge.
 	const FVector Velocity = Character->GetVelocity();
 	const float Yaw = Velocity.Size2D() > 50.f ? Velocity.Rotation().Yaw : Character->GetActorRotation().Yaw;
@@ -182,13 +212,24 @@ void UScalebornSandSlideComponent::TickComponent(float DeltaTime, ELevelTick Tic
 	SinceClipChange += DeltaTime;
 
 	UpdateSnowGround(Character);
-	const bool bNowSliding = ReadSliding();
-	UpdateSprayMaterial(bNowSliding && bSnowListed);
+	UCharacterMovementComponent* Move = Character->GetCharacterMovement();
+	const bool bNowSliding = ReadSliding() && Move && Move->IsMovingOnGround();
+	UMaterialInterface* Spray = nullptr;
+	EScalebornGroundSurface Surface = EScalebornGroundSurface::Unknown;
+	FHitResult Ground;
+	if (bNowSliding && UScalebornGroundSurfaceLibrary::TraceCharacterGround(Character, Ground))
+	{
+		Surface = UScalebornGroundSurfaceLibrary::ClassifyGroundHit(this, Ground);
+		if (Surface == EScalebornGroundSurface::Ash) Spray = AshSpray;
+		else if (Surface == EScalebornGroundSurface::Snow) Spray = SnowSpray;
+		else if (Surface == EScalebornGroundSurface::VolcanicSand) Spray = VolcanicSandSpray;
+	}
+	UpdateSprayMaterial(Spray);
 	if (bNowSliding != bSliding)
 	{
 		bSliding = bNowSliding;
 		// Steep dune faces past the normal walkable angle would drop her into a fall mid-slide: keep her on the sand.
-		if (UCharacterMovementComponent* Move = Character->GetCharacterMovement())
+		if (Move)
 		{
 			if (bSliding)
 			{
@@ -221,14 +262,12 @@ void UScalebornSandSlideComponent::TickComponent(float DeltaTime, ELevelTick Tic
 		}
 		UAnimInstance* Anim = Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
 		const bool bLost = !ActiveMontage || !Anim || !Anim->Montage_IsPlaying(ActiveMontage);
-		// Airborne off a dune lip, the rider's own fall/landing clips own the slot: only (re)start on the ground.
-		const UCharacterMovementComponent* Move = Character->GetCharacterMovement();
-		const bool bGrounded = Move && Move->IsMovingOnGround();
-		if (bGrounded && (bLost || (Want != ActiveClip && SinceClipChange >= MinLeanTime)))
+		if (bLost || (Want != ActiveClip && SinceClipChange >= MinLeanTime))
 		{
 			PlayClip(Want);
 		}
 	}
+	UpdateContactMarks(*Character, Surface, Ground);
 }
 
 void UScalebornSandSlideComponent::PlayClip(int32 Index)

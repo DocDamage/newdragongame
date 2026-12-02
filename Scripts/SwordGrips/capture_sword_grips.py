@@ -116,14 +116,21 @@ def exercise():
             cap.capture_scene()
             unreal.RenderingLibrary.export_render_target(world, rt, str(OUT_DIR), f"{tag}_{idx}.png")
 
-    def tap(key):
+    def tap(key, shifted=False):
+        if shifted:
+            player.simulate_key("LeftShift", True)
+            yield
         player.simulate_key(key, True)
-        yield from frames(2)
-        player.simulate_key(key, False)
+        try:
+            yield from frames(2)
+        finally:
+            player.simulate_key(key, False)
+            if shifted:
+                player.simulate_key("LeftShift", False)
         yield from frames(6)
 
     # 1. Longswords (SwordShield) - cycle through all 6 from unarmed
-    yield from tap("RightBracket")
+    yield from tap("RightBracket", shifted=True)
     yield from frames(15)
     for i in range(6):
         held = next((p for p in rider.get_components_by_class(unreal.StaticMeshComponent) if p.get_name() == "HeldWeapon"), None)
@@ -132,7 +139,7 @@ def exercise():
         yield from tap("Four")
 
     # Unequip SwordShield before Greatsword
-    yield from tap("RightBracket")
+    yield from tap("RightBracket", shifted=True)
     yield from frames(50)
 
     # 2. Greatsword (AshenOath)

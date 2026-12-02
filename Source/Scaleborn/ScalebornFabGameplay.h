@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "ScalebornPlayerSnapshot.h"
 #include "ScalebornFabGameplay.generated.h"
 
 class APlayerController;
@@ -10,6 +11,8 @@ class UAnimInstance;
 class UAnimMontage;
 class UPrimitiveComponent;
 class UUserWidget;
+
+enum class EScalebornRiderDamage : uint8 { Melee, Ranged, Magic };
 
 /** Connects the installed Fab Blueprint components to Scarlett's existing pawn and controller. */
 UCLASS()
@@ -23,7 +26,10 @@ public:
 	void BindInput(UInputComponent& Input);
 	void DrawStats(AScalebornHUD& HUD);
 	void RestoreAtCamp();
-	void HealScarlett(float Amount);
+	bool ConsumeHealing(float Amount, TFunctionRef<bool()> Spend);
+	void CapturePlayerStats(FScalebornPlayerSnapshot& Out) const;
+	void RestorePlayerStats(const FScalebornPlayerSnapshot* Saved);
+	static float ScaleRiderDamage(const AController* Controller, EScalebornRiderDamage Channel, float Damage);
 	void AwardDefeat();
 	void OnRiderCombatAnimation(UAnimInstance& Animation, UAnimMontage& Montage);
 	static void SpawnBlood(AActor& Victim, const AActor* Source, TOptional<FVector> Point = {});
@@ -31,6 +37,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Combat")
 	AActor* GetLockedTarget() const { return LockedTarget.Get(); }
 	void ToggleLock();
+	void CycleLockTarget(int32 Direction);
+	void BeginForce();
+	void EndForce(bool bReleaseImpulse = true);
 
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Stats")
 	float GetHealth() const { return Health; }
@@ -55,13 +64,9 @@ private:
 	bool RiderIsControlled() const;
 	void RespawnRider();
 	void EnsurePackComponents();
-	void CycleLeft();
-	void CycleRight();
 	void ChooseTarget(int32 Direction);
 	void SetLockedTarget(AActor* Target);
 	bool CanSeeTarget(const AActor& Target) const;
-	void BeginForce();
-	void EndForce();
 	void ToggleStats();
 	void NextAttribute();
 	void PreviousAttribute();
@@ -103,7 +108,17 @@ private:
 	TWeakObjectPtr<AActor> ForceActor;
 	TWeakObjectPtr<UPrimitiveComponent> ForceProp;
 	TWeakObjectPtr<class UPhysicsHandleComponent> ForceHandle;
-	TArray<TPair<int64, FString>> Attributes;
+	struct FAttributeRow
+	{
+		int64 Key;
+		FString Text;
+		bool bCanUpgrade;
+	};
+	TArray<FAttributeRow> Attributes;
+	FScalebornPlayerSnapshot InitialPlayerStats;
+	float MeleeDamageScale = 1.f;
+	float RangedDamageScale = 1.f;
+	float MagicDamageScale = 1.f;
 	FTimerHandle RiderRespawnTimer;
 	float Health = 250.f;
 	float MaxHealth = 250.f;

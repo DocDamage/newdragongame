@@ -6,6 +6,10 @@
 
 class UAnimSequence;
 class UCharacterMovementComponent;
+class ACharacter;
+class AController;
+class UCapsuleComponent;
+class UPrimitiveComponent;
 class AScalebornFishGroup;
 class AScalebornFishSchool;
 class UAnimMontage;
@@ -117,6 +121,8 @@ public:
 	// --- shared with UScalebornDragonActionComponent (it plays one-shot clips in the same slot)
 	/** An action clip is taking the slot: forget the flapping clip (it is being replaced) and stop any fire breath. */
 	void YieldSlotToAction();
+	void CancelForDownedDragon();
+	void CancelIncrementalShore(const TCHAR* Reason);
 	/** Light or put out the mouth flame from outside the flight fire (fire on the ground, fireballs). */
 	void SetBreathFlame(bool bOn);
 	/** Held boost (faster, harder wing beats) and air-brake (rear up and shed speed) keys. */
@@ -396,6 +402,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void OnUnregister() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
@@ -419,6 +426,7 @@ private:
 	void TickSwim(float DeltaTime);
 	void TickAttitude(float DeltaTime, float TargetPitch, bool bBank, float MaxPitch);
 	bool IsKeyHeld(const TArray<FKey>& Keys) const;
+	bool IsDiveInputHeld() const;
 	EScalebornTrick ActiveTrick = EScalebornTrick::Loop;
 	float TrickTime = 1.f;
 	float TrickSpeed = 0.f;
@@ -540,8 +548,40 @@ private:
 		CatchFishLeft, CatchFishRight, CliffLaunch, CheckRider, Count
 	};
 	static const TCHAR* TraversalAnimationName(ETraversalAnimation Animation);
-	bool PlayTraversalAnimation(ETraversalAnimation Animation, float StartAt = 0.f);
-	void TickShoreTransition(UCharacterMovementComponent& Move);
+	bool PlayTraversalAnimation(ETraversalAnimation Animation, float StartAt = 0.f, bool bPreviewInPlace = false);
+	// True while the incremental transition exclusively owns movement.
+	bool TickShoreTransition(UCharacterMovementComponent& Move, float DeltaTime);
+	bool BeginIncrementalShore(ACharacter& Dragon, UCharacterMovementComponent& Move, float WaterZ);
+	enum class EShoreAdvance : uint8 { Active, Complete, Aborted };
+	EShoreAdvance AdvanceIncrementalShore(ACharacter& Dragon, UCharacterMovementComponent& Move, float DeltaTime);
+	struct FIncrementalShore
+	{
+		uint32 Generation = 0;
+		TWeakObjectPtr<UCharacterMovementComponent> Movement;
+		TWeakObjectPtr<UCapsuleComponent> Capsule;
+		TWeakObjectPtr<UPrimitiveComponent> Bank;
+		TWeakObjectPtr<APhysicsVolume> SourceWater;
+		TWeakObjectPtr<AController> Controller;
+		TWeakObjectPtr<ACharacter> Rider;
+		TWeakObjectPtr<UAnimMontage> WadeLeadMontage;
+		FTransform BankTransform;
+		uint64 LastStepFrame = 0;
+		FVector Raised = FVector::ZeroVector;
+		FVector Target = FVector::ZeroVector;
+		FVector LastCenter = FVector::ZeroVector;
+		FVector EntryVelocity = FVector::ZeroVector;
+		double CapsuleRadius = 0.0;
+		double CapsuleHalfHeight = 0.0;
+		bool bRaised = false;
+		bool bCommittingWalk = false;
+		bool bWadeLeadAttempted = false;
+	};
+	void UpdateIncrementalWadeLead(ACharacter& Dragon, bool bFinal);
+	void StopIncrementalWadeLead(uint32 Generation, UAnimMontage* Montage, const TCHAR* Reason);
+	FIncrementalShore IncrementalShore;
+	uint32 LastShoreGeneration = 0;
+	double ShoreRetryAt = 0.0;
+	bool CanUseWadingFloor(const UCharacterMovementComponent& Move, double BaseZ, double SeabedZ) const;
 	void TickUnderwaterActions(ACharacter& Dragon, UCharacterMovementComponent& Move, float DeltaTime);
 	bool BeginFishCatch(ACharacter& Dragon);
 	void TickFishCatch(ACharacter& Dragon, UCharacterMovementComponent& Move, float DeltaTime);
@@ -614,6 +654,5 @@ private:
 	float BreachRate = 0.f;
 	bool bLandingSplash = false;
 	float LandPitchStart = 0.f;
-	TArray<TWeakObjectPtr<APhysicsVolume>> WaterVolumes;
 	float PrevRoll = 0.f;
 };

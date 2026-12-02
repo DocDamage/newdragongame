@@ -21,6 +21,8 @@
 #include "ScalebornSiegeSites.h"
 #include "ScalebornRiderInteractable.h"
 #include "ScalebornReferenceCoast.h"
+#include "ScalebornWater.h"
+#include "ScalebornWorldLayout.h"
 #include "TimerManager.h"
 
 namespace
@@ -28,19 +30,31 @@ namespace
 	void PlaceRiderOnReferenceBeach(UWorld& World, ACharacter& Rider)
 	{
 		const auto* Coast = World.GetSubsystem<UScalebornReferenceCoast>();
-		FVector Site;
-		if (!Coast || !Coast->FindLand(TEXT("PirateBeach"), Rider.GetActorLocation(), 380.0, Site)) return;
-		FHitResult Hit;
+		if (!Coast || !Coast->IsInstalled()) return;
+		const UCapsuleComponent* Capsule = Rider.GetCapsuleComponent();
+		const double Radius = Capsule->GetScaledCapsuleRadius();
+		const double HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+		const FCollisionShape Shape = FCollisionShape::MakeCapsule(Radius, HalfHeight);
 		const FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornCoastStart), false, &Rider);
-		if (World.LineTraceSingleByObjectType(Hit, Site + FVector(0, 0, 1500), Site - FVector(0, 0, 300),
-			FCollisionObjectQueryParams(ECC_WorldStatic), Query) && Hit.GetActor()
-			&& Hit.GetActor()->ActorHasTag(TEXT("ScalebornReferenceTerrain"))) Site = Hit.ImpactPoint;
-		const double HalfHeight = Rider.GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-		Rider.SetActorLocation(Site + FVector(0, 0, HalfHeight + 60.0), false, nullptr, ETeleportType::TeleportPhysics);
-		Rider.GetCharacterMovement()->StopMovementImmediately();
-		Rider.GetCharacterMovement()->SetMovementMode(MOVE_Falling);
-		if (auto* Player = Cast<AScalebornPlayerController>(Rider.GetController()))
-			Player->SetRiderSpawnTransform(Rider.GetActorTransform());
+		UCharacterMovementComponent* Movement = Rider.GetCharacterMovement();
+		const FVector BeachStart = ScalebornWorldLayout::RegionCenter(TEXT("PirateBeach"));
+		for (const FVector& Offset : {FVector::ZeroVector, FVector(440, 0, 0), FVector(-440, 0, 0),
+			FVector(0, 440, 0), FVector(0, -440, 0)})
+		{
+			FVector Site;
+			if (!Coast->FindLand(TEXT("PirateBeach"), BeachStart + Offset, Radius + 120.0, Site, 2000.0)) continue;
+			const FVector Center = Site + FVector::UpVector * (HalfHeight + 12.0);
+			FHitResult Floor;
+			if (World.OverlapBlockingTestByChannel(Center, FQuat::Identity, ECC_Pawn, Shape, Query)
+				|| !World.SweepSingleByChannel(Floor, Center, Center - FVector::UpVector * 50.0, FQuat::Identity, ECC_Pawn, Shape, Query)
+				|| !Movement->IsWalkable(Floor)) continue;
+			Rider.SetActorLocation(Center, false, nullptr, ETeleportType::TeleportPhysics);
+			Movement->StopMovementImmediately();
+			Movement->SetMovementMode(MOVE_Falling);
+			if (auto* Player = Cast<AScalebornPlayerController>(Rider.GetController()))
+				Player->SetRiderSpawnTransform(Rider.GetActorTransform());
+			return;
+		}
 	}
 
 	bool FindBeachGround(UWorld& World, FVector Site, FVector& Ground)
@@ -164,6 +178,7 @@ void AScalebornGameMode::StartPlay()
 	{
 		if (const auto* Coast = GetWorld()->GetSubsystem<UScalebornReferenceCoast>(); Coast && Coast->IsInstalled())
 		{
+			ScalebornWater::InstallReferenceOceanCoverage(*GetWorld());
 			GetWorldTimerManager().SetTimer(CoastStartTimer, this, &AScalebornGameMode::PositionCoastStart, .12f, true);
 		}
 		GetWorld()->SpawnActor<AScalebornFabRegions>();

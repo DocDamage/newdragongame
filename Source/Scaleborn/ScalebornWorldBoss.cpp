@@ -19,6 +19,7 @@
 #include "ScalebornDragonActionComponent.h"
 #include "ScalebornGuardBreakDamage.h"
 #include "ScalebornBiteDamage.h"
+#include "ScalebornFabGameplay.h"
 #include "ScalebornOathShard.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornRiderActionComponent.h"
@@ -394,6 +395,10 @@ bool AScalebornWorldBoss::Configure(EScalebornBoss InKind, FName Id, int32 InSha
 	const FVector2D Capsule = GetCapsuleSize(Kind);
 	GetCapsuleComponent()->SetCapsuleSize(Capsule.X, Capsule.Y);
 	GetMesh()->SetSkeletalMeshAsset(BossMesh);
+	// Scale oversized imports to the encounter capsule while retaining the authored width and silhouette.
+	const double MeshHeight = BossMesh->GetImportedBounds().BoxExtent.Z * 2.0;
+	const double VisualScale = FMath::Min(1.0, (Capsule.Y * 2.0 + 42.0) / FMath::Max(MeshHeight, 1.0));
+	GetMesh()->SetRelativeScale3D(FVector(VisualScale));
 	GetMesh()->SetRelativeLocationAndRotation(FVector(0, 0, -Capsule.Y), FRotator(0, 0, 0));
 	ChargeLight->SetLightColor(Boss.Tint);
 	if (auto* Warning = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Scaleborn/Bosses/M_BossWarning")))
@@ -402,6 +407,7 @@ bool AScalebornWorldBoss::Configure(EScalebornBoss InKind, FName Id, int32 InSha
 		MarkerMaterial->SetVectorParameterValue(TEXT("Tint"), WarningColor(Boss));
 	}
 	Play(EAction::Idle);
+	ConfigureHitTargets();
 	return true;
 }
 
@@ -821,6 +827,9 @@ bool AScalebornWorldBoss::TryCombatFootwork(const ACharacter& Target)
 void AScalebornWorldBoss::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+#if !UE_BUILD_SHIPPING
+	DrawEncounterBounds();
+#endif
 	bool bTargetInsideArena = false;
 	ON_SCOPE_EXIT
 	{
@@ -1186,6 +1195,7 @@ float AScalebornWorldBoss::TakeDamage(float Damage, const FDamageEvent& Event, A
 
 	Health = FMath::Max(0.f, Health - Taken);
 	bEngaged = true;
+	if (!bBlocked) UScalebornFabGameplay::SpawnBlood(*this, Causer);
 	if (Health <= 0.f)
 	{
 		FinishDefeat(*Player, Front < -.51);
@@ -1228,6 +1238,7 @@ float AScalebornWorldBoss::TakeDamage(float Damage, const FDamageEvent& Event, A
 
 void AScalebornWorldBoss::FinishDefeat(AScalebornPlayerController& Player, bool bFromRear)
 {
+	DisableHitTargets();
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	const bool bAirborne = Move->IsFalling() || Move->IsFlying();
 	bEngaged = false;

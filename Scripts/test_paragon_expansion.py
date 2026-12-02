@@ -66,7 +66,7 @@ def clip(owner=None):
 
 
 def expect_clips(names, timeout=3, owner=None):
-    expected = [PREFIX + name for name in names]
+    expected = [name if name.startswith("A_SuppliedHit") else PREFIX + name for name in names]
     found = []
     seen = []
     for _ in range(round(timeout * FRAMES_PER_SECOND)):
@@ -465,7 +465,11 @@ def grapple(anchor):
     origin = rider.get_actor_location()
     center, extent = anchor.get_actor_bounds(True)
     yield from aim(center + unreal.Vector(0, 0, 0.58 * extent.z))
-    result = yield from action("X", ("GrappleStart", "GrappleCast", "GrapplePull"), 4)
+    key("LeftShift")
+    try:
+        result = yield from action("X", ("GrappleStart", "GrappleCast", "GrapplePull"), 4)
+    finally:
+        key("LeftShift", False)
     yield from frames(54)
     assert (rider.get_actor_location() - origin).length() > 150, "Grapple did not move Scarlett"
     return result
@@ -528,7 +532,7 @@ def enemy(encounter, ally):
     assert encounter.get_health() > 0, "Sentry health not initialized"
     place_rider_relative_to(encounter, 115, side=1)
     unreal.GameplayStatics.apply_damage(encounter, 7, player, rider, None)
-    result.extend((yield from expect_clips(("SentryHitRight",), 2, encounter)))
+    result.extend((yield from expect_clips(("A_SuppliedHitRight",), 2, encounter)))
     place_rider_relative_to(encounter, 115, forward=False)
     unreal.GameplayStatics.apply_damage(encounter, 7, player, rider, None)
     result.extend((yield from expect_clips(("SentryHitBack",), 2, encounter)))
@@ -579,7 +583,7 @@ def guard(encounter):
     assert health - encounter.get_health() < 10, "Shield did not mitigate a direct hit"
     unreal.GameplayStatics.apply_damage(encounter, 30, player, rider, unreal.ScalebornGuardBreakDamage)
     assert health - encounter.get_health() > 30, "Guard-break damage was blocked"
-    result.extend((yield from expect_clips(("SentryHitFront",), 2, encounter)))
+    result.extend((yield from expect_clips(("A_SuppliedHitHeavy",), 2, encounter)))
     unreal.GameplayStatics.apply_damage(encounter, 999, player, rider, None)
     result.extend((yield from expect_clips(("SentryDeathFront",), 2, encounter)))
     assert encounter.get_health() == 0

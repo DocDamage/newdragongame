@@ -35,10 +35,11 @@ def save():
     output.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
-def platform(world):
+def platform(world, pitch=0.0, static_floor=False):
     statics = unreal.get_default_object(unreal.GameplayStatics)
     transform = unreal.Transform()
     transform.translation = unreal.Vector(4500, 0, 6000)
+    transform.rotation = unreal.Rotator(pitch=pitch).quaternion()
     scaling = unreal.SpawnActorScaleMethod.MULTIPLY_WITH_ROOT
     floor = statics.call_method("BeginDeferredActorSpawnFromClass", args=(
         world, unreal.StaticMeshActor.static_class(), transform,
@@ -49,6 +50,8 @@ def platform(world):
     mesh.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Cube"))
     mesh.set_collision_profile_name("BlockAll")
     floor.set_actor_scale3d(unreal.Vector(48, 48, 1))
+    if static_floor:
+        mesh.set_mobility(unreal.ComponentMobility.STATIC)
     return unreal.Vector(4500, 0, 6150)
 
 

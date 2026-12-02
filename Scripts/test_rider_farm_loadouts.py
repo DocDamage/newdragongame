@@ -51,9 +51,18 @@ def run():
         return str(anim.get_active_rider_animation())
 
     def tap(key):
+        shifted = key == "Shift+RightBracket"
+        if shifted:
+            key = "RightBracket"
+            player.simulate_key("LeftShift", True)
+            yield
         player.simulate_key(key, True)
-        yield from frames(2)
-        player.simulate_key(key, False)
+        try:
+            yield from frames(2)
+        finally:
+            player.simulate_key(key, False)
+            if shifted:
+                player.simulate_key("LeftShift", False)
         yield
 
     def at(point, yaw=0):
@@ -212,7 +221,7 @@ def run():
 
     def melee_models():
         yield from at(floor)
-        yield from wait_weapon("RightBracket", unreal.ScalebornRiderWeapon.SWORD_SHIELD)
+        yield from wait_weapon("Shift+RightBracket", unreal.ScalebornRiderWeapon.SWORD_SHIELD)
         props = {part.get_name(): part for part in rider.get_components_by_class(unreal.StaticMeshComponent)}
         held, shield = props["HeldWeapon"], props["EquippedShield"]
         first = held.static_mesh.get_name()

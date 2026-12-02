@@ -475,6 +475,7 @@ bool UScalebornRiderActionComponent::TickGameplayLocomotion(const FVector& Input
 	SetParagonMovement(HasFirearm() && bFirearmAimHeld && bMoving ? 165.f : Speed,
 		(bMoving || (HasFirearm() && bFirearmAimHeld)) && !IsPushingWheelbarrow(), LookYaw, DeltaTime);
 	LocomotionClip = Clip;
+	if (bMoving && !IsPushingWheelbarrow() && !CarriedCrate.IsValid()) Animation->UpdateGroundLoopRate(Clip, DeltaTime);
 	BackJogPhase = EBackJogPhase::None;
 	bIdleTurnInitialized = false;
 	return true;
@@ -571,9 +572,18 @@ FName UScalebornRiderActionComponent::GetRiderLandingAnimation(FName DefaultClip
 
 bool UScalebornRiderActionComponent::HasGameplayGuard() const
 {
-	return HasDrawnBlades() || UsesSwordLoadout() || UsesDaggerMoveset() || EquippedWeapon == EScalebornRiderWeapon::Hammer
-		|| EquippedWeapon == EScalebornRiderWeapon::Polearm
-		|| (EquippedWeapon == EScalebornRiderWeapon::None && !PreferRiderClip(TEXT("Mixamo/Field_Combat/Block")).IsNone());
+	return GetGuardProfile().DamageMultiplier < 1.f;
+}
+
+UScalebornRiderActionComponent::FGuardProfile UScalebornRiderActionComponent::GetGuardProfile() const
+{
+	if (EquippedWeapon == EScalebornRiderWeapon::SwordShield) return {0.20f, true};
+	if (HasFirearm() || EquippedWeapon == EScalebornRiderWeapon::Bow || EquippedWeapon == EScalebornRiderWeapon::Torch) return {};
+	if (EquippedWeapon == EScalebornRiderWeapon::Knife) return {0.50f, false};
+	if (HasDrawnBlades() || UsesSwordLoadout() || UsesDaggerMoveset() || EquippedWeapon == EScalebornRiderWeapon::Hammer
+		|| EquippedWeapon == EScalebornRiderWeapon::Polearm) return {0.50f, true};
+	if (EquippedWeapon == EScalebornRiderWeapon::None) return {0.68f, true};
+	return {};
 }
 
 FName UScalebornRiderActionComponent::GetGameplayGuard(const TCHAR* Phase, FName DefaultClip, double Forward, double Side) const
@@ -603,6 +613,11 @@ FName UScalebornRiderActionComponent::GetGameplayGuard(const TCHAR* Phase, FName
 		DefaultClip = IsStaffEquipped() ? FName(TEXT("Fab/MotifectMartialArts/staff_block"))
 			: FName(TEXT("Weapons/Spear/2Hand/Pose01/A_2H_Block_01"));
 	}
+	else if (EquippedWeapon == EScalebornRiderWeapon::Knife)
+	{
+		DefaultClip = PreferRiderClip(bStart || bHit ? FName(TEXT("Mixamo/Field_Combat/Block"))
+			: FName(TEXT("Mixamo/Field_Combat/Block_Hold")), DefaultClip);
+	}
 	else if (EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades())
 	{
 		DefaultClip = PreferRiderClip(bStart || bHit ? FName(TEXT("Mixamo/Field_Combat/Block"))
@@ -617,18 +632,12 @@ FName UScalebornRiderActionComponent::GetGameplayGuard(const TCHAR* Phase, FName
 float UScalebornRiderActionComponent::ModifyIncomingDamage(float Damage, const AActor* Source) const
 {
 	if (IsPlayingExecution()) return 0.f;
-	const bool bUnarmed = EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades();
-	if ((!UsesSwordLoadout() && !bUnarmed && !UsesDaggerMoveset()) || !bGuardHeld || !Source || !IsOnFoot())
-	{
-		return Damage;
-	}
+	if (!bGuardHeld || !Rider || !Source || Source == Rider || !CanUseActions() || !IsOnFoot()) return Damage;
 	const bool bGuarding = CombatAction == ECombatAction::Guard || CombatAction == ECombatAction::GuardIntro
-		|| (CombatAction == ECombatAction::React && (ActionClip == GetGameplayGuard(TEXT("guard hit"), NAME_None)
-			|| (UsesDaggerMoveset() && (ActionClip == GetDualWieldClip(TEXT("GuardHitLeft"))
-				|| ActionClip == GetDualWieldClip(TEXT("GuardHitRight"))))));
+		|| CombatAction == ECombatAction::GuardHit;
 	const FVector Direction = (Source->GetActorLocation() - Rider->GetActorLocation()).GetSafeNormal2D();
 	return bGuarding && FVector::DotProduct(Direction, Rider->GetActorForwardVector()) >= 0.4
-		? Damage * (bUnarmed ? 0.68f : EquippedWeapon == EScalebornRiderWeapon::SwordShield ? 0.2f : 0.5f) : Damage;
+		? Damage * GetGuardProfile().DamageMultiplier : Damage;
 }
 
 bool UScalebornRiderActionComponent::BeginLoadoutStrike(const FAttackRequest& Request, int32 Index)

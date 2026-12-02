@@ -14,6 +14,8 @@ import unreal as u
 scripts = Path(__file__).resolve().parent
 sys.path.insert(0, str(scripts))
 from prepare_rider_appearance import make_mutable_part
+from poncho_fabric import fabric_spec
+from wardrobe_pbr import VERIFIED_OUTFITS, material_policies
 
 project = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
 staging = project / "Saved" / "ArmorFitting"
@@ -90,8 +92,11 @@ def import_asset(file, folder, name, options=None, replace=False):
     return imported
 
 
-def master_material():
-    path = f"{material_dir}/M_ScarlettFabArmor"
+def master_material(source_pbr=False, masked=False):
+    name = "M_ScarlettFabArmor"
+    if source_pbr:
+        name += "SourceMasked" if masked else "SourcePBR"
+    path = f"{material_dir}/{name}"
     if assets.does_asset_exist(path):
         master = assets.load_asset(path)
         if not master.get_editor_property("used_with_morph_targets"):
@@ -99,8 +104,11 @@ def master_material():
             edit.recompile_material(master)
             assert assets.save_loaded_asset(master, False)
         return master
-    master = tools.create_asset("M_ScarlettFabArmor", material_dir, u.Material, u.MaterialFactoryNew())
+    master = tools.create_asset(name, material_dir, u.Material, u.MaterialFactoryNew())
     master.set_editor_property("two_sided", True)
+    if masked:
+        master.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
+        master.set_editor_property("opacity_mask_clip_value", .5)
 
     def node(kind, x, y, **properties):
         result = edit.create_material_expression(master, kind, x, y)
@@ -127,6 +135,8 @@ def master_material():
     edit.connect_material_expressions(dye, "RGB", final_color, "B")
     edit.connect_material_property(final_color, "", prop.MP_BASE_COLOR)
     edit.connect_material_property(nrm, "RGB", prop.MP_NORMAL)
+    if masked:
+        edit.connect_material_property(base, "A", prop.MP_OPACITY_MASK)
     scalar = u.MaterialExpressionScalarParameter
     use_orm = node(scalar, -580, 480, parameter_name="UseORM", default_value=0.)
     for channel, name, material_property, default, y in (
@@ -136,9 +146,23 @@ def master_material():
         constant = node(scalar, -580, y + 155, parameter_name=name, default_value=default)
         blend = node(u.MaterialExpressionLinearInterpolate, -330, y)
         edit.connect_material_expressions(constant, "", blend, "A")
-        edit.connect_material_expressions(orm, channel, blend, "B")
+        if source_pbr:
+            factor = node(scalar, -565, y + 90, parameter_name=name + "SourceFactor", default_value=1.0)
+            scaled = node(u.MaterialExpressionMultiply, -455, y + 60)
+            edit.connect_material_expressions(orm, channel, scaled, "A")
+            edit.connect_material_expressions(factor, "", scaled, "B")
+            edit.connect_material_expressions(scaled, "", blend, "B")
+        else:
+            edit.connect_material_expressions(orm, channel, blend, "B")
         edit.connect_material_expressions(use_orm, "", blend, "Alpha")
         edit.connect_material_property(blend, "", material_property)
+    if source_pbr:
+        ao = node(u.MaterialExpressionLinearInterpolate, -330, 800)
+        ao.set_editor_property("const_a", 1.0)
+        strength = node(scalar, -565, 845, parameter_name="OcclusionStrength", default_value=0.0)
+        edit.connect_material_expressions(orm, "R", ao, "B")
+        edit.connect_material_expressions(strength, "", ao, "Alpha")
+        edit.connect_material_property(ao, "", prop.MP_AMBIENT_OCCLUSION)
     edit.set_material_usage(master, u.MaterialUsage.MATUSAGE_SKELETAL_MESH)
     edit.set_material_usage(master, u.MaterialUsage.MATUSAGE_MORPH_TARGETS)
     edit.recompile_material(master)
@@ -151,18 +175,26 @@ def make_material(slot, spec, master):
         item = assets.load_asset(spec["asset"])
         assert item, spec["asset"]
         return item
+    pbr = spec.get("source_pbr")
     name = f"MI_{slot}"
+    if pbr:
+        name += "_SourcePBR"
+        master = master_material(source_pbr=True, masked=pbr["alpha_mode"] in {"BLEND", "MASK"})
     path = f"{material_dir}/{name}"
     instance = assets.load_asset(path) if assets.does_asset_exist(path) else tools.create_asset(
         name, material_dir, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
     edit.set_material_instance_parent(instance, master)
-    if slot == "Poncho_poncho":
+    if slot == "Poncho_poncho" and "normal" not in spec:
         # Reimporting an older instance must clear its sculpted normal and packed gloss maps.
         edit.clear_all_material_instance_parameters(instance)
     edit.set_material_instance_vector_parameter_value(instance, "SourceColor", u.LinearColor(*spec["color"], 1))
     edit.set_material_instance_scalar_parameter_value(instance, "Metallic", spec["metallic"])
     edit.set_material_instance_scalar_parameter_value(instance, "Roughness", spec["roughness"])
     edit.set_material_instance_scalar_parameter_value(instance, "UseORM", float("orm" in spec))
+    if pbr:
+        for parameter, key in (("MetallicSourceFactor", "metallic_factor"), ("RoughnessSourceFactor", "roughness_factor"),
+                               ("OcclusionStrength", "occlusion_strength")):
+            assert edit.set_material_instance_scalar_parameter_value(instance, parameter, pbr[key])
     for key, parameter in (("base", "BaseColor"), ("normal", "Normal"), ("orm", "ORM")):
         if key not in spec:
             continue
@@ -232,6 +264,49 @@ def import_mesh(name, skeleton, specs, master, material_cache):
 
 
 def main():
+    if os.environ.get("SCALEBORN_ARMOR_SOURCE_PBR_ONLY") == "1":
+        specs = json.loads((fitted / "materials.json").read_text())
+        vendor = Path(os.environ.get("SCALEBORN_ARMOR_SOURCES", str(project.parent / "new animations" / "new armor")))
+        for outfit in VERIFIED_OUTFITS:
+            policies = material_policies(vendor, outfit)
+            mesh = assets.load_asset(f"{armor}/SK_{outfit}")
+            assert mesh, outfit
+            slots = mesh.get_editor_property("materials")
+            updated = set()
+            for index, slot in enumerate(slots):
+                names = [str(slot.get_editor_property(name)) for name in ("material_slot_name", "imported_material_slot_name")]
+                for source, policy in policies.items():
+                    label = outfit + "_" + source
+                    if label not in names:
+                        continue
+                    assert {"base", "normal", "orm"} <= specs[label].keys(), label
+                    material = make_material(label, {**specs[label], "source_pbr": policy}, None)
+                    slot.set_editor_property("material_interface", material)
+                    slots[index] = slot
+                    updated.add(source)
+                    break
+            assert updated == policies.keys(), (outfit, updated, policies.keys())
+            mesh.set_editor_property("materials", slots)
+            assert assets.save_loaded_asset(mesh, False)
+            u.log(f"SCALEBORN ARMOR SOURCE PBR {outfit} {sorted(updated)}")
+        return
+    if os.environ.get("SCALEBORN_ARMOR_PONCHO_FABRIC_ONLY") == "1":
+        mesh_path = f"{armor}/SK_Poncho"
+        mesh = assets.load_asset(mesh_path)
+        assert mesh, mesh_path
+        slots = mesh.get_editor_property("materials")
+        panel, = [index for index, slot in enumerate(slots)
+                  if "Poncho_poncho" in (str(slot.get_editor_property("material_slot_name")),
+                                        str(slot.get_editor_property("imported_material_slot_name")))]
+        material = make_material("Poncho_WovenFabric", fabric_spec(fitted), master_material())
+        slot = slots[panel]
+        slot.set_editor_property("material_slot_name", u.Name("Poncho_poncho"))
+        slot.set_editor_property("material_interface", material)
+        slots[panel] = slot
+        mesh.set_editor_property("materials", slots)
+        assert assets.save_loaded_asset(mesh, False)
+        u.log(f"SCALEBORN ARMOR FABRIC {mesh_path} slot {panel} {material.get_path_name()}")
+        return
     if os.environ.get("SCALEBORN_ARMOR_IMPORT_ONLY") != "1":
         fit_sources()
     specs = json.loads((fitted / "materials.json").read_text())

@@ -314,8 +314,8 @@ def run():
 
     yield from record("chain_grapples", chain_grapples())
 
-    def models(key, expected, count):
-        yield from equip(key, expected)
+    def models(key, expected, count, shifted=False):
+        yield from equip(key, expected, shifted=shifted)
         held = component("HeldWeapon")
         names = []
         for _ in range(count):
@@ -350,7 +350,7 @@ def run():
         staves = [name for name in poles if "Staff" in name or "Arcanexus" in name]
         assert len(staves) == 24, staves
         yield from equip("Slash", weapon.NONE)
-        swords = yield from models("RightBracket", weapon.SWORD_SHIELD, 6)
+        swords = yield from models("RightBracket", weapon.SWORD_SHIELD, 6, shifted=True)
         shield = component("EquippedShield")
         shields = []
         player.simulate_key("LeftShift", True)
@@ -362,7 +362,7 @@ def run():
         finally:
             player.simulate_key("LeftShift", False)
         assert len(set(shields)) == 4 and shield.static_mesh.get_name() == shields[0], shields
-        yield from equip("RightBracket", weapon.NONE)
+        yield from equip("RightBracket", weapon.NONE, shifted=True)
         greatswords = yield from models("Equals", weapon.GREAT_SWORD, 4)
         yield from equip("Equals", weapon.NONE)
         return {"axes": axes, "royal_guard_axe_hits": 1, "staves": staves, "swords": swords,

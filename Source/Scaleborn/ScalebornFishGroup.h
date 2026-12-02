@@ -173,7 +173,7 @@ private:
 	UAnimSequence* ClipNamed(const TCHAR* Name);
 	void Play(FFish& F, int32 I, UAnimSequence* Clip, float Blend, bool bLoop, float Rate = 1.f);
 	void Advance(FFish& F, int32 I, float Dt, FTransform& OutRootDelta);
-	void SteerSwim(FFish& F, int32 I, float Dt, const TArray<FVector4>& Threats);
+	bool SteerSwim(FFish& F, int32 I, float Dt, const TArray<FVector4>& Threats);
 	void Splash(const FVector& At, float Size, int32 Count);
 	void TickDrops(float Dt);
 	FVector RandomPoint();
