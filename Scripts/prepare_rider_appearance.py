@@ -148,16 +148,21 @@ def make_short_hair():
         assert assets.save_loaded_asset(mesh, False)
 
 
-unreal.load_module("CustomizableObject")
-unreal.load_module("CustomizableObjectEditor")
-make_mutable_part(mutable_template(), "Cape", original_cape)
-cape_graph = f"{destination}/CO_ScarlettCape"
-make_mutable_part(cape_graph, "Torso", original_torso)
-make_mutable_part(cape_graph, "Hair", original_hair)
-make_cape_style("Midnight", (0.085, 0.19, 0.46))
-make_cape_style("Pine", (0.15, 0.35, 0.18))
-make_ranger_torso()
-make_short_hair()
-idle = duplicate(preview_idle, f"{destination}/A_ScarlettPreviewIdle")
-assert assets.save_loaded_asset(idle, False)
-unreal.log("SCALEBORN MUTABLE wardrobe graphs and presets saved")
+def main():
+    unreal.load_module("CustomizableObject")
+    unreal.load_module("CustomizableObjectEditor")
+    make_mutable_part(mutable_template(), "Cape", original_cape)
+    cape_graph = f"{destination}/CO_ScarlettCape"
+    make_mutable_part(cape_graph, "Torso", original_torso)
+    make_mutable_part(cape_graph, "Hair", original_hair)
+    make_cape_style("Midnight", (0.085, 0.19, 0.46))
+    make_cape_style("Pine", (0.15, 0.35, 0.18))
+    make_ranger_torso()
+    make_short_hair()
+    idle = duplicate(preview_idle, f"{destination}/A_ScarlettPreviewIdle")
+    assert assets.save_loaded_asset(idle, False)
+    unreal.log("SCALEBORN MUTABLE wardrobe graphs and presets saved")
+
+
+if __name__ in {"__main__", "<run_path>"}:
+    main()

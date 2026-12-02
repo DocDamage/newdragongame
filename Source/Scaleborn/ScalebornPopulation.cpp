@@ -262,6 +262,29 @@ namespace
 	}
 }
 
+AScalebornPopulationCharacter* ScalebornPopulation::SpawnCampMember(UWorld& World, ULevel& Level, FName Region,
+	FName Model, FName MemberId, const FString& Name, FVector Feet, FRotator Facing)
+{
+	for (const FSettlement& Group : Settlements)
+	{
+		const auto* Person = Group.People.FindByPredicate([Model](const FAttendant& Entry){ return Model == Entry.Id; });
+		if (!Person) continue;
+		UObject* Visual = PopulationAsset(*Person).TryLoad();
+		const FVector2D Capsule = AScalebornPopulationCharacter::CapsuleSize(Person->Height, Person->Role);
+		FVector Center;
+		if (!Visual || !FindFloor(World, Feet, 350., Capsule, Facing.Quaternion(), Center)) return nullptr;
+		FActorSpawnParameters Params;
+		Params.OverrideLevel = &Level;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		auto* Actor = World.SpawnActor<AScalebornPopulationCharacter>(Center, Facing, Params);
+		if (Actor && Actor->Configure(MemberId, Region, Person->Role, Person->Height, Person->VisualYaw, {}, Name, *Visual))
+			return Actor;
+		if (Actor) Actor->Destroy();
+		return nullptr;
+	}
+	return nullptr;
+}
+
 void ScalebornPopulation::PlaceRegion(UWorld& World, ULevel& Level, FName Region, const FTransform& Placement)
 {
 	for (const FSettlement& Settlement : Settlements)

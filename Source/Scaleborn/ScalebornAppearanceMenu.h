@@ -2,6 +2,7 @@
 
 #include "Blueprint/UserWidget.h"
 #include "Components/Button.h"
+#include "Components/Slider.h"
 #include "PreviewScene.h"
 #include "ScalebornOutfitComponent.h"
 #include "ScalebornAppearanceMenu.generated.h"
@@ -14,6 +15,7 @@ class UScalebornColorPlane;
 class UScrollBox;
 class UTextBlock;
 class UTextureRenderTarget2D;
+class UVerticalBox;
 class UWidgetSwitcher;
 
 UCLASS()
@@ -29,6 +31,21 @@ private:
 	void Activate();
 
 	TFunction<void()> Action;
+};
+
+UCLASS()
+class UScalebornAppearanceSlider : public USlider
+{
+	GENERATED_BODY()
+
+public:
+	void Bind(TFunction<void(float)> InAction);
+
+private:
+	UFUNCTION()
+	void ChangeValue(float InValue);
+
+	TFunction<void(float)> Action;
 };
 
 UCLASS()
@@ -50,6 +67,9 @@ protected:
 
 private:
 	void CreatePreview(UScalebornOutfitComponent& Source);
+	void SelectCategory(int32 Category);
+	void BuildShapeControls(UVerticalBox& Face, UVerticalBox& Body);
+	void RefreshShapeControls();
 	void BuildColorPicker();
 	void OpenColorPicker(EScalebornAppearanceField Field);
 	void CloseColorPicker(bool bKeep);
@@ -118,6 +138,18 @@ private:
 	TObjectPtr<UTextBlock> Status;
 	UPROPERTY(Transient)
 	TObjectPtr<UWidgetSwitcher> OptionsSwitcher;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidgetSwitcher> CategorySwitcher;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> BodyFitNote;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextBlock>> CategoryLabels;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UWidget>> ShapeRows;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UScalebornAppearanceSlider>> ShapeSliders;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextBlock>> ShapeValues;
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> PickerTitle;
 	UPROPERTY(Transient)

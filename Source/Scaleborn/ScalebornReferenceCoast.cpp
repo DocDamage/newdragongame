@@ -15,9 +15,9 @@
 
 namespace
 {
-	constexpr int32 Side = 3072;
-	constexpr int32 Pixels = Side * Side;
-	constexpr double Pixel = 1271896.82 / Side;
+	constexpr int32 ReferenceGridSize = 3072;
+	constexpr int32 Pixels = ReferenceGridSize * ReferenceGridSize;
+	constexpr double Pixel = 1271896.82 / ReferenceGridSize;
 	const TCHAR* Islands[] = { TEXT("PirateBeach"), TEXT("NativeAmericanVillage"), TEXT("VolcanoLand"),
 		TEXT("PostApocalypticDesert"), TEXT("MedievalKingdom"), TEXT("NortheastReach"), TEXT("NorthwestIsland"), TEXT("SouthwestIsland") };
 	const FName GroundTag(TEXT("ScalebornReferenceTerrain"));
@@ -38,11 +38,16 @@ namespace
 			Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	}
 
-	bool RemoveLegacySurface(AActor& Actor, bool bCastle)
+	bool IsLegacySurface(const AActor& Actor, bool bCastle)
 	{
 		const FString Kind = Actor.GetClass()->GetName();
-		if (!Actor.IsA<ALandscapeProxy>() && !Kind.Contains(TEXT("InstancedFoliageActor"))
-			&& !Kind.Contains(TEXT("RocksSpawner")) && !(bCastle && Kind == TEXT("WaterBodyOcean"))) return false;
+		return Actor.IsA<ALandscapeProxy>() || Kind.Contains(TEXT("InstancedFoliageActor"))
+			|| Kind.Contains(TEXT("RocksSpawner")) || (bCastle && Kind == TEXT("WaterBodyOcean"));
+	}
+
+	bool RemoveLegacySurface(AActor& Actor, bool bCastle)
+	{
+		if (!IsLegacySurface(Actor, bCastle)) return false;
 		Suppress(Actor);
 		Actor.Destroy();
 		return true;
@@ -58,7 +63,7 @@ bool UScalebornReferenceCoast::Install()
 		|| FMemory::Memcmp(File.GetData(), "SBC1", 4) != 0) return false;
 	int32 Width = 0;
 	FMemory::Memcpy(&Width, File.GetData() + 4, sizeof(Width));
-	if (Width != Side) return false;
+	if (Width != ReferenceGridSize) return false;
 	TArray<UStaticMesh*> Assets;
 	for (const TCHAR* Island : Islands)
 	{
@@ -122,8 +127,8 @@ bool UScalebornReferenceCoast::Sample(FVector2D Point, uint8 Owner, double& Heig
 {
 	const int32 U = FMath::RoundToInt(Point.Y / Pixel + 1427.0);
 	const int32 V = FMath::RoundToInt(1572.0 - Point.X / Pixel);
-	if (U < 0 || U >= Side || V < 0 || V >= Side) return false;
-	const int32 Index = V * Side + U;
+	if (U < 0 || U >= ReferenceGridSize || V < 0 || V >= ReferenceGridSize) return false;
+	const int32 Index = V * ReferenceGridSize + U;
 	if (Owners[Index] == 0 || (Owner != 0 && Owners[Index] != Owner)) return false;
 	Height = Heights[Index] * 4.0;
 	return true;
@@ -167,6 +172,15 @@ FVector UScalebornReferenceCoast::GroundSite(UWorld& World, FName Region, FVecto
 	const auto* Coast = World.GetSubsystem<UScalebornReferenceCoast>();
 	FVector Ground;
 	return Coast && Coast->FindLand(Region, At, Footprint, Ground) ? Ground : At;
+}
+
+void UScalebornReferenceCoast::DisableReplacedSurfaceCollision(ULevel& Level) const
+{
+	if (!IsInstalled()) return;
+	// The reference island already supplies the walkable floor. A volcanic foliage
+	// instance can carry hundreds of convex shapes on each rock before level visibility.
+	for (AActor* Actor : Level.Actors)
+		if (IsValid(Actor) && IsLegacySurface(*Actor, false)) Suppress(*Actor);
 }
 
 void UScalebornReferenceCoast::PrepareLevel(ULevel& Level, FName Region)

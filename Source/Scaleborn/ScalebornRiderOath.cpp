@@ -5,8 +5,14 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "ScalebornOathShard.h"
+#include "ScalebornOutfitComponent.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornRiderAnimationComponent.h"
+
+namespace
+{
+	const FVector OathCarryOffset(-10, 10, -8);
+}
 
 bool UScalebornRiderActionComponent::HasRestoredOath() const
 {
@@ -38,9 +44,20 @@ void UScalebornRiderActionComponent::UpdateStowedOath()
 	{
 		StowedOath = MakeProp(TEXT("StowedShatteredOath"), RestoredOathMesh);
 		StowedOath->AttachToComponent(Rider->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("pelvis"));
-		StowedOath->SetRelativeTransform(FTransform(FRotator(135, 0, 55), FVector(-10, 10, -8)));
+		StowedOath->SetRelativeTransform(FTransform(FRotator(135, 0, 55), OathCarryOffset));
+		RefreshWearableWeaponFit();
 	}
 	StowedOath->SetVisibility(EquippedWeapon != EScalebornRiderWeapon::ShatteredOath);
+}
+
+void UScalebornRiderActionComponent::RefreshWearableWeaponFit()
+{
+	if ((!Quiver && !StowedOath) || !Rider) return;
+	const auto* Outfit = Rider->FindComponentByClass<UScalebornOutfitComponent>();
+	const FVector2f Clearance = Outfit ? Outfit->GetWeaponCarryClearance() : FVector2f::ZeroVector;
+	if (Quiver) Quiver->SetRelativeLocation(QuiverRestOffset + QuiverOutward * Clearance.Y);
+	if (StowedOath)
+		StowedOath->SetRelativeLocation(OathCarryOffset + OathCarryOffset.GetSafeNormal2D() * Clearance.X);
 }
 
 void UScalebornRiderActionComponent::RefreshShatteredOath()

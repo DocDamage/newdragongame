@@ -50,6 +50,8 @@ private:
 	void MoveStorageItem(bool bDeposit);
 	void UseProvision(FName Item);
 	UFUNCTION()
+	void SelectCampGear(FString Selection, ESelectInfo::Type SelectionType);
+	UFUNCTION()
 	void SelectStorageItem(FString Selection, ESelectInfo::Type SelectionType);
 	UFUNCTION()
 	void DepositStorageItem();

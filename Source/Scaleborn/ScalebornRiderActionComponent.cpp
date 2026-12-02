@@ -252,6 +252,8 @@ void UScalebornRiderActionComponent::BeginPlay()
 	if (Animation)
 	{
 		AddTickPrerequisiteComponent(Rider->GetMesh());
+		GreatswordPoseHandle = Rider->GetMesh()->RegisterOnBoneTransformsFinalizedDelegate(
+			FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &UScalebornRiderActionComponent::UpdateGreatswordGrip));
 		Rider->OnTakeAnyDamage.AddDynamic(this, &UScalebornRiderActionComponent::OnOwnerDamaged);
 		Rider->LandedDelegate.AddDynamic(this, &UScalebornRiderActionComponent::OnOwnerLanded);
 		CaptureRoost();
@@ -267,6 +269,11 @@ void UScalebornRiderActionComponent::EndPlay(const EEndPlayReason::Type EndPlayR
 {
 	if (Rider)
 	{
+		if (GreatswordPoseHandle.IsValid())
+		{
+			Rider->GetMesh()->UnregisterOnBoneTransformsFinalizedDelegate(GreatswordPoseHandle);
+			GreatswordPoseHandle.Reset();
+		}
 		StowCannabis(true);
 		Rider->OnTakeAnyDamage.RemoveDynamic(this, &UScalebornRiderActionComponent::OnOwnerDamaged);
 		Rider->LandedDelegate.RemoveDynamic(this, &UScalebornRiderActionComponent::OnOwnerLanded);

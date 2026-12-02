@@ -1,0 +1,1330 @@
+{
+  "Ancient_Lava_Gateway_Ruins": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.9518179893493652,
+        -0.6626690030097961,
+        -0.8750600218772888
+      ],
+      [
+        0.9517250061035156,
+        0.6577879786491394,
+        0.8800550103187561
+      ]
+    ]
+  },
+  "Angel_Lantern_Shrine": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.52548748254776,
+        -1.0,
+        -0.4581919014453888
+      ],
+      [
+        0.52548748254776,
+        1.0,
+        0.4581919014453888
+      ]
+    ]
+  },
+  "Autumn_Castle_Diorama": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -29.244121551513672,
+        0,
+        -28.951066970825195
+      ],
+      [
+        29.244121551513672,
+        20,
+        28.951066970825195
+      ]
+    ]
+  },
+  "Black_Crystal_Tower": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.5066559910774231,
+        -0.9521210193634033,
+        -0.5252829194068909
+      ],
+      [
+        0.500186026096344,
+        0.9507849812507629,
+        0.5234090685844421
+      ]
+    ]
+  },
+  "Blacksmith_Forge": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.9506920576095581,
+        -0.6413220167160034,
+        -0.4969780445098877
+      ],
+      [
+        0.9499459862709045,
+        0.63857501745224,
+        0.4894450604915619
+      ]
+    ]
+  },
+  "Blue_Stone_Citadel_Ruins": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.8821640014648438,
+        -0.7110440135002136,
+        -0.9492759704589844
+      ],
+      [
+        0.8803470134735107,
+        0.711018979549408,
+        0.9488199949264526
+      ]
+    ]
+  },
+  "Celestial_Nexus_Altar": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -2.569101095199585,
+        0,
+        -2.5775351524353027
+      ],
+      [
+        2.569101095199585,
+        3,
+        2.5775351524353027
+      ]
+    ]
+  },
+  "Celestial_Obelisk": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.36757200956344604,
+        -0.9504579901695251,
+        -0.27030399441719055
+      ],
+      [
+        0.36560699343681335,
+        0.948199987411499,
+        0.268885999917984
+      ]
+    ]
+  },
+  "Crimson_Citadel_Spire": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -10.56725025177002,
+        0,
+        -10.799909591674805
+      ],
+      [
+        10.56725025177002,
+        20,
+        10.799909591674805
+      ]
+    ]
+  },
+  "Crimson_Crystal_Citadel": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.9497209787368774,
+        -0.8135230541229248,
+        -0.8071801662445068
+      ],
+      [
+        0.9439579844474792,
+        0.8116811513900757,
+        0.8062370419502258
+      ]
+    ]
+  },
+  "Crimson_Volcano_Citadel": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.8359169960021973,
+        0,
+        -1.5407898426055908
+      ],
+      [
+        1.8359169960021973,
+        3,
+        1.5407898426055908
+      ]
+    ]
+  },
+  "Dark_Gothic_Arch": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.464341402053833,
+        0,
+        -1.4602560997009277
+      ],
+      [
+        1.464341402053833,
+        3,
+        1.4602560997009277
+      ]
+    ]
+  },
+  "Dark_Volcanic_Island_Castle": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -3.4213650226593018,
+        0,
+        -3.0010979175567627
+      ],
+      [
+        3.4213650226593018,
+        4,
+        3.0010979175567627
+      ]
+    ]
+  },
+  "Desert_Arch_Ruins_A": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -7.85250997543335,
+        0,
+        -7.748764514923096
+      ],
+      [
+        7.85250997543335,
+        12,
+        7.748764514923096
+      ]
+    ]
+  },
+  "Desert_Arch_Ruins_B": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -7.797138214111328,
+        0,
+        -7.853343963623047
+      ],
+      [
+        7.797138214111328,
+        12,
+        7.853343963623047
+      ]
+    ]
+  },
+  "Desert_Sandstone_Portal": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -2.3586676120758057,
+        0,
+        -1.3621033430099487
+      ],
+      [
+        2.3586676120758057,
+        9,
+        1.3621033430099487
+      ]
+    ]
+  },
+  "Dungeon_Wall_Props_Set": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -3.3854377269744873,
+        0,
+        -1.3568600416183472
+      ],
+      [
+        3.3854377269744873,
+        4,
+        1.3568600416183472
+      ]
+    ]
+  },
+  "Ember_Obelisk_Circle": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -2.6123056411743164,
+        0,
+        -2.6496028900146484
+      ],
+      [
+        2.6123056411743164,
+        3,
+        2.6496028900146484
+      ]
+    ]
+  },
+  "Emberglyph_Pillar_Shrine": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.9158700108528137,
+        -0.9508571624755859,
+        -0.8828352093696594
+      ],
+      [
+        0.913919985294342,
+        0.9482950568199158,
+        0.8806650042533875
+      ]
+    ]
+  },
+  "Fenced_Vegetable_Garden": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -5.791356563568115,
+        0,
+        -6.2281012535095215
+      ],
+      [
+        5.791356563568115,
+        3,
+        6.2281012535095215
+      ]
+    ]
+  },
+  "Hill_Tower_Diorama": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -8.161273956298828,
+        0,
+        -9.586088180541992
+      ],
+      [
+        8.161273956298828,
+        20,
+        9.586088180541992
+      ]
+    ]
+  },
+  "Infernal_Gothic_Ruins": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -11.65415096282959,
+        0,
+        -8.423933982849121
+      ],
+      [
+        11.65415096282959,
+        20,
+        8.423933982849121
+      ]
+    ]
+  },
+  "Jade_Skeleton_Throne": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.7860465049743652,
+        0,
+        -1.7890511751174927
+      ],
+      [
+        1.7860465049743652,
+        3,
+        1.7890511751174927
+      ]
+    ]
+  },
+  "Lanternrock_Mine_Entrance": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -20.117015838623047,
+        0,
+        -20.88465118408203
+      ],
+      [
+        20.117015838623047,
+        20,
+        20.88465118408203
+      ]
+    ]
+  },
+  "Lava_Crater_Arena": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -21.536436080932617,
+        0,
+        -19.883047103881836
+      ],
+      [
+        21.536436080932617,
+        20,
+        19.883047103881836
+      ]
+    ]
+  },
+  "Lava_Crown_Altar": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -11.603525161743164,
+        0,
+        -11.596369743347168
+      ],
+      [
+        11.603525161743164,
+        20,
+        11.596369743347168
+      ]
+    ]
+  },
+  "Lighthouse_Of_Wonders": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -13.394791603088379,
+        0,
+        -12.917572021484375
+      ],
+      [
+        13.394791603088379,
+        34,
+        12.917572021484375
+      ]
+    ]
+  },
+  "Lost_Stone_Lighthouse": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -8.82712173461914,
+        0,
+        -8.878297805786133
+      ],
+      [
+        8.82712173461914,
+        34,
+        8.878297805786133
+      ]
+    ]
+  },
+  "Marble_Memorial_Pillar": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.5369189977645874,
+        -0.9520468711853027,
+        -0.38242191076278687
+      ],
+      [
+        0.5357789993286133,
+        0.9510089755058289,
+        0.38140004873275757
+      ]
+    ]
+  },
+  "Marble_Palace_Golden_Domes": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -10.453838348388672,
+        0,
+        -7.231760025024414
+      ],
+      [
+        10.453838348388672,
+        20,
+        7.231760025024414
+      ]
+    ]
+  },
+  "Marsh_Ruins_Tile": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -2.706639528274536,
+        0,
+        -1.7489893436431885
+      ],
+      [
+        2.706639528274536,
+        3,
+        1.7489893436431885
+      ]
+    ]
+  },
+  "Medieval_Church": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.8449528217315674,
+        0,
+        -1.2584975957870483
+      ],
+      [
+        0.8449528217315674,
+        3,
+        1.2584975957870483
+      ]
+    ]
+  },
+  "Medieval_Tavern_Blue": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.6907716989517212,
+        0,
+        -1.52334463596344
+      ],
+      [
+        1.6907716989517212,
+        3,
+        1.52334463596344
+      ]
+    ]
+  },
+  "Medieval_Tavern_Red": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.6907716989517212,
+        0,
+        -1.52334463596344
+      ],
+      [
+        1.6907716989517212,
+        3,
+        1.52334463596344
+      ]
+    ]
+  },
+  "Mine_Construction_Site": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -3.351386070251465,
+        0,
+        -1.513661503791809
+      ],
+      [
+        3.351386070251465,
+        3,
+        1.513661503791809
+      ]
+    ]
+  },
+  "Molten_Monolith": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.5885459780693054,
+        -0.9507489800453186,
+        -0.5752530097961426
+      ],
+      [
+        0.5882310271263123,
+        0.9478549957275391,
+        0.5782319903373718
+      ]
+    ]
+  },
+  "Molten_Twin_Gate": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -4.364312648773193,
+        0,
+        -4.369946479797363
+      ],
+      [
+        4.364312648773193,
+        4,
+        4.369946479797363
+      ]
+    ]
+  },
+  "Moongate_Ruins": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part1.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.5975983142852783,
+        0,
+        -1.2412364482879639
+      ],
+      [
+        1.5975983142852783,
+        3,
+        1.2412364482879639
+      ]
+    ]
+  },
+  "Moss_Covered_Ruins": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.9319431781768799,
+        -0.8806455731391907,
+        -0.9499263763427734
+      ],
+      [
+        0.929500937461853,
+        0.8783714175224304,
+        0.9484684467315674
+      ]
+    ]
+  },
+  "Mossbound_Knight_Tomb": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.6914600133895874,
+        -0.8867641687393188,
+        -0.95206218957901
+      ],
+      [
+        0.6929399967193604,
+        0.8857531547546387,
+        0.9485580921173096
+      ]
+    ]
+  },
+  "Mossy_Dwarven_Bridge": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.5971814393997192,
+        0,
+        -0.9032262563705444
+      ],
+      [
+        1.5971814393997192,
+        3,
+        0.9032262563705444
+      ]
+    ]
+  },
+  "Mossy_Stone_Bridge": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -47.02153778076172,
+        0,
+        -30.009737014770508
+      ],
+      [
+        47.02153778076172,
+        20,
+        30.009737014770508
+      ]
+    ]
+  },
+  "Obsidian_Dragon_Gate": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.4609371423721313,
+        0,
+        -0.5364574790000916
+      ],
+      [
+        1.4609371423721313,
+        3,
+        0.5364574790000916
+      ]
+    ]
+  },
+  "Obsidian_Spire": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.2822420001029968,
+        -0.9507660269737244,
+        -0.28230801224708557
+      ],
+      [
+        0.2803030014038086,
+        0.9485009908676147,
+        0.28049200773239136
+      ]
+    ]
+  },
+  "Old_Stone_Stairs": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -6.54136323928833,
+        0,
+        -3.977423906326294
+      ],
+      [
+        6.54136323928833,
+        3,
+        3.977423906326294
+      ]
+    ]
+  },
+  "Praying_Hooded_Statue": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.5753608345985413,
+        0,
+        -0.5677635073661804
+      ],
+      [
+        0.5753608345985413,
+        3,
+        0.5677635073661804
+      ]
+    ]
+  },
+  "Red_Roof_Brick_House": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.5758217573165894,
+        0,
+        -1.2264384031295776
+      ],
+      [
+        1.5758217573165894,
+        3,
+        1.2264384031295776
+      ]
+    ]
+  },
+  "Ruined_Cottage": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -2.729799747467041,
+        0,
+        -2.1286396980285645
+      ],
+      [
+        2.729799747467041,
+        3,
+        2.1286396980285645
+      ]
+    ]
+  },
+  "Ruined_Gothic_Arch": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.720023512840271,
+        0,
+        -1.7182852029800415
+      ],
+      [
+        1.720023512840271,
+        3,
+        1.7182852029800415
+      ]
+    ]
+  },
+  "Ruined_Gothic_Tower": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -8.870362281799316,
+        0,
+        -7.723756790161133
+      ],
+      [
+        8.870362281799316,
+        20,
+        7.723756790161133
+      ]
+    ]
+  },
+  "Ruined_Stone_Courtyard": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -6.465835094451904,
+        0,
+        -6.491796493530273
+      ],
+      [
+        6.465835094451904,
+        4,
+        6.491796493530273
+      ]
+    ]
+  },
+  "Rustic_Timber_Cottage": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.8989087343215942,
+        0,
+        -2.094984769821167
+      ],
+      [
+        1.8989087343215942,
+        3,
+        2.094984769821167
+      ]
+    ]
+  },
+  "Sandstone_Fortress_Ruins": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.958993673324585,
+        0,
+        -2.0026538372039795
+      ],
+      [
+        1.958993673324585,
+        3,
+        2.0026538372039795
+      ]
+    ]
+  },
+  "Sea_Cliff_Cathedral": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.783058762550354,
+        0,
+        -1.7762590646743774
+      ],
+      [
+        1.783058762550354,
+        3,
+        1.7762590646743774
+      ]
+    ]
+  },
+  "Sea_Cliff_Fortress": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.531038761138916,
+        0,
+        -1.2045178413391113
+      ],
+      [
+        1.531038761138916,
+        3,
+        1.2045178413391113
+      ]
+    ]
+  },
+  "Silent_Echo_Skull_Block": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.41495099663734436,
+        -0.951678991317749,
+        -0.47029000520706177
+      ],
+      [
+        0.4144960045814514,
+        0.9515039920806885,
+        0.4861280024051666
+      ]
+    ]
+  },
+  "Skull_Empress_Totem": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.33531099557876587,
+        -0.9507200121879578,
+        -0.38800498843193054
+      ],
+      [
+        0.3351939916610718,
+        0.9487490057945251,
+        0.3864409923553467
+      ]
+    ]
+  },
+  "Skull_Rock_Temple": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.1040868759155273,
+        0,
+        -1.136551022529602
+      ],
+      [
+        1.1040868759155273,
+        3,
+        1.136551022529602
+      ]
+    ]
+  },
+  "Skull_Temple_Stairway": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.9101049900054932,
+        -0.8253880143165588,
+        -0.9503350257873535
+      ],
+      [
+        0.9076589941978455,
+        0.8293579816818237,
+        0.9488580226898193
+      ]
+    ]
+  },
+  "Skullspire_Citadel": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.6580349802970886,
+        -0.9508119821548462,
+        -0.6744750142097473
+      ],
+      [
+        0.6549360156059265,
+        0.9488120079040527,
+        0.6745889782905579
+      ]
+    ]
+  },
+  "Stone_Barrier_Wall": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -3.895467758178711,
+        0,
+        -0.695512056350708
+      ],
+      [
+        3.895467758178711,
+        3,
+        0.695512056350708
+      ]
+    ]
+  },
+  "Stone_Cottage_A": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.7202469706535339,
+        -0.7340408563613892,
+        -0.9517359733581543
+      ],
+      [
+        0.740230917930603,
+        0.728380024433136,
+        0.9508169889450073
+      ]
+    ]
+  },
+  "Stone_Cottage_B": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.7763659954071045,
+        -0.9519609212875366,
+        -0.8880890607833862
+      ],
+      [
+        0.7759280204772949,
+        0.9503479599952698,
+        0.8742480874061584
+      ]
+    ]
+  },
+  "Stone_Longhouse": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.9525489211082458,
+        -0.5848259329795837,
+        -0.5421380400657654
+      ],
+      [
+        0.9516799449920654,
+        0.5843008756637573,
+        0.5406850576400757
+      ]
+    ]
+  },
+  "Stone_Lord_Throne": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.7228000164031982,
+        -0.9507870674133301,
+        -0.709391176700592
+      ],
+      [
+        0.7211509943008423,
+        0.9484841823577881,
+        0.7075839638710022
+      ]
+    ]
+  },
+  "Stone_Pillar": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.3877060115337372,
+        -0.9520620107650757,
+        -0.3874549865722656
+      ],
+      [
+        0.3875940144062042,
+        0.9520180225372314,
+        0.38744398951530457
+      ]
+    ]
+  },
+  "Stone_Ritual_Circle": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.950186014175415,
+        -0.1580280065536499,
+        -0.9502140283584595
+      ],
+      [
+        0.948091983795166,
+        0.15304699540138245,
+        0.9487190246582031
+      ]
+    ]
+  },
+  "Stone_Sanctuary_Altar": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.7215440273284912,
+        -0.9520329833030701,
+        -0.7211930155754089
+      ],
+      [
+        0.7212830185890198,
+        0.9520630240440369,
+        0.7210890054702759
+      ]
+    ]
+  },
+  "Stone_Staircase": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.4588600397109985,
+        0,
+        -2.149588108062744
+      ],
+      [
+        1.4588600397109985,
+        3,
+        2.149588108062744
+      ]
+    ]
+  },
+  "Stone_Steps": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.9520379900932312,
+        -0.18961699306964874,
+        -0.5467380285263062
+      ],
+      [
+        0.9520099759101868,
+        0.21873000264167786,
+        0.5392130017280579
+      ]
+    ]
+  },
+  "Stone_Viaduct": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -4.597687721252441,
+        0,
+        -0.745596170425415
+      ],
+      [
+        4.597687721252441,
+        3,
+        0.745596170425415
+      ]
+    ]
+  },
+  "Stone_Village_Well": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.8960340023040771,
+        -0.9517608880996704,
+        -0.8935638666152954
+      ],
+      [
+        0.8957019448280334,
+        0.9488409161567688,
+        0.8930490016937256
+      ]
+    ]
+  },
+  "Stormwatch_Lighthouse": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -9.869190216064453,
+        0,
+        -9.880839347839355
+      ],
+      [
+        9.869190216064453,
+        34,
+        9.880839347839355
+      ]
+    ]
+  },
+  "Sunlit_Cottage": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -2.027836561203003,
+        0,
+        -1.815930962562561
+      ],
+      [
+        2.027836561203003,
+        3,
+        1.815930962562561
+      ]
+    ]
+  },
+  "Thatched_Cottage_A": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -2.03425669670105,
+        0,
+        -1.6516960859298706
+      ],
+      [
+        2.03425669670105,
+        3,
+        1.6516960859298706
+      ]
+    ]
+  },
+  "Thatched_Cottage_B": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part2.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.9658761024475098,
+        0,
+        -1.450585961341858
+      ],
+      [
+        1.9658761024475098,
+        3,
+        1.450585961341858
+      ]
+    ]
+  },
+  "Twin_Ring_Gate": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part3.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.172101378440857,
+        0,
+        -1.1270173788070679
+      ],
+      [
+        1.172101378440857,
+        3,
+        1.1270173788070679
+      ]
+    ]
+  },
+  "Village_Marble_Temple": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part3.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.9498159885406494,
+        -0.6017400622367859,
+        -0.5705509185791016
+      ],
+      [
+        0.9498230218887329,
+        0.6033779382705688,
+        0.5691730976104736
+      ]
+    ]
+  },
+  "Volcanic_Monolith": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part3.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -1.7970446348190308,
+        0,
+        -1.5985738039016724
+      ],
+      [
+        1.7970446348190308,
+        4,
+        1.5985738039016724
+      ]
+    ]
+  },
+  "Weathered_Stone_Steps": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part3.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -2.865612745285034,
+        0,
+        -2.9310073852539062
+      ],
+      [
+        2.865612745285034,
+        3,
+        2.9310073852539062
+      ]
+    ]
+  },
+  "White_Coastal_Lighthouse": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part3.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -19.323650360107422,
+        0,
+        -19.32236671447754
+      ],
+      [
+        19.323650360107422,
+        34,
+        19.32236671447754
+      ]
+    ]
+  },
+  "White_Fantasy_City": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part3.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -16.380773544311523,
+        0,
+        -16.52147674560547
+      ],
+      [
+        16.380773544311523,
+        20,
+        16.52147674560547
+      ]
+    ]
+  },
+  "Wooden_Barn": {
+    "archive": "Fantasy_Architecture_Vol2_83_GLB_Part3.zip",
+    "primitives": 1,
+    "mesh_bounds": [
+      [
+        -0.9518179893493652,
+        -0.5298299193382263,
+        -0.06009300798177719
+      ],
+      [
+        0.950995922088623,
+        0.5293290019035339,
+        0.023851962760090828
+      ]
+    ]
+  }
+}

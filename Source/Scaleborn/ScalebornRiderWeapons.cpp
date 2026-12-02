@@ -1,4 +1,6 @@
 #include "ScalebornRiderActionComponent.h"
+#include "ScalebornCampGear.h"
+#include "Misc/PackageName.h"
 #include "ScalebornInventory.h"
 
 #include "Components/SkeletalMeshComponent.h"
@@ -316,6 +318,7 @@ void UScalebornRiderActionComponent::CycleWeaponModel(bool bReverse)
 	{
 		return;
 	}
+	RecoveredWeaponMesh = nullptr;
 	if (UsesSwordLoadout())
 	{
 		const bool bGreat = EquippedWeapon == EScalebornRiderWeapon::GreatSword;
@@ -412,6 +415,7 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 	case EScalebornRiderWeapon::Shuriken: Model = ShurikenMeshes.IsValidIndex(ShurikenModel) ? ShurikenMeshes[ShurikenModel].Get() : nullptr; break;
 	default: break;
 	}
+	if (RecoveredWeaponMesh && Weapon == RecoveredWeaponType) Model = RecoveredWeaponMesh;
 	if (Weapon != EScalebornRiderWeapon::None && (!Model || (bBow && !ArrowMesh)))
 	{
 		return;
@@ -461,6 +465,9 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 				const FVector Back = -Rider->GetActorForwardVector();
 				const FVector Origin = Rider->GetMesh()->GetSocketLocation(QuiverBone) + Back * 23.f - Diagonal * 34.f;
 				Quiver->SetWorldTransform(FTransform(FRotationMatrix::MakeFromXZ(Back, Diagonal).ToQuat(), Origin, FVector(0.85f)));
+				QuiverRestOffset = Quiver->GetRelativeLocation();
+				QuiverOutward = Rider->GetMesh()->GetSocketTransform(QuiverBone).InverseTransformVectorNoScale(Back);
+				RefreshWearableWeaponFit();
 			}
 		}
 		else if (Weapon == EScalebornRiderWeapon::Torch)
@@ -507,6 +514,11 @@ void UScalebornRiderActionComponent::SetEquippedWeapon(EScalebornRiderWeapon Wea
 			HeldWeapon->SetRelativeTransform(FTransform(Rotation, RightGrip - Rotation.RotateVector(Grip)));
 		}
 	}
+	if (Model && RecoveredWeaponMesh == Model && Weapon != EScalebornRiderWeapon::Polearm)
+	{
+		const double Length = Weapon == EScalebornRiderWeapon::GreatSword ? 138. : Weapon == EScalebornRiderWeapon::Knife ? 37. : 96.;
+		HeldWeapon->SetRelativeTransform(ScalebornCampGear::Grip(*Model, Length, .17, RightGrip, FVector(.075,-.057,.996)));
+	}
 	if (HeldWeapon)
 	{
 		HeldWeapon->SetVisibility(Model != nullptr);
@@ -540,6 +552,11 @@ void UScalebornRiderActionComponent::UpdateTwoHandedWeaponGrip()
 	const FVector Shaft = bHammer || bPackOneHandedSpear || IsOneHandedSpearGrip() ? FVector(0.075, -0.057, 0.996).GetSafeNormal()
 		: ToLeftHand.SizeSquared() >= FMath::Square(9.0) ? ToLeftHand.GetSafeNormal()
 		: FVector(0.21, -0.58, 0.79).GetSafeNormal();
+	if (RecoveredWeaponMesh && HeldWeapon->GetStaticMesh()==RecoveredWeaponMesh)
+	{
+		HeldWeapon->SetRelativeTransform(ScalebornCampGear::Grip(*RecoveredWeaponMesh,195.,.36,RightGrip,Shaft));
+		return;
+	}
 	const FQuat Rotation = FQuat::FindBetweenNormals(FVector::UpVector, Shaft);
 	const FBox Bounds = HeldWeapon->GetStaticMesh()->GetBoundingBox();
 	const double GripAlongShaft = FMath::Lerp(Bounds.Min.Z, Bounds.Max.Z, bHammer ? 0.27 : 0.43);
@@ -1131,7 +1148,11 @@ FScalebornEquipmentSave UScalebornRiderActionComponent::CaptureEquipment() const
 	Save.ItemId = ScalebornArmory::EquippedItem(EquippedWeapon, HasDrawnBlades(), IsStaffEquipped());
 	Save.bSingleKatana = BladeStyle == EScalebornBladeStyle::Single;
 	if (EquippedWeapon != EScalebornRiderWeapon::None && HeldWeapon && HeldWeapon->GetStaticMesh())
-		Save.Model = HeldWeapon->GetStaticMesh()->GetFName();
+		{
+		FString ModelName = HeldWeapon->GetStaticMesh()->GetName();
+		if (ModelName.RemoveFromStart(TEXT("SM_Equipped_"))) ModelName = TEXT("SM_")+ModelName;
+		Save.Model = FName(ModelName);
+	}
 	if (EquippedWeapon == EScalebornRiderWeapon::SwordShield && EquippedShield && EquippedShield->GetStaticMesh())
 		Save.Shield = EquippedShield->GetStaticMesh()->GetFName();
 	return Save;
@@ -1140,6 +1161,7 @@ FScalebornEquipmentSave UScalebornRiderActionComponent::CaptureEquipment() const
 void UScalebornRiderActionComponent::RestoreEquipment(const FScalebornEquipmentSave& Saved)
 {
 	using EWeapon = EScalebornRiderWeapon;
+	RecoveredWeaponMesh = nullptr;
 	ClearPlantedSword();
 	SetBladeStyle(EScalebornBladeStyle::None);
 	SetEquippedWeapon(EWeapon::None);
@@ -1155,6 +1177,21 @@ void UScalebornRiderActionComponent::RestoreEquipment(const FScalebornEquipmentS
 		return;
 	}
 
+	if (!Saved.Model.IsNone())
+	{
+		for (const auto& Gear : ScalebornCampGear::All())
+		{
+			if (Saved.ItemId == Gear.Loadout && FCString::Strstr(Gear.Package,TEXT("/World/CampArmory/"))
+				&& Saved.Model == FName(FPaths::GetBaseFilename(Gear.Package)))
+			{
+				const FString Fitted = FPaths::GetPath(Gear.Package) / (FString(TEXT("SM_Equipped_")) + Gear.Id);
+				RecoveredWeaponMesh = FPackageName::DoesPackageExist(Fitted) ? LoadObject<UStaticMesh>(nullptr,*Fitted)
+					: LoadObject<UStaticMesh>(nullptr,Gear.Package);
+				RecoveredWeaponType = Item->Weapon;
+				break;
+			}
+		}
+	}
 	const auto RestoreModel = [](const TArray<TObjectPtr<UStaticMesh>>& Models, FName Name, int32& Index)
 	{
 		const int32 Match = Models.IndexOfByPredicate([Name](const TObjectPtr<UStaticMesh>& Model)

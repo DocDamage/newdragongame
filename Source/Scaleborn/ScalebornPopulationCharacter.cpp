@@ -1,4 +1,5 @@
 #include "ScalebornPopulationCharacter.h"
+#include "ScalebornWarCamp.h"
 
 #include "Misc/ScopeExit.h"
 #include "ScalebornNpcSmokingComponent.h"
@@ -316,6 +317,13 @@ bool AScalebornPopulationCharacter::Configure(FName Id, FName Region, ERole NewR
 	Phase = FMath::FRandRange(0.f, 6.f);
 	AmbientDelay = FMath::FRandRange(3.5f, 6.5f);
 	return true;
+}
+
+void AScalebornPopulationCharacter::MakeCampLeader()
+{
+	MaximumHealth *= 1.45f;
+	Health = MaximumHealth;
+	Power *= 1.12f;
 }
 
 FName AScalebornPopulationCharacter::GetPopulationAction() const
@@ -636,16 +644,36 @@ void AScalebornPopulationCharacter::TickEnemy(ACharacter* Target, float DeltaSec
 	const auto* Rider = Target ? Target->FindComponentByClass<UScalebornRiderActionComponent>() : nullptr;
 	const FVector At = GetActorLocation();
 	const FVector ToTarget = Rider ? Target->GetActorLocation() - At : FVector::ZeroVector;
-	const bool bEngaged = Rider && FMath::Abs(ToTarget.Z) < 230.f
-		&& ToTarget.SizeSquared2D() < FMath::Square(AggroTime > 0.f ? 1500.f : (Rider->IsSneaking() ? 430.f : 960.f))
-		&& FVector::DistSquared2D(Home, At) < FMath::Square(970.f) && CanSee(*Target);
+	auto* Camp = Cast<AScalebornWarCamp>(GetOwner());
+	FVector Duty = Home;
+	bool bRetreat = false, bRush = false;
+	if (Camp) Camp->Orders(*this, Duty, bRetreat, bRush);
+	else
+	{
+		const double Hour = ScalebornCamps::DayHour(*GetWorld());
+		const bool bNight = Hour < 6. || Hour >= 18.;
+		const bool bNocturnal = PopulationRegion == TEXT("DragonCave") || PopulationRegion == TEXT("VolcanoLand")
+			|| PopulationRegion == TEXT("PostApocalypticDesert");
+		const int32 Stop = FMath::FloorToInt((GetWorld()->GetTimeSeconds()+GetTypeHash(PopulationId)%29) / 15.) % 4;
+		if (Stop && bNight == bNocturnal)
+			Duty += FRotator(0, GetTypeHash(PopulationId)%360 + (Stop-1)*80.,0).Vector() * (Role==ERole::Quick ? 360. : 190.);
+	}
+	const bool bEngaged = Rider && !bRetreat && FMath::Abs(ToTarget.Z) < 230.f
+		&& ToTarget.SizeSquared2D() < FMath::Square(AggroTime > 0.f ? 1500.f : (Rider->IsSneaking() ? 430.f : (bRush ? 1750.f : 960.f)))
+		&& FVector::DistSquared2D(Home, At) < FMath::Square(Camp ? 2200.f : 970.f) && CanSee(*Target);
 	if (!bEngaged)
 	{
 		bPowerPrepared = false;
-		if (FVector::DistSquared2D(Home, At) > FMath::Square(55.f))
+		if (FVector::DistSquared2D(Duty, At) > FMath::Square(65.f))
 		{
-			Face(Home, DeltaSeconds);
-			StepToward(Home, 150.f);
+			Face(Duty, DeltaSeconds);
+			StepToward(Duty, bRetreat || bRush ? 295.f : 150.f, bRetreat || bRush);
+		}
+		else if (Camp && bRetreat && Camp->IsDispersing())
+		{
+			Camp->MemberLost(*this);
+			Destroy();
+			return;
 		}
 		else if (Action != EAction::Idle) SetAction(EAction::Idle);
 		return;
@@ -713,6 +741,24 @@ void AScalebornPopulationCharacter::Tick(float DeltaSeconds)
 		AmbientSmoking->Update(DeltaSeconds, Role != ERole::Animal && Action == EAction::Idle
 			&& !ExecutionRider.IsValid() && !ChainRider.IsValid() && (IsFriendly() || AggroTime <= 0.f));
 	};
+	if (const auto* Camp = Cast<AScalebornWarCamp>(GetOwner()))
+	{
+		const bool bCarry = Health>0 && AggroTime<=0.f && (Action==EAction::Walk || Action==EAction::Idle)
+			&& !ExecutionRider.IsValid() && !ChainRider.IsValid() && Camp->IsCarryingCargo(*this);
+		if (bCarry && !CarriedSupplies)
+		{
+			CarriedSupplies = NewObject<UStaticMeshComponent>(this);
+			auto* Sack = LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Viking_Village/Meshes/Props/FoodBag_01a/SM_FoodBag_01a"));
+			CarriedSupplies->SetStaticMesh(Sack);
+			CarriedSupplies->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			CarriedSupplies->SetupAttachment(GetRootComponent());
+			CarriedSupplies->SetRelativeLocation(FVector(24,0,5));
+			if (Sack) CarriedSupplies->SetRelativeScale3D(FVector(36./FMath::Max(1.,Sack->GetBoundingBox().GetSize().GetMax())));
+			AddInstanceComponent(CarriedSupplies);
+			CarriedSupplies->RegisterComponent();
+		}
+		if (CarriedSupplies) CarriedSupplies->SetVisibility(bCarry);
+	}
 	if (ExecutionRider.IsValid()) return;
 	if (ExecutionRider.IsStale()) EndExecutionVictim();
 	if (ChainRider.IsValid()) return;
@@ -729,7 +775,7 @@ void AScalebornPopulationCharacter::Tick(float DeltaSeconds)
 		return;
 	}
 	ACharacter* Target = UGameplayStatics::GetPlayerCharacter(this, 0);
-	if (!Target || FVector::DistSquared(Home, Target->GetActorLocation()) > FMath::Square(3500.f))
+	if (!Cast<AScalebornWarCamp>(GetOwner()) && (!Target || FVector::DistSquared(Home, Target->GetActorLocation()) > FMath::Square(3500.f)))
 	{
 		if (Action != EAction::Idle) SetAction(EAction::Idle);
 		if (StrikeMarker) StrikeMarker->SetVisibility(false);
@@ -755,6 +801,7 @@ float AScalebornPopulationCharacter::TakeDamage(float Damage, const FDamageEvent
 	const FVector From = DamageSource ? (DamageSource->GetActorLocation() - GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
 	if (Health == 0.f)
 	{
+		if (auto* Camp = Cast<AScalebornWarCamp>(GetOwner())) Camp->MemberLost(*this);
 		Tags.Remove(Damageable);
 		SetCanBeDamaged(false);
 		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);

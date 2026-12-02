@@ -45,6 +45,7 @@ private:
 		bool bRequested = false;
 		bool bSitesPlaced = false;
 		TWeakObjectPtr<AActor> Environment;
+		TWeakObjectPtr<class AScalebornWarCamp> RoadCamp;
 	};
 
 	void UpdateStreaming();
@@ -61,5 +62,7 @@ private:
 	TArray<FRegion> Regions;
 	TSet<TWeakObjectPtr<ULevel>> PreparedLevels;
 	TSet<TWeakObjectPtr<ULevel>> PlacedVolcanoLevels;
+	TWeakObjectPtr<class ADirectionalLight> CoastSun;
+	float SunriseYaw = 0.f;
 	FTimerHandle StreamingTimer;
 };

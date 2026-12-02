@@ -126,6 +126,7 @@ public:
 	void ChangeSpearGrip(bool bReverse);
 	void ToggleStaff();
 	void RefreshShatteredOath();
+	void RefreshWearableWeaponFit();
 	void CycleWeaponPackAnimation(bool bGroup, bool bReverse);
 	FString GetWeaponPackPrompt() const;
 	void CycleMixamoAnimation(bool bGroup, bool bReverse);
@@ -182,6 +183,7 @@ public:
 	bool TryTraversalJump();
 	bool TryTraversalDrop();
 	FString GetTraversalPrompt() const;
+	UFUNCTION(BlueprintCallable, Category = "Scarlett|Interaction")
 	bool TryWorldInteraction();
 	bool TryAuthoredPairedAction(bool bShove);
 
@@ -465,6 +467,10 @@ private:
 	bool CanBrowseMixamo() const;
 	void ShowMixamoProps();
 	void SetSwordLoadoutProps(UStaticMesh* Sword);
+	void UpdateGreatswordGrip();
+	FDelegateHandle GreatswordPoseHandle;
+	TWeakObjectPtr<USkeletalMesh> GreatswordPoseMesh;
+	TMap<int32, uint8> GreatswordFingerIndices;
 	void SetTorchProp(UStaticMesh* Torch);
 	void SetOathWeaponProp();
 	bool HasRestoredOath() const;
@@ -575,6 +581,8 @@ private:
 	TObjectPtr<UStaticMeshComponent> LowerBowstring;
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> Quiver;
+	FVector QuiverRestOffset = FVector::ZeroVector;
+	FVector QuiverOutward = FVector::ZeroVector;
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> NockedArrow;
 	UPROPERTY(Transient)
@@ -614,6 +622,9 @@ private:
 	TObjectPtr<UStaticMesh> RestoredOathMesh;
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> StowedOath;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> RecoveredWeaponMesh;
+	EScalebornRiderWeapon RecoveredWeaponType = EScalebornRiderWeapon::None;
 	int32 HammerModelIndex = 0;
 	int32 KnifeModelIndex = 0;
 	int32 LastStaffIndex = 2;

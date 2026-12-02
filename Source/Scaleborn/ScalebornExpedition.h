@@ -13,10 +13,13 @@ class UStaticMeshComponent;
 class UBoxComponent;
 struct FScalebornMapMarker;
 
+class AScalebornWarCamp;
+
 namespace ScalebornExpedition
 {
 	inline constexpr int32 CompletionFlag = 1 << 8;
 
+	AScalebornWarCamp* PlaceRoadCamp(UWorld& World, FName Region);
 	void PlaceRegion(UWorld& World, ULevel& Level, FName Region);
 	void RefreshSettlementChanges(const AScalebornPlayerController& Player, FName Quest = NAME_None);
 	void AppendMapMarkers(const AScalebornPlayerController& Player, TArray<FScalebornMapMarker>& Markers);
@@ -29,7 +32,7 @@ class AScalebornExpeditionSite : public AActor
 	GENERATED_BODY()
 
 public:
-	enum class ESite : uint8 { Resident, Service, Cache, Abandoned, Entrance, Exit, Mechanism, Reward, Hazard, Scenery };
+	enum class ESite : uint8 { Resident, Service, Cache, Abandoned, Entrance, Exit, Mechanism, Reward, Hazard, Scenery, CampRack };
 
 	AScalebornExpeditionSite();
 	static AScalebornExpeditionSite* FindNearby(const ACharacter& Rider);

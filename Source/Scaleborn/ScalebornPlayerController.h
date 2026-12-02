@@ -73,6 +73,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Expeditions")
 	int32 GetExpeditionSteps(FName Id) const;
 
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Equipment")
+	bool EquipRecoveredGear(FName Id);
+
 	void SetExpeditionSteps(FName Id, int32 Steps);
 	int32 GetTradeCredits() const;
 	void AwardTradeCredit();

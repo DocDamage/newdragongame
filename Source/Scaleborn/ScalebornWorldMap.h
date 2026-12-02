@@ -14,7 +14,7 @@ class UTexture2D;
 UENUM(BlueprintType)
 enum class EScalebornMapMarkerKind : uint8
 {
-	Region, Entrance, Hearth, Waypoint, Settlement, Cave
+	Region, Entrance, Hearth, Waypoint, Settlement, Cave, Camp
 };
 
 USTRUCT(BlueprintType)

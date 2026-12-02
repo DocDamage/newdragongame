@@ -24,6 +24,7 @@
 #include "ItemData.h"
 #include "ItemInstance.h"
 #include "ScalebornAppearanceMenu.h"
+#include "ScalebornCampGear.h"
 #include "ScalebornExpedition.h"
 #include "ScalebornHomestead.h"
 #include "ScalebornHyperSite.h"
@@ -249,6 +250,23 @@ void UScalebornPauseMenu::RefreshInventory()
 		ResumeJoint->OnClicked.AddDynamic(this, &UScalebornPauseMenu::SmokeCannabis);
 		CarriedItems->AddChild(ResumeJoint);
 	}
+	TArray<FString> Equipment;
+	for (const auto& Gear : ScalebornCampGear::All())
+	{
+		if (!Controller->GetExpeditionSteps(ScalebornCampGear::RackKey(Gear.Region,Gear.Rack))) continue;
+		Equipment.Add(Gear.Label);
+	}
+	if (!Equipment.IsEmpty())
+	{
+		Equipment.Sort();
+		auto* Selector = WidgetTree->ConstructWidget<UComboBoxString>();
+		const FString Title = TEXT("Equip recovered gear");
+		Selector->AddOption(Title);
+		for (const auto& Label : Equipment) Selector->AddOption(Label);
+		Selector->SetSelectedOption(Title);
+		Selector->OnSelectionChanged.AddDynamic(this,&UScalebornPauseMenu::SelectCampGear);
+		CarriedItems->AddChild(Selector);
+	}
 	for (const auto& Entry : Carried)
 	{
 		const FText Label = Entry.Value > 1 ? FText::Format(LOCTEXT("ItemCount", "{0} ×{1}"), Entry.Key->ItemName, Entry.Value)
@@ -268,6 +286,15 @@ void UScalebornPauseMenu::RefreshInventory()
 		}
 		else CarriedItems->AddChild(AddText(*WidgetTree, Label, 16, Ivory));
 	}
+}
+
+void UScalebornPauseMenu::SelectCampGear(FString Selection, ESelectInfo::Type)
+{
+	auto* PC = GetOwningPlayer<AScalebornPlayerController>();
+	const auto* Gear = ScalebornCampGear::All().FindByPredicate([&](const FCampGear& Item){return Selection==Item.Label;});
+	if (!PC || !Gear) return;
+	if (PC->EquipRecoveredGear(Gear->Id)) Status->SetText(FText::FromString(TEXT("Selected ")+Selection));
+	else Status->SetText(LOCTEXT("CampEquipUnavailable","Stand on foot with your hands free to equip recovered gear."));
 }
 
 void UScalebornPauseMenu::UseProvision(FName Item)

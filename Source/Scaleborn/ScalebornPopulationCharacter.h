@@ -25,6 +25,7 @@ public:
 	static void AppendAnimationDependencies(const FString& Folder, TArray<FSoftObjectPath>& Dependencies);
 	static AScalebornPopulationCharacter* FindResident(const ACharacter& Rider);
 	FString Talk(const ACharacter& Rider);
+	void MakeCampLeader();
 	bool CanJoinChainGrapple() const;
 	bool IsChainGrappledBy(const ACharacter& Rider) const { return ChainRider.Get() == &Rider; }
 	bool PlayChainReaction(ACharacter& Rider, EScalebornChainReaction Reaction, float Duration, bool bLoop);
@@ -105,6 +106,8 @@ private:
 	TObjectPtr<UStaticMeshComponent> StaticVisual;
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> StrikeMarker;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> CarriedSupplies;
 	UPROPERTY()
 	TArray<TObjectPtr<UAnimSequence>> Clips;
 	UPROPERTY()

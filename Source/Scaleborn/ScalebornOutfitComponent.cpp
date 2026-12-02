@@ -18,6 +18,17 @@ namespace
 {
 	using EField = EScalebornAppearanceField;
 
+	const struct
+	{
+		EField Field;
+		FName Parameter;
+	} CreatorColors[] = {
+		{EField::SkinColor, TEXT("SkinColour")},
+		{EField::EyeColor, TEXT("EyeColour")},
+		{EField::LipColor, TEXT("LipColour")},
+		{EField::BrowColor, TEXT("BrowColour")}
+	};
+
 	void ReplaceMesh(USkeletalMeshComponent& Part, USkeletalMesh* Mesh)
 	{
 		if (Mesh != Part.GetSkeletalMeshAsset()) Part.SetSkeletalMeshAsset(Mesh);
@@ -32,14 +43,12 @@ namespace
 		}
 	}
 
-	UMaterialInstanceDynamic* GetDye(USkeletalMeshComponent& Part, int32 Slot, FName Parameter, bool bReuse)
+	UMaterialInstanceDynamic* EditableMaterial(USkeletalMeshComponent& Part, int32 Slot, bool bReuse)
 	{
 		UMaterialInterface* Material = Part.GetMaterial(Slot);
+		if (!Material) return nullptr;
 		auto* Original = Cast<UMaterialInstanceDynamic>(Material);
-		if (bReuse && Original) return Original;
-
-		FLinearColor Unused;
-		if (!Material || !Material->GetVectorParameterValue(FMaterialParameterInfo(Parameter), Unused)) return nullptr;
+		if (bReuse && Original && Original->GetOuter() == &Part) return Original;
 
 		auto* Dye = UMaterialInstanceDynamic::Create(Original ? Original->Parent.Get() : Material, &Part);
 		if (!Dye) return nullptr;
@@ -47,11 +56,24 @@ namespace
 		Part.SetMaterial(Slot, Dye);
 		return Dye;
 	}
+
+	UMaterialInstanceDynamic* GetDye(USkeletalMeshComponent& Part, int32 Slot, FName Parameter, bool bReuse)
+	{
+		FLinearColor Unused;
+		const auto* Material = Part.GetMaterial(Slot);
+		return Material && Material->GetVectorParameterValue(FMaterialParameterInfo(Parameter), Unused)
+			? EditableMaterial(Part, Slot, bReuse) : nullptr;
+	}
 }
 
 bool FScalebornAppearanceParts::IsComplete() const
 {
-	return IsValid(Torso) && IsValid(Hair) && IsValid(Shoulders) && IsValid(Cape);
+	return IsValid(Torso) && IsValid(Hair) && IsValid(Shoulders) && IsValid(Cape) && IsValid(Headwear);
+}
+
+TArray<USkeletalMeshComponent*, TInlineAllocator<8>> FScalebornAppearanceParts::ShapeMeshes() const
+{
+	return {Face, Torso, Legs, Hands, Boots, Belt, Shoulders, Headwear};
 }
 
 UScalebornOutfitComponent::UScalebornOutfitComponent()
@@ -130,6 +152,13 @@ void UScalebornOutfitComponent::BeginPlay()
 		Cape->RegisterComponent();
 		Character->AddInstanceComponent(Cape);
 	}
+	Headwear = NewObject<USkeletalMeshComponent>(Character, TEXT("ScarlettHeadwear"));
+	Headwear->SetupAttachment(Driver);
+	Headwear->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Headwear->SetVisibility(false);
+	Headwear->RegisterComponent();
+	Headwear->SetLeaderPoseComponent(Driver, true);
+	Character->AddInstanceComponent(Headwear);
 	InitializeAppearance();
 
 	if (!Character->FindComponentByClass<UScalebornRiderAnimationComponent>())
@@ -170,9 +199,15 @@ void UScalebornOutfitComponent::InitializeAppearance()
 		if (Part->GetFName() == TEXT("Torso")) Torso = Part;
 		else if (Part->GetFName() == TEXT("Hair")) Hair = Part;
 		else if (Part->GetFName() == TEXT("Accessory_A")) Shoulders = Part;
+		else if (Part->GetFName() == TEXT("Feet")) Boots = Part;
+		else if (Part->GetFName() == TEXT("Belt")) Belt = Part;
+		else if (Part->GetFName() == TEXT("Hands")) Hands = Part;
+		else if (Part->GetFName() == TEXT("Legs")) Legs = Part;
 	}
+	if (const auto* Character = Cast<ACharacter>(OutfitActor)) Face = Character->GetMesh();
 	if (!CanCustomizeAppearance()) return;
 
+	ReadCreatorDefaults(GetAppearanceParts());
 	BaseTorso = Torso->GetSkeletalMeshAsset();
 	BaseHair = Hair->GetSkeletalMeshAsset();
 	for (auto* Material : Torso->GetMaterials()) BaseTorsoMaterials.Add(Material);
@@ -189,7 +224,10 @@ void UScalebornOutfitComponent::InitializeAppearance()
 		if (bSuccess && Outfit->CanCustomizeAppearance())
 		{
 			Outfit->PaintAppearance(Outfit->GetAppearanceParts(), *Outfit->RestoringLook, Saved);
+			Outfit->RefreshPonchoPoseDriver();
 			Outfit->AppliedLook = Outfit->RestoringLook;
+			if (auto* Actions = Outfit->GetOwner()->FindComponentByClass<UScalebornRiderActionComponent>())
+				Actions->RefreshWearableWeaponFit();
 		}
 		else Outfit->Appearance = {};
 		Outfit->RestoringLook = nullptr;
@@ -202,17 +240,160 @@ void UScalebornOutfitComponent::BuildAppearance(UScalebornRiderLook& Look, const
 	Look.Build(Choices, BaseTorso, BaseHair, CapeMesh.Get(), MoveTemp(OnFinished));
 }
 
+void UScalebornOutfitComponent::ReadCreatorDefaults(const FScalebornAppearanceParts& Parts)
+{
+	for (const FScalebornShapeControl& Shape : FScalebornAppearance::ShapeControls())
+	{
+		for (FName Target : {Shape.Negative, Shape.Positive})
+		{
+			if (Target.IsNone()) continue;
+			for (const auto* Part : Parts.ShapeMeshes())
+			{
+				const auto* Mesh = Part ? Part->GetSkeletalMeshAsset() : nullptr;
+				if (!Mesh || !Mesh->FindMorphTarget(Target)) continue;
+				const float Weight = Part->GetMorphTarget(Target);
+				float& Original = OriginalMorphs.FindOrAdd(Target);
+				if (FMath::Abs(Weight) > FMath::Abs(Original)) Original = Weight;
+			}
+		}
+	}
+	if (!Parts.Face) return;
+	for (const auto* Material : Parts.Face->GetMaterials())
+	{
+		if (!Material) continue;
+		for (const auto& Color : CreatorColors)
+		{
+			FLinearColor Value;
+			if (!OriginalColors.Contains(Color.Field) && Material->GetVectorParameterValue(FMaterialParameterInfo(Color.Parameter), Value))
+				OriginalColors.Add(Color.Field, Value);
+		}
+		for (const FScalebornShapeControl& Shape : FScalebornAppearance::ShapeControls())
+		{
+			float Value = 0.f;
+			if (!Shape.MaterialScalar.IsNone() && !OriginalDetails.Contains(Shape.Key)
+				&& Material->GetScalarParameterValue(FMaterialParameterInfo(Shape.MaterialScalar), Value))
+				OriginalDetails.Add(Shape.Key, Value);
+		}
+	}
+}
+
+TOptional<FVector2f> UScalebornOutfitComponent::GetShapeRange(const FScalebornShapeControl& Shape) const
+{
+	if (OriginalDetails.Contains(Shape.Key)) return FVector2f(0.f, 1.f);
+	const bool bNegative = OriginalMorphs.Contains(Shape.Negative);
+	const bool bPositive = OriginalMorphs.Contains(Shape.Positive);
+	if (!bNegative && !bPositive) return {};
+	return FVector2f(bNegative ? -1.f : 0.f, bPositive ? 1.f : 0.f);
+}
+
+float UScalebornOutfitComponent::GetOriginalShape(const FScalebornShapeControl& Shape) const
+{
+	if (const float* Detail = OriginalDetails.Find(Shape.Key)) return *Detail;
+	return OriginalMorphs.FindRef(Shape.Positive) - OriginalMorphs.FindRef(Shape.Negative);
+}
+
+FVector2f UScalebornOutfitComponent::GetWeaponCarryClearance() const
+{
+	// Centimeters of outward movement sampled around the hip and back of Scarlett's reference meshes.
+	const struct { FName Shape; FVector2f HipAndBack; } Carry[] = {
+		{TEXT("Weight"), {5.f, 4.8f}}, {TEXT("Hips"), {3.f, .9f}}, {TEXT("Waist"), {.5f, 1.1f}},
+		{TEXT("Athletic"), {.7f, 1.f}}, {TEXT("Arms"), {.3f, .1f}}, {TEXT("Legs"), {.25f, 0.f}},
+		{TEXT("Seat"), {1.f, .15f}}
+	};
+	FVector2f Clearance = FVector2f::ZeroVector;
+	for (const auto& Anchor : Carry)
+	{
+		if (const auto Value = Appearance.GetShape(Anchor.Shape))
+			Clearance += Anchor.HipAndBack * FMath::Max(0.f, *Value);
+	}
+	return Clearance;
+}
+
+void UScalebornOutfitComponent::PaintCreator(const FScalebornAppearanceParts& Parts,
+	const FScalebornAppearance& Choices, const FScalebornAppearance* Previous) const
+{
+	const auto Controls = FScalebornAppearance::ShapeControls();
+	for (auto* Part : Parts.ShapeMeshes())
+	{
+		const auto* Mesh = Part ? Part->GetSkeletalMeshAsset() : nullptr;
+		if (!Mesh) continue;
+		bool bMorphChanged = false;
+		for (const FScalebornShapeControl& Shape : Controls)
+		{
+			const auto Value = Choices.GetShape(Shape.Key);
+			if (Previous && Previous->GetShape(Shape.Key) == Value) continue;
+			for (const FName Target : {Shape.Negative, Shape.Positive})
+			{
+				if (Target.IsNone() || !Mesh->FindMorphTarget(Target)) continue;
+				const float Sign = Target == Shape.Negative ? -1.f : 1.f;
+				const float Weight = Value ? FMath::Max(0.f, Sign * *Value) : OriginalMorphs.FindRef(Target);
+				if (FMath::IsNearlyEqual(Weight, Part->GetMorphTarget(Target))) continue;
+				Part->SetMorphTarget(Target, Weight);
+				bMorphChanged = true;
+			}
+		}
+		if (bMorphChanged)
+		{
+			Part->UpdateFollowerComponent();
+			Part->MarkRenderDynamicDataDirty();
+		}
+		for (int32 Slot = 0; Slot < Part->GetNumMaterials(); ++Slot)
+		{
+			const auto* Material = Part->GetMaterial(Slot);
+			if (!Material) continue;
+			for (const auto& Color : CreatorColors)
+			{
+				if (Color.Field != EField::SkinColor && Part != Parts.Face) continue;
+				const auto* Original = OriginalColors.Find(Color.Field);
+				FLinearColor Current;
+				if (!Original || !Material->GetVectorParameterValue(FMaterialParameterInfo(Color.Parameter), Current)) continue;
+				const bool bCustom = Choices.Get(Color.Field) != 0 || Choices.HasCustomColor(Color.Field);
+				FLinearColor Desired = bCustom ? Choices.Swatch(Color.Field) : *Original;
+				Desired.A = Current.A;
+				if (Current.Equals(Desired)) continue;
+				if (auto* MID = EditableMaterial(*Part, Slot, true)) MID->SetVectorParameterValue(Color.Parameter, Desired);
+			}
+			if (Part != Parts.Face) continue;
+			for (const FScalebornShapeControl& Shape : Controls)
+			{
+				const auto* Original = OriginalDetails.Find(Shape.Key);
+				float Current = 0.f;
+				if (!Original || !Material->GetScalarParameterValue(FMaterialParameterInfo(Shape.MaterialScalar), Current)) continue;
+				const float Desired = Choices.GetShape(Shape.Key).Get(*Original);
+				if (FMath::IsNearlyEqual(Current, Desired)) continue;
+				if (auto* MID = EditableMaterial(*Part, Slot, true)) MID->SetScalarParameterValue(Shape.MaterialScalar, Desired);
+			}
+		}
+	}
+}
+
 void UScalebornOutfitComponent::PaintAppearance(const FScalebornAppearanceParts& Parts, const UScalebornRiderLook& Look,
 	const FScalebornAppearance& Choices, const FScalebornAppearance* Previous) const
 {
-	const bool bRanger = Choices.Get(EField::Outfit) != 0;
+	const bool bWarrior = Choices.Get(EField::Outfit) == 0;
+	const bool bImported = Choices.UsesImportedOutfit();
+	const auto ResetOutfitMaterials = [&]
+	{
+		if (bImported) Parts.Torso->EmptyOverrideMaterials();
+		else RestoreMaterials(*Parts.Torso, BaseTorsoMaterials, bWarrior ? 0 : 1);
+	};
 	if (!Previous || !Previous->HasSameMeshes(Choices))
 	{
 		ReplaceMesh(*Parts.Torso, Look.GetMesh(UScalebornRiderLook::Torso));
 		ReplaceMesh(*Parts.Hair, Look.GetMesh(UScalebornRiderLook::Hair));
 		ReplaceMesh(*Parts.Cape, Look.GetMesh(UScalebornRiderLook::Cape));
-		Parts.Shoulders->SetVisibility(!bRanger);
-		RestoreMaterials(*Parts.Torso, BaseTorsoMaterials, bRanger ? 1 : 0);
+		USkeletalMesh* HeadwearMesh = Look.GetMesh(UScalebornRiderLook::Headwear);
+		ReplaceMesh(*Parts.Headwear, HeadwearMesh);
+		Parts.Headwear->EmptyOverrideMaterials();
+		Parts.Headwear->SetVisibility(HeadwearMesh != nullptr);
+		Parts.Hair->SetVisibility(!Choices.HeadwearCoversHair());
+		Parts.Shoulders->SetVisibility(bWarrior);
+		Parts.Cape->SetVisibility(!(Look.GetMesh(UScalebornRiderLook::Torso) && Look.GetMesh(UScalebornRiderLook::Torso)->GetFName()==TEXT("SK_Fitted")));
+		if (Parts.Boots) Parts.Boots->SetVisibility(!Choices.OutfitReplacesBoots());
+		if (Parts.Legs) Parts.Legs->SetVisibility(!Choices.OutfitReplacesBoots());
+		if (Parts.Belt) Parts.Belt->SetVisibility(!bImported);
+		if (Parts.Hands) Parts.Hands->SetVisibility(!Choices.OutfitReplacesHands());
+		ResetOutfitMaterials();
 		RestoreMaterials(*Parts.Hair, BaseHairMaterials, 0);
 		Parts.Cape->EmptyOverrideMaterials();
 		Previous = nullptr;
@@ -226,16 +407,23 @@ void UScalebornOutfitComponent::PaintAppearance(const FScalebornAppearanceParts&
 	if (HasDye(Choices, EField::OutfitDye))
 	{
 		const FLinearColor Color = Choices.Swatch(EField::OutfitDye);
-		if (auto* Dye = GetDye(*Parts.Torso, 0, TEXT("ClothColourA"), bHadOutfitDye))
+		const int32 DyeSlots = bImported ? Parts.Torso->GetNumMaterials() : 1;
+		for (int32 Slot = 0; Slot < DyeSlots; ++Slot)
 		{
-			Dye->SetVectorParameterValue(TEXT("ClothColourA"), Color);
-			Dye->SetVectorParameterValue(TEXT("ClothColourB"), Color * .65f);
-			Dye->SetVectorParameterValue(TEXT("ClothColourC"), Color * .42f);
+			if (auto* Dye = GetDye(*Parts.Torso, Slot, TEXT("ClothColourA"), bHadOutfitDye))
+			{
+				Dye->SetVectorParameterValue(TEXT("ClothColourA"), Color);
+				if (!bImported)
+				{
+					Dye->SetVectorParameterValue(TEXT("ClothColourB"), Color * .65f);
+					Dye->SetVectorParameterValue(TEXT("ClothColourC"), Color * .42f);
+				}
+			}
 		}
 	}
 	else if (bHadOutfitDye)
 	{
-		RestoreMaterials(*Parts.Torso, BaseTorsoMaterials, bRanger ? 1 : 0);
+		ResetOutfitMaterials();
 	}
 
 	const bool bHadHairDye = Previous && HasDye(*Previous, EField::HairColor);
@@ -266,6 +454,84 @@ void UScalebornOutfitComponent::PaintAppearance(const FScalebornAppearanceParts&
 	{
 		Parts.Cape->EmptyOverrideMaterials();
 	}
+	PaintCreator(Parts, Choices, Previous);
+}
+
+void UScalebornOutfitComponent::RefreshPonchoPoseDriver()
+{
+	const auto* Character = Cast<ACharacter>(GetOwner());
+	auto* Driver = Character ? Character->GetMesh() : nullptr;
+	if (!Driver) return;
+
+	const USkeletalMesh* Garment = Torso ? Torso->GetSkeletalMeshAsset() : nullptr;
+	const bool bPoncho = Garment && Garment->FindMorphTarget(TEXT("Poncho_Forearm_L"));
+	if (bPoncho && !PonchoPoseHandle.IsValid())
+	{
+		PonchoPoseHandle = Driver->RegisterOnBoneTransformsFinalizedDelegate(
+			FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &UScalebornOutfitComponent::FitPonchoToPose));
+	}
+	else if (!bPoncho && PonchoPoseHandle.IsValid())
+	{
+		Driver->UnregisterOnBoneTransformsFinalizedDelegate(PonchoPoseHandle);
+		PonchoPoseHandle.Reset();
+	}
+	if (bPoncho) FitPonchoToPose();
+}
+
+void UScalebornOutfitComponent::FitPonchoToPose()
+{
+	const auto* Character = Cast<ACharacter>(GetOwner());
+	const auto* Driver = Character ? Character->GetMesh() : nullptr;
+	if (!Torso || !Driver || Torso->LeaderPoseComponent.Get() != Driver) return;
+
+	const auto Bone = [Driver](FName Name) { return Driver->GetSocketTransform(Name, RTS_Component).GetLocation(); };
+	const FVector Chest = Bone(TEXT("spine_05"));
+	const FVector Up = (Chest - Bone(TEXT("spine_03"))).GetSafeNormal();
+	const FVector ShoulderLine = Bone(TEXT("upperarm_r")) - Bone(TEXT("upperarm_l"));
+	const double ShoulderWidth = ShoulderLine.Length();
+	if (ShoulderWidth < UE_KINDA_SMALL_NUMBER) return;
+	const FVector Forward = FVector::CrossProduct(ShoulderLine, Up).GetSafeNormal();
+	const FVector Right = FVector::CrossProduct(Up, Forward);
+
+	// Measure the forearm near the elbow in chest space. Arms at the sides or
+	// extended above the garment leave the hanging cloth in its resting shape.
+	const auto Reach = [&](FName Elbow, FName Wrist)
+	{
+		const FVector Arm = (FMath::Lerp(Bone(Elbow), Bone(Wrist), .27) - Chest) / ShoulderWidth;
+		const double Ahead = FVector::DotProduct(Arm, Forward);
+		const double Across = FMath::Abs(FVector::DotProduct(Arm, Right));
+		const double Height = FVector::DotProduct(Arm, Up);
+		return static_cast<float>(FMath::SmoothStep(.31, .74, Ahead)
+			* (1. - FMath::SmoothStep(.64, 1.03, Across))
+			* (1. - FMath::SmoothStep(-.20, .35, Height)));
+	};
+	const FName LeftTarget(TEXT("Poncho_Forearm_L"));
+	const FName RightTarget(TEXT("Poncho_Forearm_R"));
+	const float Left = Reach(TEXT("lowerarm_l"), TEXT("hand_l"));
+	const float RightWeight = Reach(TEXT("lowerarm_r"), TEXT("hand_r"));
+	if (FMath::IsNearlyEqual(Left, Torso->GetMorphTarget(LeftTarget), .002f)
+		&& FMath::IsNearlyEqual(RightWeight, Torso->GetMorphTarget(RightTarget), .002f)) return;
+	Torso->SetMorphTarget(LeftTarget, Left);
+	Torso->SetMorphTarget(RightTarget, RightWeight);
+	Torso->UpdateFollowerComponent();
+}
+
+bool UScalebornOutfitComponent::WearRecoveredPiece(bool bHeadwear, int32 Choice)
+{
+	if (!CanCustomizeAppearance()) return false;
+	auto Choices = Appearance;
+	Choices.Choices[static_cast<int32>(bHeadwear ? EScalebornAppearanceField::Headwear : EScalebornAppearanceField::Outfit)] = Choice;
+	auto* Look = NewObject<UScalebornRiderLook>(this);
+	PendingRecoveredLook = Look;
+	BuildAppearance(*Look, Choices, [Weak = TWeakObjectPtr<UScalebornOutfitComponent>(this), Look, Choices](bool bReady)
+	{
+		if (auto* Self = Weak.Get(); Self && Self->PendingRecoveredLook == Look)
+		{
+			if (bReady) Self->CommitAppearance(*Look, Choices);
+			Self->PendingRecoveredLook = nullptr;
+		}
+	});
+	return true;
 }
 
 bool UScalebornOutfitComponent::CommitAppearance(UScalebornRiderLook& Look, const FScalebornAppearance& Choices)
@@ -273,14 +539,23 @@ bool UScalebornOutfitComponent::CommitAppearance(UScalebornRiderLook& Look, cons
 	if (!CanCustomizeAppearance() || !Look.IsReady()) return false;
 	RestoringLook = nullptr;
 	PaintAppearance(GetAppearanceParts(), Look, Choices);
+	RefreshPonchoPoseDriver();
 	AppliedLook = &Look;
 	Appearance = Choices;
+	if (auto* Actions = GetOwner()->FindComponentByClass<UScalebornRiderActionComponent>())
+		Actions->RefreshWearableWeaponFit();
 	Appearance.Save();
 	return true;
 }
 
 void UScalebornOutfitComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (PonchoPoseHandle.IsValid())
+	{
+		if (const auto* Character = Cast<ACharacter>(GetOwner()); Character && Character->GetMesh())
+			Character->GetMesh()->UnregisterOnBoneTransformsFinalizedDelegate(PonchoPoseHandle);
+		PonchoPoseHandle.Reset();
+	}
 	if (OutfitActor)
 	{
 		OutfitActor->Destroy();

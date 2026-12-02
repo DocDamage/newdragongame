@@ -1,0 +1,220 @@
+{
+  "world_span_cm": [
+    1271896.8199999998,
+    1271896.8199999998
+  ],
+  "regions_baseline": [
+    {
+      "id": "PirateBeach",
+      "label": "Pirate Beach",
+      "original_unreal_xy_cm": [
+        0,
+        0
+      ],
+      "new_unreal_xy_cm": [
+        138472,
+        -71661
+      ],
+      "delta_unreal_xy_cm": [
+        138472,
+        -71661
+      ],
+      "rotation_deg": 0,
+      "scale": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "DragonCave",
+      "label": "Dragon Cave",
+      "original_unreal_xy_cm": [
+        148327,
+        14456
+      ],
+      "new_unreal_xy_cm": [
+        195215,
+        74397
+      ],
+      "delta_unreal_xy_cm": [
+        46888,
+        59941
+      ],
+      "rotation_deg": 0,
+      "scale": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "VolcanoLand",
+      "label": "Volcano Land",
+      "original_unreal_xy_cm": [
+        266539,
+        5658
+      ],
+      "new_unreal_xy_cm": [
+        373280,
+        99835
+      ],
+      "delta_unreal_xy_cm": [
+        106741,
+        94177
+      ],
+      "rotation_deg": 0,
+      "scale": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "PostApocalypticDesert",
+      "label": "Ashen Wastes",
+      "original_unreal_xy_cm": [
+        -86682,
+        9367
+      ],
+      "new_unreal_xy_cm": [
+        68025,
+        290619
+      ],
+      "delta_unreal_xy_cm": [
+        154707,
+        281252
+      ],
+      "rotation_deg": 0,
+      "scale": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "MedievalKingdom",
+      "label": "Medieval Kingdom",
+      "original_unreal_xy_cm": [
+        -69698,
+        -49343
+      ],
+      "new_unreal_xy_cm": [
+        -20153,
+        -401824
+      ],
+      "delta_unreal_xy_cm": [
+        49545,
+        -352481
+      ],
+      "rotation_deg": 0,
+      "scale": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "NativeAmericanVillage",
+      "label": "Plains Village",
+      "original_unreal_xy_cm": [
+        16303,
+        -108573
+      ],
+      "new_unreal_xy_cm": [
+        207934,
+        -218139
+      ],
+      "delta_unreal_xy_cm": [
+        191631,
+        -109566
+      ],
+      "rotation_deg": 0,
+      "scale": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "SoutheastCoast",
+      "label": "Southeast Coast",
+      "original_unreal_xy_cm": [
+        -172000,
+        192000
+      ],
+      "new_unreal_xy_cm": [
+        -184213,
+        310992
+      ],
+      "delta_unreal_xy_cm": [
+        -12213,
+        118992
+      ],
+      "rotation_deg": 0,
+      "scale": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "NortheastReach",
+      "label": "Northeast Reach",
+      "original_unreal_xy_cm": [
+        245316,
+        234085
+      ],
+      "new_unreal_xy_cm": [
+        550149,
+        417684
+      ],
+      "delta_unreal_xy_cm": [
+        304834,
+        183599
+      ],
+      "rotation_deg": 0,
+      "scale": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "NorthwestIsland",
+      "label": "Northwest Island",
+      "original_unreal_xy_cm": [
+        436875,
+        -332610
+      ],
+      "new_unreal_xy_cm": [
+        436875,
+        -332610
+      ],
+      "delta_unreal_xy_cm": [
+        0,
+        0
+      ],
+      "rotation_deg": 0,
+      "scale": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "SouthwestIsland",
+      "label": "Southwest Island",
+      "original_unreal_xy_cm": [
+        -110040,
+        -485238
+      ],
+      "new_unreal_xy_cm": [
+        -110040,
+        -485238
+      ],
+      "delta_unreal_xy_cm": [
+        0,
+        0
+      ],
+      "rotation_deg": 0,
+      "scale": [
+        1,
+        1
+      ]
+    }
+  ],
+  "pieces": [],
+  "annotations": []
+}

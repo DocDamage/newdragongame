@@ -7,6 +7,7 @@
 #include "ScalebornReferenceCoast.h"
 #include "ScalebornSiegeSites.h"
 #include "ScalebornSnow.h"
+#include "ScalebornWarCamp.h"
 #include "ScalebornWorldLayout.h"
 
 #include "Algo/AllOf.h"
@@ -162,6 +163,12 @@ void AScalebornFabRegions::GetLayoutMapBounds(FVector2D& WorldMin, FVector2D& Wo
 
 void AScalebornFabRegions::UpdateStreaming()
 {
+	if (auto* Sun = CoastSun.Get())
+	{
+		const double Angle = (ScalebornCamps::DayHour(*GetWorld()) - 6.) * UE_PI / 12.;
+		const FVector Direction(FMath::Cos(Angle), 0, -FMath::Sin(Angle));
+		Sun->SetActorRotation(FRotator(0, SunriseYaw, 0).RotateVector(Direction).Rotation());
+	}
 	const auto Near = [](const FVector& Position, const FVector& Center, double Radius)
 	{
 		return FVector::DistSquared2D(Position, Center) < FMath::Square(Radius);
@@ -195,6 +202,11 @@ void AScalebornFabRegions::UpdateStreaming()
 		{
 			return !Stream.IsValid() || Stream->GetLevelStreamingState() == ELevelStreamingState::Removed;
 		});
+		// These roads are on the persistent reference terrain. Their patrols can arrive
+		// as the castle, harbor, and volcanic scenery stream in behind them.
+		if (bNearby && !bWasRequested && (Region.Name == TEXT("MedievalKingdom") ||
+			Region.Name == TEXT("SoutheastCoast") || Region.Name == TEXT("VolcanoLand")))
+			Region.RoadCamp = ScalebornExpedition::PlaceRoadCamp(*GetWorld(), Region.Name);
 		if (bNearby && Region.Streams.IsEmpty())
 		{
 			for (const TSoftObjectPtr<UWorld>& Asset : Region.Maps)
@@ -217,6 +229,8 @@ void AScalebornFabRegions::UpdateStreaming()
 		else if (!bNearby && bWasRequested)
 		{
 			Region.bSitesPlaced = false;
+			if (auto* Camp = Region.RoadCamp.Get()) Camp->Destroy();
+			Region.RoadCamp.Reset();
 			if (AActor* Environment = Region.Environment.Get())
 			{
 				Environment->Destroy();
@@ -317,6 +331,8 @@ void AScalebornFabRegions::PrepareRegionLevels()
 			PreparedLevels.Add(Loaded);
 			if (bVolcano)
 			{
+				if (const auto* Coast = GetWorld()->GetSubsystem<UScalebornReferenceCoast>())
+					Coast->DisableReplacedSurfaceCollision(*Loaded);
 				if (Loaded->bAlreadyMovedActors)
 					PlaceVolcanoTerrain(*Loaded, RegionOffset);
 				else
@@ -439,6 +455,10 @@ void AScalebornFabRegions::AddBeachEffects()
 		{
 			for (TActorIterator<ADirectionalLight> Sun(GetWorld()); Sun; ++Sun)
 			{
+				if (Sun->GetLevel() != GetWorld()->PersistentLevel) continue;
+				CoastSun = *Sun;
+				SunriseYaw = Sun->GetActorRotation().Yaw;
+				Sun->GetRootComponent()->SetMobility(EComponentMobility::Movable);
 				for (TFieldIterator<FObjectProperty> Field(SkyClass); Field; ++Field)
 				{
 					const FString Name = Field->GetName().Replace(TEXT("_"), TEXT("")).Replace(TEXT(" "), TEXT(""));

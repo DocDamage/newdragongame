@@ -1,4 +1,6 @@
 #include "ScalebornExpedition.h"
+#include "ScalebornWarCamp.h"
+#include "ScalebornArchiveArchitecture.h"
 
 #include "Components/CapsuleComponent.h"
 #include "Components/BoxComponent.h"
@@ -167,13 +169,29 @@ namespace
 		return nullptr;
 	}
 
-	void GroundLandmark(AScalebornExpeditionSite& Site, const TCHAR* Name, FVector Feet, double Yaw, double Width)
+	void GroundLandmark(AScalebornExpeditionSite& Site, FName Region, const TCHAR* Name, FVector Feet, double Yaw, double Width)
 	{
 		const FString Path = FString::Printf(TEXT("/Game/Scaleborn/World/ArchiveArchitecture/%s/SM_%s"), Name, Name);
 		const auto* Mesh = ExpeditionAsset(*Path);
 		if (!Mesh) return;
 		const FVector Size = Mesh->GetBoundingBox().GetSize();
 		const double Scale = Width / FMath::Max(1.0, FMath::Max(Size.X, Size.Y));
+		const FTransform Transform = Site.GetActorTransform();
+		const FQuat Facing = Transform.GetRotation() * FRotator(0,Yaw,0).Quaternion();
+		const bool bForge = FCString::Strcmp(Name,TEXT("Blacksmith_Forge")) == 0;
+		const bool bCourtyard = FCString::Strcmp(Name,TEXT("Ruined_Stone_Courtyard")) == 0;
+		const double SearchRadius = bCourtyard ? 5400. : (Region == TEXT("SouthwestIsland") ? 3000. : 1080.);
+		FVector At;
+		double Rise = 0.;
+		if (ScalebornArchiveArchitecture::FindLot(*Site.GetWorld(), Region, Transform.TransformPosition(Feet),
+			Facing, Size*Scale, Site.GetActorLocation(), 100., SearchRadius, At, Rise))
+		{
+			// A smith's service prompt and light are anchored to this actor. Move them
+			// with the workbench before attaching its mesh and masonry footing.
+			if (bForge) Site.SetActorLocation(At + FVector(0,0,Rise));
+			const FVector Top = ScalebornArchiveArchitecture::SeatOnGrade(Site,At,Facing,Size*Scale,Rise);
+			Feet = Site.GetActorTransform().InverseTransformPosition(Top);
+		}
 		GroundMesh(Site, *Path, Feet, Yaw, FVector(Scale));
 	}
 
@@ -229,6 +247,7 @@ namespace
 		if (!FindExpeditionGround(World, Region, Center + FVector(Village.Offset, 0), 510.0, Ground, 18000.0))
 		{
 			UE_LOG(LogTemp, Warning, TEXT("Scaleborn settlement placement failed for %s"), Village.Name);
+			ScalebornCamps::Place(World, Level, Id, Center + FVector(Village.Offset,0), FRotator(0,Village.Yaw,0).Vector());
 			return;
 		}
 		const FRotator Facing(0, Village.Yaw, 0);
@@ -238,6 +257,9 @@ namespace
 			bAbandoned ? ESite::Abandoned : ESite::Resident, Contact);
 		if (!Plaza) return;
 
+		const TCHAR* Landmark = nullptr;
+		FVector LandmarkLot = FVector::ZeroVector;
+		double LandmarkYaw = 0., LandmarkWidth = 0.;
 		const auto Plots = HousePlots(Village.Layout);
 		for (int32 Index = 0; Index < Plots.Num(); ++Index)
 		{
@@ -248,15 +270,25 @@ namespace
 			const double Scale = 0.77 + (Index % 3) * .09;
 			const double Yaw = (Ground - Lot).Rotation().Yaw + (Village.Layout == EVillageLayout::Terrace ? 28. : 0.);
 			const FVector Local = Plaza->GetTransform().InverseTransformPosition(Lot);
-			if (Village.Kit == EVillageKit::Castle && Index == 0)
-				GroundLandmark(*Plaza, Id == TEXT("KeepMarket") ? TEXT("Medieval_Tavern_Blue") : TEXT("Desert_Arch_Ruins_A"), Local, Yaw - Village.Yaw, 680);
-			else if (Id == TEXT("Whitevein") && Index == 0)
-				GroundLandmark(*Plaza, TEXT("Mine_Construction_Site"), Local, Yaw - Village.Yaw, 780);
-			else if (Id == TEXT("LastAsh") && Index == 0)
-				GroundLandmark(*Plaza, TEXT("Ruined_Stone_Courtyard"), Local, Yaw - Village.Yaw, 810);
+			if (Index == 0)
+			{
+				if (Village.Kit == EVillageKit::Castle)
+				{
+					Landmark = Id == TEXT("KeepMarket") ? TEXT("Medieval_Tavern_Blue") : TEXT("Desert_Arch_Ruins_A");
+					LandmarkWidth = 680.;
+				}
+				else if (Id == TEXT("Whitevein")) { Landmark = TEXT("Mine_Construction_Site"); LandmarkWidth = 780.; }
+				else if (Id == TEXT("LastAsh")) { Landmark = TEXT("Ruined_Stone_Courtyard"); LandmarkWidth = 810.; }
+			}
+			if (Landmark && Index == 0)
+			{
+				LandmarkLot = Local;
+				LandmarkYaw = Yaw - Village.Yaw;
+			}
 			else
 				GroundMesh(*Plaza, VillageHouse(Village, Index + static_cast<int32>(Village.Layout)), Local, Yaw - Village.Yaw, FVector(Scale));
-			if (Village.Kit == EVillageKit::Demonic)
+			// The abandoned courtyard is an open ruin. The modular roof belongs to the village houses.
+			if (Village.Kit == EVillageKit::Demonic && !(Id == TEXT("LastAsh") && Index == 0))
 			{
 				const TCHAR* Roof = bAbandoned
 					? TEXT("/Game/Demonic_Village/Meshes/ModularKit/Buidling/SM_RoofDamaged01")
@@ -281,6 +313,8 @@ namespace
 						Plaza->GetTransform().InverseTransformPosition(FenceGround), 90, FVector(1.35));
 			}
 		}
+		// The lot search needs the neighboring houses and fences in the collision scene.
+		if (Landmark) GroundLandmark(*Plaza, Region, Landmark, LandmarkLot, LandmarkYaw, LandmarkWidth);
 		if (!bAbandoned)
 		{
 			if (auto* NPC = SpawnExpeditionResident(World, Level, Id, Region, Ground + Facing.RotateVector(FVector(0,-99,0)),
@@ -291,7 +325,7 @@ namespace
 				if (auto* Service = AScalebornExpeditionSite::Place(World, Level, ServiceAt, Facing, Id, ESite::Service, ServiceLabel(Village.Service)))
 				{
 					if (Village.Service == EVillageService::Smith)
-						GroundLandmark(*Service, TEXT("Blacksmith_Forge"), {-180,80,0}, 90, 330);
+						GroundLandmark(*Service, Region, TEXT("Blacksmith_Forge"), {-180,80,0}, 90, 330);
 					else if (Village.Service == EVillageService::Supply)
 						GroundMesh(*Service, TEXT("/Game/Viking_Village/Meshes/Props/WoodCrate/SM_WoodCrate_01a"), {-120,80,0}, 22, FVector(.8));
 					else
@@ -321,11 +355,13 @@ namespace
 				}
 			}
 		}
+		FVector RoadDirection = Facing.Vector();
 		if (const auto* Cave = FindCave(Village.Cave))
 		{
 			FVector Entry;
 			if (FindExpeditionGround(World, Region, Ground + FVector(Cave->Offset, 0), 305, Entry, 8200))
 			{
+				RoadDirection = (Entry - Ground).GetSafeNormal2D();
 				const FRotator Mouth((Ground - Entry).GetSafeNormal2D().Rotation());
 				if (auto* Entrance = AScalebornExpeditionSite::Place(World, Level, Entry, Mouth, Cave->Id, ESite::Entrance, Cave->Name))
 				{
@@ -350,6 +386,7 @@ namespace
 			}
 			else UE_LOG(LogTemp, Warning, TEXT("Scaleborn entrance placement failed for %s"), Cave->Name);
 		}
+		ScalebornCamps::Place(World, Level, Id, Ground, RoadDirection);
 		Plaza->PrepareSettlementChange();
 	}
 }
@@ -672,8 +709,26 @@ void AScalebornExpeditionPool::SetPoolExtent(FVector Extent)
 	PoolBounds->SetBoxExtent(Extent);
 }
 
+AScalebornWarCamp* ScalebornExpedition::PlaceRoadCamp(UWorld& World, FName Region)
+{
+	const auto* Coast = World.GetSubsystem<UScalebornReferenceCoast>();
+	const auto* Village = FindVillage(ScalebornCamps::ApproachForRegion(Region));
+	if (!Coast || !Coast->IsInstalled() || !Village) return nullptr;
+	const FVector Center = ScalebornWorldLayout::RegionCenter(Region);
+	FVector Ground;
+	if (!FindExpeditionGround(World, Region, Center + FVector(Village->Offset,0), 510., Ground, 18000.)) return nullptr;
+	FVector Along = FRotator(0,Village->Yaw,0).Vector();
+	FVector Entrance;
+	if (const auto* Cave = FindCave(Village->Cave); Cave &&
+		FindExpeditionGround(World, Region, Ground + FVector(Cave->Offset,0), 305., Entrance, 8200.))
+		Along = (Entrance - Ground).GetSafeNormal2D();
+	return ScalebornCamps::Place(World, *World.PersistentLevel, Village->Id, Ground, Along);
+}
+
 void ScalebornExpedition::PlaceRegion(UWorld& World, ULevel& Level, FName Region)
 {
+	if (Region == TEXT("DragonCave"))
+		ScalebornCamps::Place(World, Level, Region, ScalebornWorldLayout::RegionCenter(Region), FVector::ForwardVector);
 	for (const FVillage& Village : Villages::All)
 		if (Region == Village.Region) CreateVillage(World, Level, Village);
 }
@@ -686,6 +741,7 @@ void ScalebornExpedition::RefreshSettlementChanges(const AScalebornPlayerControl
 
 void ScalebornExpedition::AppendMapMarkers(const AScalebornPlayerController& Player, TArray<FScalebornMapMarker>& Markers)
 {
+	ScalebornCamps::AppendMarkers(Player, Markers);
 	for (const FVillage& Village : Villages::All)
 		if (const auto Location = Player.GetExpeditionDiscovery(Village.Id); Location.IsSet())
 			Markers.Add({EScalebornMapMarkerKind::Settlement, Village.Name, *Location});
@@ -716,6 +772,7 @@ FString ScalebornExpedition::Journal(const AScalebornPlayerController& Player)
 			? TEXT("\n\nThe Smugglers' Ledger  Active\nBring the marked page to Mara at Tidemark.")
 			: TEXT("\n\nThe Smugglers' Ledger  Active\nShow the ledger to Anwen at Keelwick.");
 	}
+	ScalebornCamps::AppendJournal(Player, Journal);
 	return Journal;
 }
 
@@ -723,6 +780,9 @@ FString AScalebornExpeditionSite::GetUsePrompt() const
 {
 	switch (Kind)
 	{
+	case ESite::CampRack:
+		if (const auto* Camp = Cast<AScalebornWarCamp>(GetOwner())) return Camp->LootPrompt(Step);
+		return {};
 	case ESite::Service:
 		if (const auto* World = GetWorld(); World && HasSpringInn(SiteId, Cast<AScalebornPlayerController>(World->GetFirstPlayerController())))
 			return TEXT("E / Y  Rest at the spring inn");
@@ -833,6 +893,11 @@ bool AScalebornExpeditionSite::Use(ACharacter& Rider)
 {
 	auto* Player = Cast<AScalebornPlayerController>(Rider.GetController());
 	if (!Player || Player->IsControllingDragon() || !Rider.GetCharacterMovement()->IsMovingOnGround()) return false;
+	if (Kind == ESite::CampRack)
+	{
+		auto* Camp = Cast<AScalebornWarCamp>(GetOwner());
+		return Camp && Camp->Loot(Rider, Step);
+	}
 	const int32 State = Player->GetExpeditionSteps(SiteId);
 	if (Kind == ESite::Service)
 	{

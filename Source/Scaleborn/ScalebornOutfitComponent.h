@@ -15,8 +15,15 @@ struct FScalebornAppearanceParts
 	USkeletalMeshComponent* Hair = nullptr;
 	USkeletalMeshComponent* Shoulders = nullptr;
 	USkeletalMeshComponent* Cape = nullptr;
+	USkeletalMeshComponent* Headwear = nullptr;
+	USkeletalMeshComponent* Boots = nullptr;
+	USkeletalMeshComponent* Belt = nullptr;
+	USkeletalMeshComponent* Hands = nullptr;
+	USkeletalMeshComponent* Face = nullptr;
+	USkeletalMeshComponent* Legs = nullptr;
 
 	bool IsComplete() const;
+	TArray<USkeletalMeshComponent*, TInlineAllocator<8>> ShapeMeshes() const;
 };
 
 /**
@@ -58,12 +65,18 @@ public:
 	AActor* GetOutfitActor() const { return OutfitActor; }
 
 	bool CanCustomizeAppearance() const { return GetAppearanceParts().IsComplete(); }
-	FScalebornAppearanceParts GetAppearanceParts() const { return {Torso, Hair, Shoulders, Cape}; }
+	FScalebornAppearanceParts GetAppearanceParts() const { return {Torso, Hair, Shoulders, Cape, Headwear, Boots, Belt, Hands, Face, Legs}; }
+	TOptional<FVector2f> GetShapeRange(const FScalebornShapeControl& Shape) const;
+	float GetOriginalShape(const FScalebornShapeControl& Shape) const;
+	FVector2f GetWeaponCarryClearance() const;
 	const FScalebornAppearance& GetAppearance() const { return Appearance; }
 	UScalebornRiderLook* GetAppliedLook() const { return AppliedLook; }
 	void BuildAppearance(UScalebornRiderLook& Look, const FScalebornAppearance& Choices, TFunction<void(bool)> OnFinished) const;
 	void PaintAppearance(const FScalebornAppearanceParts& Parts, const UScalebornRiderLook& Look,
 		const FScalebornAppearance& Choices, const FScalebornAppearance* Previous = nullptr) const;
+	bool WearRecoveredPiece(bool bHeadwear, int32 Choice);
+	UPROPERTY(Transient)
+	TObjectPtr<UScalebornRiderLook> PendingRecoveredLook;
 	bool CommitAppearance(UScalebornRiderLook& Look, const FScalebornAppearance& Choices);
 
 protected:
@@ -72,6 +85,11 @@ protected:
 
 private:
 	void InitializeAppearance();
+	void RefreshPonchoPoseDriver();
+	void FitPonchoToPose();
+	void ReadCreatorDefaults(const FScalebornAppearanceParts& Parts);
+	void PaintCreator(const FScalebornAppearanceParts& Parts, const FScalebornAppearance& Choices,
+		const FScalebornAppearance* Previous) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> OutfitActor;
@@ -85,6 +103,18 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMeshComponent> Shoulders;
 	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Headwear;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Boots;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Belt;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Hands;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Face;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Legs;
+	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMesh> BaseTorso;
 	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMesh> BaseHair;
@@ -97,4 +127,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UScalebornRiderLook> AppliedLook;
 	FScalebornAppearance Appearance;
+	TMap<FName, float> OriginalMorphs;
+	TMap<FName, float> OriginalDetails;
+	TMap<EScalebornAppearanceField, FLinearColor> OriginalColors;
+	FDelegateHandle PonchoPoseHandle;
 };

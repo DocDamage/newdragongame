@@ -163,6 +163,8 @@ public:
 					: bCave ? FLinearColor(.63f, .82f, 1.f) : Gold;
 				if (bEntrance)
 					Polygon(Out, MarkLayer, Geometry, At, { {0, -1.45}, {1.1, 0}, {0, 1.45}, {-1.1, 0} }, Radius * 1.25f, 0.f, MarkerColor);
+				else if (Marker.Kind == EScalebornMapMarkerKind::Camp)
+					Polygon(Out, MarkLayer, Geometry, At, {{-1,.8},{0,-1.25},{1,.8}}, Radius, 0.f, Ember);
 				else if (bSettlement)
 					Polygon(Out, MarkLayer, Geometry, At, { {-1,.7}, {-1,-.05}, {0,-1.25}, {1,-.05}, {1,.7} }, Radius, 0.f, Gold);
 				else

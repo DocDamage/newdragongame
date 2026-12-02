@@ -1,4 +1,6 @@
 #include "ScalebornAppearanceMenu.h"
+#include "ScalebornCampGear.h"
+#include "ScalebornPlayerController.h"
 
 #include "Animation/AnimSequence.h"
 #include "Blueprint/WidgetTree.h"
@@ -21,6 +23,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Components/WidgetSwitcher.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/TextureCube.h"
 #include "GameFramework/Character.h"
@@ -33,6 +36,7 @@ namespace
 {
 	using EField = EScalebornAppearanceField;
 	enum EAppearancePage { OptionsPage, ColorPickerPage, SavedLooksPage };
+	enum EAppearanceCategory { WardrobeCategory, FaceCategory, BodyCategory, CategoryCount };
 
 	const FLinearColor Gold(.96f, .77f, .43f);
 	const FLinearColor Ivory(.96f, .94f, .89f);
@@ -115,6 +119,17 @@ void UScalebornAppearanceButton::Activate()
 	if (Action) Action();
 }
 
+void UScalebornAppearanceSlider::Bind(TFunction<void(float)> InAction)
+{
+	Action = MoveTemp(InAction);
+	OnValueChanged.AddDynamic(this, &UScalebornAppearanceSlider::ChangeValue);
+}
+
+void UScalebornAppearanceSlider::ChangeValue(float InValue)
+{
+	if (Action) Action(InValue);
+}
+
 void UScalebornAppearanceMenu::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
@@ -195,11 +210,37 @@ void UScalebornAppearanceMenu::NativeOnInitialized()
 	SettingsColumn->AddChildToVerticalBox(OptionsSwitcher);
 	auto* Options = Tree.ConstructWidget<UVerticalBox>();
 	OptionsSwitcher->AddChild(Options);
+	auto* Categories = Tree.ConstructWidget<UHorizontalBox>();
+	Options->AddChildToVerticalBox(Categories)->SetPadding(FMargin(0.f, 0.f, 0.f, 9.f));
+	CategorySwitcher = Tree.ConstructWidget<UWidgetSwitcher>();
+	Options->AddChildToVerticalBox(CategorySwitcher);
+	UVerticalBox* CategoryFields[CategoryCount]{};
+	const FText CategoryNames[] = {LOCTEXT("WardrobeTab", "Wardrobe"), LOCTEXT("FaceTab", "Face"), LOCTEXT("BodyTab", "Body")};
+	const FName CategoryButtons[] = {TEXT("AppearanceWardrobe"), TEXT("AppearanceFace"), TEXT("AppearanceBody")};
+	for (int32 Category = 0; Category < CategoryCount; ++Category)
+	{
+		auto* Label = Text(Tree, CategoryNames[Category], 15, Category == WardrobeCategory ? Gold : Ivory);
+		CategoryLabels.Add(Label);
+		auto* Tab = Button(Tree, Label, CategoryButtons[Category], [this, Category] { SelectCategory(Category); });
+		auto* TabSlot = Categories->AddChildToHorizontalBox(Tab);
+		TabSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		TabSlot->SetPadding(FMargin(0.f, 0.f, Category + 1 < CategoryCount ? 6.f : 0.f, 0.f));
+
+		auto* Size = Tree.ConstructWidget<USizeBox>();
+		Size->SetHeightOverride(365.f);
+		CategorySwitcher->AddChild(Size);
+		auto* Scroll = Tree.ConstructWidget<UScrollBox>();
+		Scroll->SetScrollWhenFocusChanges(EScrollWhenFocusChanges::AnimatedScroll);
+		Size->SetContent(Scroll);
+		CategoryFields[Category] = Tree.ConstructWidget<UVerticalBox>();
+		Scroll->AddChild(CategoryFields[Category]);
+	}
 	for (int32 Index = 0; Index < FScalebornAppearance::FieldCount; ++Index)
 	{
 		const EField Field = static_cast<EField>(Index);
 		auto* Strip = Frame(Tree, Row, FMargin(12.f, 7.f, 7.f, 7.f));
-		Options->AddChildToVerticalBox(Strip)->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
+		CategoryFields[Field >= EField::SkinColor ? FaceCategory : WardrobeCategory]
+			->AddChildToVerticalBox(Strip)->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
 		auto* Line = Tree.ConstructWidget<UHorizontalBox>();
 		Strip->SetContent(Line);
 		auto* Heading = Tree.ConstructWidget<USizeBox>();
@@ -256,6 +297,7 @@ void UScalebornAppearanceMenu::NativeOnInitialized()
 			CustomColorButtons.Add(nullptr);
 		}
 	}
+	BuildShapeControls(*CategoryFields[FaceCategory], *CategoryFields[BodyCategory]);
 
 	auto* Footer = Tree.ConstructWidget<UHorizontalBox>();
 	AppearanceFooter = Footer;
@@ -270,6 +312,98 @@ void UScalebornAppearanceMenu::NativeOnInitialized()
 	Footer->AddChildToHorizontalBox(ApplyButton);
 	BuildColorPicker();
 	BuildSavedLooks();
+}
+
+void UScalebornAppearanceMenu::SelectCategory(int32 Category)
+{
+	CategorySwitcher->SetActiveWidgetIndex(Category);
+	for (int32 Index = 0; Index < CategoryLabels.Num(); ++Index)
+		CategoryLabels[Index]->SetColorAndOpacity(FSlateColor(Index == Category ? Gold : Ivory));
+	bCloseUp = Category == FaceCategory;
+	ZoomLabel->SetText(bCloseUp ? LOCTEXT("FullBody", "Full body") : LOCTEXT("CloseUp", "Close-up"));
+	UpdateCamera();
+}
+
+void UScalebornAppearanceMenu::BuildShapeControls(UVerticalBox& Face, UVerticalBox& Body)
+{
+	auto& Tree = *WidgetTree;
+	BodyFitNote = Text(Tree, LOCTEXT("BodyFit", "The Warrior outfit follows all body controls. Some other outfits use a fixed fit."), 14, Muted);
+	BodyFitNote->SetAutoWrapText(true);
+	Body.AddChildToVerticalBox(BodyFitNote)->SetPadding(FMargin(4.f, 0.f, 10.f, 9.f));
+	for (const bool bBody : {false, true})
+	{
+		auto& Page = bBody ? Body : Face;
+		auto* Reset = Button(Tree, Text(Tree, bBody ? LOCTEXT("ResetBody", "Reset body sliders")
+			: LOCTEXT("ResetFace", "Reset face sliders"), 14, Ivory),
+			bBody ? TEXT("ResetBodyShape") : TEXT("ResetFaceShape"), [this, bBody]
+		{
+			Draft.ResetShapes(bBody);
+			bSaved = false;
+			RefreshPreview();
+		});
+		Page.AddChildToVerticalBox(Reset)->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
+	}
+	for (const auto& Shape : FScalebornAppearance::ShapeControls())
+	{
+		auto& Page = Shape.bBody ? Body : Face;
+		auto* Strip = Frame(Tree, Row, FMargin(12.f, 8.f));
+		Page.AddChildToVerticalBox(Strip)->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
+		ShapeRows.Add(Strip);
+		auto* Line = Tree.ConstructWidget<UHorizontalBox>();
+		Strip->SetContent(Line);
+		auto* Heading = Tree.ConstructWidget<USizeBox>();
+		Heading->SetWidthOverride(146.f);
+		Heading->SetContent(Text(Tree, Shape.Name, 15, Ivory));
+		Line->AddChildToHorizontalBox(Heading)->SetVerticalAlignment(VAlign_Center);
+		auto* Slider = Tree.ConstructWidget<UScalebornAppearanceSlider>(
+			UScalebornAppearanceSlider::StaticClass(), FName(*(TEXT("CreatorShape") + Shape.Key.ToString())));
+		Slider->SetToolTipText(Shape.Name);
+		Slider->SetStepSize(.05f);
+		Slider->SetSliderBarColor(Muted);
+		Slider->SetSliderHandleColor(Gold);
+		Slider->Bind([this, Key = Shape.Key](float Value)
+		{
+			Draft.SetShape(Key, Value);
+			bSaved = false;
+			RefreshPreview();
+		});
+		auto* SliderSlot = Line->AddChildToHorizontalBox(Slider);
+		SliderSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		SliderSlot->SetVerticalAlignment(VAlign_Center);
+		auto* Percent = Tree.ConstructWidget<USizeBox>();
+		Percent->SetWidthOverride(56.f);
+		auto* Value = Text(Tree, FText::GetEmpty(), 14, Muted);
+		Value->SetJustification(ETextJustify::Right);
+		Percent->SetContent(Value);
+		Line->AddChildToHorizontalBox(Percent)->SetVerticalAlignment(VAlign_Center);
+		ShapeSliders.Add(Slider);
+		ShapeValues.Add(Value);
+	}
+}
+
+void UScalebornAppearanceMenu::RefreshShapeControls()
+{
+	const auto* Source = Outfit.Get();
+	if (!Source) return;
+	const auto* Torso = PreviewParts.Torso ? PreviewParts.Torso->GetSkeletalMeshAsset() : nullptr;
+	BodyFitNote->SetVisibility(Torso && !Torso->FindMorphTarget(TEXT("Body_WeightPos"))
+		? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	FNumberFormattingOptions WholePercent;
+	WholePercent.SetMaximumFractionalDigits(0);
+	const auto Shapes = FScalebornAppearance::ShapeControls();
+	for (int32 Index = 0; Index < Shapes.Num(); ++Index)
+	{
+		const auto& Shape = Shapes[Index];
+		const auto Range = Source->GetShapeRange(Shape);
+		ShapeRows[Index]->SetVisibility(Range ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		if (!Range) continue;
+		auto* Slider = ShapeSliders[Index].Get();
+		Slider->SetMinValue(Range->X);
+		Slider->SetMaxValue(Range->Y);
+		const float Value = FMath::Clamp(Draft.GetShape(Shape.Key).Get(Source->GetOriginalShape(Shape)), Range->X, Range->Y);
+		Slider->SetValue(Value);
+		ShapeValues[Index]->SetText(FText::AsPercent(Value, &WholePercent));
+	}
 }
 
 void UScalebornAppearanceMenu::BuildColorPicker()
@@ -661,8 +795,14 @@ void UScalebornAppearanceMenu::CreatePreview(UScalebornOutfitComponent& Source)
 		if (Part == Original.Torso) PreviewParts.Torso = Clone;
 		else if (Part == Original.Hair) PreviewParts.Hair = Clone;
 		else if (Part == Original.Shoulders) PreviewParts.Shoulders = Clone;
+		else if (Part == Original.Boots) PreviewParts.Boots = Clone;
+		else if (Part == Original.Belt) PreviewParts.Belt = Clone;
+		else if (Part == Original.Hands) PreviewParts.Hands = Clone;
+		else if (Part == Original.Face) PreviewParts.Face = Clone;
+		else if (Part == Original.Legs) PreviewParts.Legs = Clone;
 	}
 	PreviewParts.Cape = ClonePart(*Original.Cape, true);
+	PreviewParts.Headwear = ClonePart(*Original.Headwear, false);
 	Portrait = NewObject<UTextureRenderTarget2D>(this);
 	Portrait->RenderTargetFormat = RTF_RGBA8_SRGB;
 	Portrait->ClearColor = FLinearColor::Black;
@@ -721,7 +861,19 @@ void UScalebornAppearanceMenu::NativeTick(const FGeometry& Geometry, float Delta
 
 void UScalebornAppearanceMenu::Change(EScalebornAppearanceField Field, int32 Direction)
 {
-	Draft.Step(Field, Direction);
+	const auto* Player = GetOwningPlayer<AScalebornPlayerController>();
+	do
+	{
+		Draft.Step(Field, Direction);
+		if (Field != EField::Outfit && Field != EField::Headwear) break;
+		const FName Kind = Field==EField::Outfit ? FName(TEXT("Outfit")) : FName(TEXT("Headwear"));
+		const int32 Index = Draft.Get(Field);
+		const auto* Gear = ScalebornCampGear::All().FindByPredicate([Kind,Index](const FCampGear& G)
+		{
+			return Kind==G.Loadout && G.AppearanceIndex==Index && FCString::Strstr(G.Package,TEXT("/World/CampArmory/"));
+		});
+		if (!Gear || (Player && Player->GetExpeditionSteps(ScalebornCampGear::RackKey(Gear->Region,Gear->Rack)))) break;
+	} while (true);
 	bSaved = false;
 	RefreshPreview();
 }
@@ -777,6 +929,7 @@ void UScalebornAppearanceMenu::RefreshControls()
 	}
 
 	const auto* Source = Outfit.Get();
+	RefreshShapeControls();
 	const bool bReady = DisplayedLook && Displayed == Draft;
 	const bool bDirty = Source && !(Source->GetAppearance() == Draft);
 	if (OptionsSwitcher->GetActiveWidgetIndex() == SavedLooksPage) RefreshSavedLookControls();
