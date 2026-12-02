@@ -28,7 +28,7 @@ enum class EScalebornBossAction : uint8
 	Challenge, Taunt, PhaseThreat,
 	ComboOpen, ComboCross, ComboBreak, ComboFinish, ComboRecover,
 	PhaseStrike, PhaseRecover, SuperCharge, SuperFirst, SuperFinal, SuperRecover,
-	AerialRise, AerialDive, AerialLand,
+	AerialRise, AerialDive, AerialLand, Bite,
 	Count UMETA(Hidden)
 };
 

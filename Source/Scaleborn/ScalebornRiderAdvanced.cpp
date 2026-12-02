@@ -203,7 +203,15 @@ bool UScalebornRiderActionComponent::CancelAdvancedTechnique()
 	}
 	if (TechniqueAction == ETechniqueAction::Knockdown && TechniqueStage == 1)
 	{
-		NextTechniqueClip(StandUp, false, 2.1f);
+		if (bKnockedDownForward)
+		{
+			const FName Rise(TEXT("Mixamo/Ground_Recovery/Recover_From_Front"));
+			NextTechniqueClip(*Rise.ToString(), false, FMath::Max(1.f, Animation->GetClipLength(Rise) / 1.35f));
+			return true;
+		}
+		const FName KipUp = PreferRiderClip(TEXT("Mixamo/Ground_Recovery/Kip_Up"));
+		if (KipUp.IsNone()) NextTechniqueClip(StandUp, false, 2.1f);
+		else NextTechniqueClip(*KipUp.ToString(), false, 2.1f);
 		return true;
 	}
 	return false;
@@ -214,6 +222,7 @@ void UScalebornRiderActionComponent::ClearAdvancedTechnique()
 	MarkedTarget.Reset();
 	WardDragon.Reset();
 	PortalPulseTime = 0.f;
+	bKnockedDownForward = false;
 	bAerialGrapple = false;
 	if (TechniqueMarker)
 	{
@@ -493,12 +502,17 @@ void UScalebornRiderActionComponent::TickAdvancedTechnique(float DeltaTime, floa
 		if (bEnd || !IsAirborne()) FinishTechnique();
 		break;
 	case ETechniqueAction::Knockdown:
-		if (TechniqueStage == 0 && bEnd) NextTechniqueClip(TEXT("GroundDownIdle"), true);
+		if (TechniqueStage == 0 && bEnd)
+		{
+			NextTechniqueClip(bKnockedDownForward ? TEXT("Mixamo/Ground_Recovery/Prone_Hold") : TEXT("GroundDownIdle"), true);
+		}
 		else if (TechniqueStage == 1 && Elapsed >= 1.1f)
 		{
-			const FName Recovery = PreferRiderClip(TEXT("Mixamo/Hit_Reactions/Getting_Up"));
+			const FName Recovery = PreferRiderClip(bKnockedDownForward ? FName(TEXT("Mixamo/Ground_Recovery/Recover_From_Front"))
+				: FName(TEXT("Mixamo/Ground_Recovery/Recover_From_Back")),
+				TEXT("Mixamo/Hit_Reactions/Getting_Up"));
 			if (Recovery.IsNone()) NextTechniqueClip(StandUp, false, 2.1f);
-			else NextTechniqueClip(*Recovery.ToString(), false, 2.35f);
+			else NextTechniqueClip(*Recovery.ToString(), false, FMath::Max(1.f, Animation->GetClipLength(Recovery) / 1.65f));
 		}
 		else if (TechniqueStage == 2 && bEnd) FinishTechnique();
 		else if (TechniqueStage == 3)

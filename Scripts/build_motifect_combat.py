@@ -40,7 +40,7 @@ FOLLOW_UP_KICKS = (
 
 
 def make_segment(name, folder, source_name, start, end, travel, mesh, *, output=None, sample_local=None,
-                 root_motion=True, preserve_root=False, should_retarget=True, animated_feet=False):
+                 root_motion=True, preserve_root=False, should_retarget=True, animated_feet=False, reverse=False):
     source = library_tools["require_asset"](f"{folder}/{source_name}")
     output = output or library_tools["MARTIAL_COMBAT_FOLDER"]
     path = f"{output}/{name}"
@@ -61,6 +61,8 @@ def make_segment(name, folder, source_name, start, end, travel, mesh, *, output=
                                                should_retarget=should_retarget)
     poses = unreal.AnimPoseExtensions
     frames = [poses.get_anim_pose_at_time(source, frame / 30, options) for frame in range(start, end + 1)]
+    if reverse:
+        frames.reverse()
     space = unreal.AnimPoseSpaces.LOCAL
     names = set(source.get_editor_property("data_model_interface").get_bone_track_names())
     if sample_local:

@@ -6,6 +6,17 @@
 #include "ScalebornRiderAnimationComponent.h"
 #include "ScalebornRiderInteractable.h"
 
+void UScalebornRiderActionComponent::PlayCropAnimation(FName Preferred, FName Fallback, const FVector& At, float Duration)
+{
+	if (!CanUseActions() || !IsOnFoot() || IsCrawling() || CombatAction != ECombatAction::None
+		|| FishingPhase != EScalebornFishingPhase::Idle || IsPushingWheelbarrow() || CarriedCrate.IsValid()) return;
+	const FName Clip = PreferRiderClip(Preferred, Fallback);
+	const float Length = Animation->GetClipLength(ResolveGameplayAnimation(Clip));
+	if (Length <= 0.f || !StartTechnique(ETechniqueAction::Emote, *Clip.ToString(), FMath::Max(1.f, Length / Duration), false)) return;
+	const FVector Toward = (At - Rider->GetActorLocation()).GetSafeNormal2D();
+	if (!Toward.IsNearlyZero()) Rider->SetActorRotation(Toward.Rotation());
+}
+
 bool UScalebornRiderActionComponent::BeginWheelbarrow(AScalebornRiderInteractable& Barrow)
 {
 	const FRotator Facing = Barrow.GetActorRotation();

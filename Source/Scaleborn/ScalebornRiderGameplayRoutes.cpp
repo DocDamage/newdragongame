@@ -69,6 +69,13 @@ namespace ScalebornRiderRoutes
 	};
 
 	const FClipRoute Routes[] = {
+		{TEXT("Mixamo/Unarmed_Combat/Standing_Idle_To_Fight_Idle"), TEXT("Unarmed guard start"), TEXT("Hold right mouse while unarmed")},
+		{TEXT("Mixamo/Unarmed_Combat/Fight_Idle_To_Standing_Idle"), TEXT("Unarmed guard exit"), TEXT("Release right mouse while in guard")},
+		{TEXT("Mixamo/Hit_Reactions/Rib_Hit"), TEXT("Unarmed hit Left"), TEXT("Take a light hit from Scarlett's left")},
+		{TEXT("Mixamo/Field_Work/Plant_Tree"), TEXT("Crop plant"), TEXT("Plant at a homestead plot with E")},
+		{TEXT("Mixamo/Field_Work/Pull_Plant"), TEXT("Crop harvest"), TEXT("Harvest a mature plot with E")},
+		{TEXT("Mixamo/Ground_Recovery/Recover_From_Back"), TEXT("Knockdown recovery"), TEXT("Stand up after a knockdown")},
+		{TEXT("Mixamo/Ground_Recovery/Kip_Up"), TEXT("Quick knockdown recovery"), TEXT("Press Q once Scarlett is down")},
 		{TEXT("Mixamo/Field_Combat/Fireball"), TEXT("Ground spell release"), TEXT("Release the ground spell with G")},
 		{TEXT("Mixamo/Field_Combat/Block"), TEXT("Unarmed guard start"), TEXT("Hold right mouse while unarmed")},
 		{TEXT("Mixamo/Field_Combat/Block_Hold"), TEXT("Unarmed guard loop"), TEXT("Hold right mouse while unarmed")},
@@ -600,6 +607,8 @@ FName UScalebornRiderActionComponent::GetGameplayGuard(const TCHAR* Phase, FName
 	{
 		DefaultClip = PreferRiderClip(bStart || bHit ? FName(TEXT("Mixamo/Field_Combat/Block"))
 			: FName(TEXT("Mixamo/Field_Combat/Block_Hold")), DefaultClip);
+		if (bStart)
+			DefaultClip = PreferRiderClip(TEXT("Mixamo/Unarmed_Combat/Standing_Idle_To_Fight_Idle"), DefaultClip);
 	}
 	const TCHAR* HitSide = FMath::Abs(Side) > FMath::Abs(Forward) ? Directions[Side > 0.0 ? 2 : 6] : Directions[Forward < 0.0 ? 4 : 0];
 	return GetAssignedGameplayAnimation(Role(GetGameplayEquipment(), Phase, bHit ? HitSide : TEXT("")), DefaultClip);

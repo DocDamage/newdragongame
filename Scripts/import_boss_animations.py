@@ -174,6 +174,16 @@ def import_boss(kind, spec):
 
 
 def main():
+    if os.environ.get("SCALEBORN_SPIDER_BITE_ONLY") == "1":
+        folder = f"{ROOT}/Spider"
+        mesh = unreal.load_asset(f"{folder}/SK_Spider")
+        skeleton = mesh.get_editor_property("skeleton")
+        clip = import_fbx(INPUT / "Spider/Bite.fbx", folder, "A_Spider_Bite", skeleton)
+        unreal.AnimationLibrary.set_root_motion_enabled(clip, False)
+        assert clip.get_editor_property("skeleton") == skeleton and clip.get_play_length() > .2
+        assert ASSETS.save_loaded_asset(clip, False)
+        unreal.log(f"SCALEBORN SPIDER BITE IMPORT PASS {clip.get_play_length():.2f}s")
+        return
     manifest = json.loads((INPUT / "manifest.json").read_text(encoding="utf-8"))
     if len(manifest) != 7:
         raise RuntimeError("Prepare the full set of seven bosses in Blender first")

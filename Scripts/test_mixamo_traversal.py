@@ -160,6 +160,28 @@ def run():
 
     yield from record("air_grab_edge_drop", ledge_edge())
 
+    def ledge_descent():
+        # Let the normal beach spawn finish before positioning the test pawn.
+        yield from until(lambda: unreal.GameplayStatics.get_time_seconds(world) >= 1.5, "Beach spawn did not settle")
+        block((-103, -285, 86), (3.6, 4, 1.72))
+        top = base + unreal.Vector(0, -285, 179 + half_height)
+        yield from place(top)
+        assert (rider.get_actor_location() - top).length() < 18, rider.get_actor_location()
+        player.simulate_key("LeftControl", True)
+        try:
+            yield from ticks(6)
+            yield from tap("Z")
+            yield from until(lambda: clip() == "Mixamo/Traversal_Transitions/Ledge_Descent",
+                             f"Control-Z did not start the new descent. Active clip {clip()}")
+        finally:
+            player.simulate_key("LeftControl", False)
+        yield from until(move.is_moving_on_ground, "Scarlett never reached the floor")
+        landed = rider.get_actor_location()
+        assert landed.x > base.x + 100 and abs(landed.z - (base.z + half_height)) < 12, landed
+        return {"drop_cm": round(top.z - landed.z, 1)}
+
+    yield from record("controlled_ledge_descent", ledge_descent())
+
     def blocked_ledge():
         yield from ledge_grab(450)
         at = rider.get_actor_location()
@@ -284,4 +306,5 @@ def step(_):
     unreal.SystemLibrary.quit_editor()
 
 
+unreal.EditorPythonScripting.set_keep_python_script_alive(True)
 handle = unreal.register_slate_post_tick_callback(step)

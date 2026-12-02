@@ -10,6 +10,7 @@
 namespace
 {
 	const FName StandingIdle(TEXT("Mixamo/Cover/Cover_Idle"));
+	const FName WallLean(TEXT("Mixamo/Posture/Leaning_On_A_Wall"));
 	const FName Duck(TEXT("Mixamo/Cover/Ducking"));
 	const FName DuckHold(TEXT("Mixamo/Cover/Duck_Hold"));
 	constexpr int32 CoverLoop = 0;
@@ -112,6 +113,10 @@ void UScalebornRiderActionComponent::TickFieldCover(float DeltaTime, float Progr
 	};
 
 	FName Clip = bSneakHeld ? PreferRiderClip(DuckHold, StandingIdle) : StandingIdle;
+	if (!bSneakHeld && !bFirearmAimHeld && EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades())
+	{
+		Clip = PreferRiderClip(WallLean, Clip);
+	}
 	bool bLoop = true;
 	if (Input.Y < -.55)
 	{

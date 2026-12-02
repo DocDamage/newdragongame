@@ -36,6 +36,21 @@ namespace
 	const FName TurnRight = Paragon(TEXT("TurnRight"));
 	const FName TurnBackLeft = Paragon(TEXT("TurnBackLeft"));
 	const FName TurnBackRight = Paragon(TEXT("TurnBackRight"));
+	enum EGroundRestStage : int32
+	{
+		FinishSittingBeforeStanding = -1, SittingDown, Seated, StandingUp, ExerciseStart, ExerciseEnd
+	};
+	const TCHAR* GroundSit = TEXT("Mixamo/Seated_And_Floor/Ground_Sit");
+	const TCHAR* GroundSitHold = TEXT("Mixamo/Seated_And_Floor/Sitting_On_Ground_Idle");
+	const TCHAR* GroundStand = TEXT("Mixamo/Seated_And_Floor/Ground_Stand");
+	const FName CrouchEnter(TEXT("Mixamo/Posture/Standing_To_Crouched"));
+	const FName CrouchHold(TEXT("Mixamo/Posture/Crouch_Hold"));
+	const FName CrouchExit(TEXT("Mixamo/Posture/Crouch_Rise"));
+	const FName CrouchSettle(TEXT("Mixamo/Posture/Settle_Into_Crouch"));
+	const FName CrouchDeep(TEXT("Mixamo/Posture/Deep_Crouch_Hold"));
+	const FName CrouchLeft(TEXT("Mixamo/Posture/Crouch_Rise_Left"));
+	const FName CrouchRight(TEXT("Mixamo/Posture/Crouch_Rise_Right"));
+
 	const TCHAR* KatanaGroundPound = TEXT("Combat/Sword/Air/GroundPound");
 	const TCHAR* KatanaGroundPoundLanding = TEXT("Combat/Sword/Air/GroundPoundLanding");
 	const TCHAR* KatanaSeatedRest = TEXT("Combat/Sword/Poses/SeatedSwordRest");
@@ -129,6 +144,7 @@ void UScalebornRiderActionComponent::FinishTechnique(bool bStopAnimation, bool b
 		Animation->StopRiderAnimation();
 	}
 	ReattachTechniqueBlade();
+	ClearFurnitureRest();
 	RestoreLedgeMesh();
 	ClearSwingRope();
 	ClearAdvancedTechnique();
@@ -298,6 +314,23 @@ void UScalebornRiderActionComponent::UseTechnique(EScalebornRiderTechnique Techn
 		}
 		return;
 	}
+	if (Technique == EScalebornRiderTechnique::Wait && TryStandFromFurniture()) return;
+	if (TechniqueAction == ETechniqueAction::GroundRest)
+	{
+		if (Technique == EScalebornRiderTechnique::Wait || Technique == EScalebornRiderTechnique::Meditate)
+		{
+			if (Technique == EScalebornRiderTechnique::Meditate && TechniqueStage == Seated)
+			{
+				const FName Exercise = PreferRiderClip(TEXT("Mixamo/Seated_And_Floor/Start_Bicycle_Sit_Up"));
+				if (Exercise.IsNone()) return;
+				NextTechniqueClip(*Exercise.ToString(), false, 1.8f);
+				if (TechniqueAction == ETechniqueAction::GroundRest) TechniqueStage = ExerciseStart;
+			}
+			else if (Technique == EScalebornRiderTechnique::Wait) StandFromGroundRest();
+			return;
+		}
+		FinishTechnique();
+	}
 	if (TechniqueAction == ETechniqueAction::Emote)
 	{
 		const bool bStandUp = Technique == EScalebornRiderTechnique::Wait && ActionClip == KatanaSeatedRest;
@@ -423,7 +456,13 @@ void UScalebornRiderActionComponent::UseTechnique(EScalebornRiderTechnique Techn
 			Rider->GetCharacterMovement()->StopMovementImmediately();
 			UseRightHandKatana();
 		}
-		else StartTechnique(ETechniqueAction::Emote, TEXT("Waiting"), 1.f, false);
+		else if (EquippedWeapon != EScalebornRiderWeapon::None || HasDrawnBlades() || IsCrawling()
+			|| IsPushingWheelbarrow() || CarriedCrate.IsValid() || (Controller && Controller->HasRiderMovementInput())
+			|| Animation->GetClipLength(GroundSitHold) <= 0.f || Animation->GetClipLength(GroundStand) <= 0.f
+			|| !StartTechnique(ETechniqueAction::GroundRest, GroundSit, 1.75f))
+		{
+			StartTechnique(ETechniqueAction::Emote, TEXT("Waiting"), 1.f, false);
+		}
 		break;
 	case EScalebornRiderTechnique::QuietSignal:
 		StartTechnique(ETechniqueAction::Emote, TEXT("QuietSignal"), 1.f, false);
@@ -495,6 +534,7 @@ void UScalebornRiderActionComponent::TickTechnique(float DeltaTime)
 	const float Progress = Elapsed / FMath::Max(PhaseLength, 0.01f);
 	const bool bEnd = Progress >= 0.95f;
 	const FRotator Facing(0.f, Rider->GetController()->GetControlRotation().Yaw, 0.f);
+	const auto* Player = Cast<AScalebornPlayerController>(Rider->GetController());
 	switch (TechniqueAction)
 	{
 	case ETechniqueAction::WorldUse:
@@ -718,6 +758,26 @@ void UScalebornRiderActionComponent::TickTechnique(float DeltaTime)
 		}
 		else if (bEnd && TechniqueStage == 2) FinishTechnique();
 		break;
+	case ETechniqueAction::FurnitureRest:
+		TickFurnitureRest(Progress, Player && Player->HasRiderMovementInput());
+		break;
+	case ETechniqueAction::GroundRest:
+		if (!IsOnFoot())
+		{
+			FinishTechnique();
+		}
+		else if ((TechniqueStage == SittingDown || TechniqueStage == Seated) && Player && Player->HasRiderMovementInput())
+		{
+			StandFromGroundRest();
+		}
+		else if (TechniqueStage == SittingDown && bEnd) NextTechniqueClip(GroundSitHold, true);
+		else if (TechniqueStage == FinishSittingBeforeStanding && bEnd) StandFromGroundRest();
+		else if (TechniqueStage == ExerciseStart && bEnd)
+		{
+			NextTechniqueClip(TEXT("Mixamo/Seated_And_Floor/End_Bicycle_Sit_Up"), false, 2.4f);
+		}
+		else if ((TechniqueStage == StandingUp || TechniqueStage == ExerciseEnd) && bEnd) FinishTechnique();
+		break;
 	case ETechniqueAction::Emote:
 		if ((bEnd && ActionClip != KatanaSeatedRest) || Movement->GetCurrentAcceleration().SizeSquared() > FMath::Square(10.f)
 			|| !IsOnFoot()) FinishTechnique();
@@ -726,6 +786,72 @@ void UScalebornRiderActionComponent::TickTechnique(float DeltaTime)
 		TickAdvancedTechnique(DeltaTime, Progress);
 		break;
 	}
+}
+
+void UScalebornRiderActionComponent::StandFromGroundRest()
+{
+	if (TechniqueStage == SittingDown)
+	{
+		TechniqueStage = FinishSittingBeforeStanding;
+	}
+	else if (TechniqueStage == Seated || TechniqueStage == FinishSittingBeforeStanding)
+	{
+		if (TechniqueStage == FinishSittingBeforeStanding && Elapsed < PhaseLength * .95f) return;
+		NextTechniqueClip(GroundStand, false, 2.8f);
+		if (TechniqueAction == ETechniqueAction::GroundRest) TechniqueStage = StandingUp;
+	}
+}
+
+bool UScalebornRiderActionComponent::TickSneakPosture(bool bMoving, float LookYaw, float DeltaTime)
+{
+	if (EquippedWeapon != EScalebornRiderWeapon::None || HasDrawnBlades() || IsPushingWheelbarrow()
+		|| CarriedCrate.IsValid() || bMoving) return false;
+
+	const bool bTurn = LocomotionClip == CrouchLeft || LocomotionClip == CrouchRight;
+	const bool bRising = bTurn || LocomotionClip == CrouchExit;
+	const bool bAlreadyLow = LocomotionClip == CrouchEnter || LocomotionClip == CrouchHold
+		|| LocomotionClip == CrouchSettle || LocomotionClip == CrouchDeep;
+	constexpr float EnterRate = 1.55f;
+	constexpr float SettleRate = 1.85f;
+	constexpr float RiseRate = 2.9f;
+	constexpr float TurnRate = 1.4f;
+	FName Clip;
+	float Rate = 1.f;
+	if (bSneakHeld)
+	{
+		if (LocomotionClip == CrouchEnter && LocomotionTime < Animation->GetClipLength(CrouchEnter) / EnterRate)
+			return true;
+		if (LocomotionClip == CrouchSettle && LocomotionTime < Animation->GetClipLength(CrouchSettle) / SettleRate)
+			return true;
+		Clip = bAlreadyLow || bRising ? CrouchHold : CrouchEnter;
+		if (LocomotionClip == CrouchSettle || LocomotionClip == CrouchDeep)
+			Clip = PreferRiderClip(CrouchDeep, CrouchHold);
+		else if (LocomotionClip == CrouchHold && LocomotionTime >= .85f)
+			Clip = PreferRiderClip(CrouchSettle, CrouchHold);
+		Rate = Clip == CrouchEnter ? EnterRate : Clip == CrouchSettle ? SettleRate : 1.f;
+	}
+	else if (bAlreadyLow)
+	{
+		const float Turn = FMath::FindDeltaAngleDegrees(Rider->GetActorRotation().Yaw, LookYaw);
+		Clip = FMath::Abs(Turn) >= 95.f ? PreferRiderClip(Turn < 0.f ? CrouchLeft : CrouchRight, CrouchExit) : CrouchExit;
+		Rate = Clip == CrouchExit ? RiseRate : TurnRate;
+		bIdleTurnInitialized = false;
+	}
+	else if (bRising)
+	{
+		return LocomotionTime < Animation->GetClipLength(LocomotionClip) / (bTurn ? TurnRate : RiseRate);
+	}
+	if (Clip.IsNone()) return false;
+	if (LocomotionClip != Clip)
+	{
+		const bool bLoop = Clip == CrouchHold || Clip == CrouchDeep;
+		const bool bInPlace = Clip != CrouchLeft && Clip != CrouchRight;
+		if (!Animation->PlayRiderAnimation(Clip, bLoop, Rate, false, bInPlace)) return false;
+		LocomotionClip = Clip;
+		LocomotionTime = 0.f;
+	}
+	SetParagonMovement(bSneakHeld ? 145.f : 0.f, false, LookYaw, DeltaTime);
+	return true;
 }
 
 void UScalebornRiderActionComponent::SetSneaking(bool bHeld)
@@ -920,6 +1046,7 @@ bool UScalebornRiderActionComponent::TickParagonLocomotion(float DeltaTime)
 		return false;
 	}
 	LocomotionTime += DeltaTime;
+	if (TickSneakPosture(bMoving, LookYaw, DeltaTime)) return true;
 	FName Desired;
 	bool bLoop = false;
 	float Rate = 1.f;

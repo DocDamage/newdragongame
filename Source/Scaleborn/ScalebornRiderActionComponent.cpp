@@ -21,6 +21,7 @@
 #include "ScalebornGuardBreakDamage.h"
 #include "ScalebornInventory.h"
 #include "ScalebornWorldBoss.h"
+#include "ScalebornBiteDamage.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -54,6 +55,8 @@ namespace
 	const FName DrawSingle = MartialClip(TEXT("SingleDraw"));
 	const FName StowSingle = MartialClip(TEXT("SingleStow"));
 	const FName DrawDualInCombo = MartialClip(TEXT("DualDraw"));
+	const FScalebornCombatMove LeadJab{ TEXT("Mixamo/Unarmed_Combat/Lead_Jab"), 1.55f, 0.43f, 0.75f, 130.f, 10.f };
+	const FScalebornCombatMove FieldUppercut{ TEXT("Mixamo/Unarmed_Combat/Uppercut"), 1.55f, 0.40f, 0.75f, 133.f, 18.f };
 	const FScalebornCombatMove Jab{ CloseCombatClip(TEXT("PunchJab")), 1.10f, 0.28f, 0.76f, 130.f, 10.f };
 	const FScalebornCombatMove Cross{ CloseCombatClip(TEXT("PunchCross")), 1.25f, 0.30f, 0.76f, 140.f, 12.f };
 	const FScalebornCombatMove Hook{ MartialClip(TEXT("Hook")), 1.20f, 0.41f, 0.76f, 135.f, 14.f };
@@ -725,8 +728,8 @@ bool UScalebornRiderActionComponent::BeginAttack(const FAttackRequest& Request, 
 		}
 		else if (Index % 4 == 3 && Request.Direction == EAttackDirection::Neutral)
 		{
-			Fallback = Move;
-			Move = &CrunchUppercut;
+			Fallback = &CrunchUppercut;
+			Move = &FieldUppercut;
 		}
 	}
 	if (Move == &Cross || Move == &Hook || Move == &BodyKick || Move == &Sweep)
@@ -734,7 +737,14 @@ bool UScalebornRiderActionComponent::BeginAttack(const FAttackRequest& Request, 
 		Fallback = Move;
 		Move = Move == &Cross ? &FieldCross : Move == &Hook ? &FieldHook : Move == &BodyKick ? &FieldKick : &FieldSweep;
 	}
-	if (!BeginStrike(*Move, Index, Request.Facing) && (!Fallback || Fallback == Move || !BeginStrike(*Fallback, Index, Request.Facing)))
+	if (Move == &Jab)
+	{
+		Fallback = Move;
+		Move = &LeadJab;
+	}
+	const bool bInPlacePunch = Move == &LeadJab || Move == &FieldUppercut;
+	if (!BeginStrike(*Move, Index, Request.Facing, bInPlacePunch)
+		&& (!Fallback || Fallback == Move || !BeginStrike(*Fallback, Index, Request.Facing)))
 	{
 		return false;
 	}
@@ -856,12 +866,18 @@ void UScalebornRiderActionComponent::Attack(bool bKick, const FVector2D& Stick)
 	{
 		return;
 	}
-	if (TechniqueAction == ETechniqueAction::Emote)
+	if (TechniqueAction == ETechniqueAction::Emote || TechniqueAction == ETechniqueAction::GroundRest
+		|| TechniqueAction == ETechniqueAction::FurnitureRest)
 	{
 		FinishTechnique();
 	}
 	if (TechniqueAction == ETechniqueAction::Knockdown && TechniqueStage == 1 && Elapsed <= 0.75f)
 	{
+		if (bKnockedDownForward)
+		{
+			CancelAdvancedTechnique();
+			return;
+		}
 		if (BeginCombat(ECombatAction::Technique, TEXT("Fab/Paragon/GroundCounter"), false, 1.35f))
 		{
 			TechniqueStage = 3;
@@ -936,7 +952,8 @@ void UScalebornRiderActionComponent::Attack(bool bKick, const FVector2D& Stick)
 void UScalebornRiderActionComponent::SetGuarding(bool bHeld)
 {
 	if (bHeld) StowCannabis(true);
-	if (bHeld && TechniqueAction == ETechniqueAction::Emote)
+	if (bHeld && (TechniqueAction == ETechniqueAction::Emote || TechniqueAction == ETechniqueAction::GroundRest
+		|| TechniqueAction == ETechniqueAction::FurnitureRest))
 	{
 		FinishTechnique();
 	}
@@ -963,6 +980,10 @@ void UScalebornRiderActionComponent::SetGuarding(bool bHeld)
 	}
 	else if (!bHeld && (CombatAction == ECombatAction::Guard || CombatAction == ECombatAction::GuardIntro))
 	{
+		const bool bUnarmed = EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades();
+		if (bUnarmed && CombatAction == ECombatAction::Guard && IsOnFoot()
+			&& Rider->GetCharacterMovement()->GetCurrentAcceleration().IsNearlyZero()
+			&& StartTechnique(ETechniqueAction::Emote, TEXT("Mixamo/Unarmed_Combat/Fight_Idle_To_Standing_Idle"), 2.5f, false)) return;
 		Animation->StopRiderAnimation();
 		CombatAction = ECombatAction::None;
 	}
@@ -1128,6 +1149,12 @@ void UScalebornRiderActionComponent::EvadeOrCancel(const FVector2D& Stick, bool 
 		if (CombatAction == ECombatAction::None) ReleaseWheelbarrow();
 		return;
 	}
+	if (TryStandFromFurniture()) return;
+	if (TechniqueAction == ETechniqueAction::GroundRest)
+	{
+		StandFromGroundRest();
+		return;
+	}
 	if (IsPlayingExecution() || TryTraversalDrop() || CancelAdvancedTechnique())
 	{
 		return;
@@ -1220,15 +1247,16 @@ bool UScalebornRiderActionComponent::BeginAcrobaticEvade(const FVector2D& Stick,
 	}
 	else if (bAcrobatics && Stick.Y >= 0.45)
 	{
-		Clip = TEXT("Locomotion/ParkourRoll");
+		Clip = PreferRiderClip(TEXT("Mixamo/Acrobatics/Forward_Roll"), TEXT("Locomotion/ParkourRoll"));
 		Rate = 1.70f;
 	}
 	else if (bAcrobatics && Stick.IsNearlyZero(.2))
 	{
-		Clip = PreferRiderClip(TEXT("Mixamo/Field_Movement/Flip_Evade"));
-		Rate = 1.6f;
+		Clip = PreferRiderClip(TEXT("Mixamo/Acrobatics/Backflip"), TEXT("Mixamo/Field_Movement/Flip_Evade"));
+		Rate = 1.8f;
 	}
-	if (Clip.IsNone() || !BeginCombat(ECombatAction::Evade, Clip, false, Rate))
+	if (Clip.IsNone() || !BeginCombat(ECombatAction::Evade, Clip, false, Rate,
+		Clip == TEXT("Mixamo/Acrobatics/Backflip")))
 	{
 		return false;
 	}
@@ -1302,12 +1330,13 @@ bool UScalebornRiderActionComponent::BeginEvade(const FVector& Input)
 	return BeginCombat(ECombatAction::Evade, Chosen);
 }
 
-void UScalebornRiderActionComponent::OnOwnerDamaged(AActor*, float Damage, const UDamageType*, AController* Instigator, AActor* Causer)
+void UScalebornRiderActionComponent::OnOwnerDamaged(AActor*, float Damage, const UDamageType* DamageType, AController* Instigator, AActor* Causer)
 {
-	if (Damage <= 0.f || !CanUseActions() || IsLandingRollActive() || TechniqueAction == ETechniqueAction::Knockdown)
-	{
+	const bool bBite = DamageType && DamageType->IsA<UScalebornBiteDamage>() && Causer != Rider;
+	if (Damage <= 0.f || bDefeated || (bBite && ActionClip == TEXT("Mixamo/Hit_Reactions/Bite_Recoil") && CombatAction == ECombatAction::React))
 		return;
-	}
+	if (bBite && IsCrawling() && IsOnFoot()) ResetCrawl();
+	if (!CanUseActions() || IsLandingRollActive() || TechniqueAction == ETechniqueAction::Knockdown) return;
 	StowCannabis(true);
 	if (FishingPhase != EScalebornFishingPhase::Idle)
 	{
@@ -1331,6 +1360,12 @@ void UScalebornRiderActionComponent::OnOwnerDamaged(AActor*, float Damage, const
 		const FVector Direction = Source ? Source->GetActorLocation() - Rider->GetActorLocation() : Rider->GetActorForwardVector();
 		const double Forward = FVector::DotProduct(Direction, Rider->GetActorForwardVector());
 		const double Right = FVector::DotProduct(Direction, Rider->GetActorRightVector());
+		if (bBite && BeginCombat(ECombatAction::React, TEXT("Mixamo/Hit_Reactions/Bite_Recoil"), false, 2.1f))
+		{
+			Rider->GetCharacterMovement()->StopMovementImmediately();
+			if (!Direction.IsNearlyZero()) Rider->SetActorRotation(Direction.GetSafeNormal2D().Rotation());
+			return;
+		}
 		if (CombatAction == ECombatAction::Guard || CombatAction == ECombatAction::GuardIntro)
 		{
 			BeginCombat(ECombatAction::React, GetGameplayGuard(TEXT("guard hit"), GuardHit, Forward, Right));
@@ -1348,7 +1383,9 @@ void UScalebornRiderActionComponent::OnOwnerDamaged(AActor*, float Damage, const
 				*Knockdown.ToString(), FMath::Max(1.25f, Animation->GetClipLength(Knockdown) / 1.35f));
 			if (bField || StartTechnique(ETechniqueAction::Knockdown, TEXT("GroundDown"), 1.35f))
 			{
-				ShowMessage(TEXT("Attack during the recovery window to counter"));
+				bKnockedDownForward = !bShock && Forward < 0.f && Animation->GetClipLength(TEXT("Mixamo/Ground_Recovery/Prone_Hold")) > 0.f
+					&& Animation->GetClipLength(TEXT("Mixamo/Ground_Recovery/Recover_From_Front")) > 0.f;
+				ShowMessage(bKnockedDownForward ? TEXT("Press Q to get up early") : TEXT("Attack during the recovery window to counter"));
 				return;
 			}
 		}
@@ -1358,8 +1395,10 @@ void UScalebornRiderActionComponent::OnOwnerDamaged(AActor*, float Damage, const
 			return;
 		}
 		const FName FieldHit = PreferRiderClip(TEXT("Mixamo/Hit_Reactions/Punch_Impact"));
+		const bool bUnarmed = EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades();
+		const FName SideHit(Right > 0.0 ? TEXT("Fab/Paragon/HitRight") : TEXT("Fab/Paragon/HitLeft"));
 		const FName React = FMath::Abs(Right) > FMath::Abs(Forward)
-			? FName(Right > 0.0 ? TEXT("Fab/Paragon/HitRight") : TEXT("Fab/Paragon/HitLeft"))
+			? (bUnarmed && Right < 0.0 ? PreferRiderClip(TEXT("Mixamo/Hit_Reactions/Rib_Hit"), SideHit) : SideHit)
 			: Forward < 0.0 ? FName(TEXT("Fab/Paragon/HitBack"))
 				: FieldHit.IsNone() ? FName(TEXT("Fab/Paragon/HitFront")) : FieldHit;
 		if (!BeginCombat(ECombatAction::React, GetGameplayHitReact(Forward, Right, React), false, 1.25f))
@@ -1766,6 +1805,12 @@ void UScalebornRiderActionComponent::TickCombat(float DeltaTime)
 		const FName Recovery = ActiveMove == &MovingBladeHeavy[0] ? MovingBladeRecoverA : MovingBladeRecoverB;
 		if (BeginCombat(ECombatAction::HeavyRecovery, Recovery, false, 1.42f)) return;
 	}
+	if (CombatAction == ECombatAction::Evade && IsOnFoot()
+		&& (ActionClip == TEXT("Mixamo/Acrobatics/Backflip") || ActionClip == TEXT("Mixamo/Acrobatics/Forward_Roll"))
+		&& EquippedWeapon == EScalebornRiderWeapon::None && !HasDrawnBlades()
+		&& Rider->GetCharacterMovement()->GetCurrentAcceleration().IsNearlyZero()
+		&& StartTechnique(ETechniqueAction::Emote, TEXT("Mixamo/Posture/Action_Idle_To_Standing_Idle"), 2.25f, false))
+		return;
 	if (CombatAction == ECombatAction::EquipmentStow)
 	{
 		SetEquippedWeapon(EScalebornRiderWeapon::None);

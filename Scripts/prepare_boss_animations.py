@@ -14,6 +14,8 @@ VAULT = Path.cwd().parent.parent / "VaultCache/FabLibrary"
 OUT = Path.cwd() / "Saved/BossImport"
 FPS = 30
 EXTENDED_ONLY = os.environ.get("SCALEBORN_BOSS_NEW_CLIPS_ONLY") == "1"
+BITE_ONLY = os.environ.get("SCALEBORN_SPIDER_BITE_ONLY") == "1"
+BITE_DURATION = 1.16
 FORWARD = Vector((0, -1, 0))
 UP = Vector((0, 0, 1))
 LEFT = Vector((1, 0, 0))
@@ -71,6 +73,10 @@ def anatomy(rig, kind):
         joints[side + "hand"] = f"arm_{side}_biped4" if kind == "Spider" else b(side + "Hand")
         wing = f"{side}_Wing01" if kind == "Infernal" else f"Bone_Wing_{side}_01"
         joints[side + "wing"] = wing if wing in rig.pose.bones else None
+    if kind == "Spider":
+        for side in ("L", "R"):
+            joints[side + "fang"] = f"Big_{side}_mouth"
+            joints[side + "small_fang"] = f"Small_{side}_mouth"
     legs = []
     for index, side in enumerate(("L", "R")):
         if kind == "Spider":
@@ -721,6 +727,20 @@ def drive(pose, role, t, legs):
         desperation(pose, t, legs, wing)
         return
 
+    if role == "Bite":
+        open_fangs = accent(t, .05, .38, .52)
+        snap = accent(t, .34, .57, .95)
+        pose.shift("hip", forward=-.027 * open_fangs + .12 * snap, lift=-.028 * snap)
+        pose.rotate("chest", -13 * open_fangs + 22 * snap)
+        pose.rotate("head", -14 * open_fangs + 25 * snap)
+        for side, sign in (("L", 1), ("R", -1)):
+            pose.rotate(side + "fang", 9 * open_fangs, sign * (30 * open_fangs - 12 * snap))
+            pose.rotate(side + "small_fang", 6 * open_fangs, sign * (16 * open_fangs - 6 * snap))
+            pose.rotate(side + "arm", -16 * open_fangs + 8 * snap, sign * 17 * open_fangs)
+        for chain, _ in legs:
+            pose.plant(chain, 0, 0)
+        return
+
     if role in ("Attack", "Special"):
         special = role == "Special"
         impact = .60 if special else .48
@@ -921,7 +941,7 @@ def author(kind, prefix, yaw_degrees, height):
     # All seven bindings must share the same hierarchy with their animation FBXs.
     scale = scene.render.fps
     scene.frame_start, scene.frame_end = (int(v) for v in idle.frame_range)
-    if not EXTENDED_ONLY:
+    if not EXTENDED_ONLY and not BITE_ONLY:
         export_fbx(folder / "Body.fbx", rig, mesh)
         export_fbx(folder / "Idle.fbx", rig, mesh, animated=True)
     scene.render.fps = FPS
@@ -942,13 +962,15 @@ def author(kind, prefix, yaw_degrees, height):
                  "SignatureWindup": 1.41, "SignatureRelease": 1.95, "SignatureRecover": 1.23,
                  "GuardBreak": 1.23, "EnragedIdle": 2.4}
     extended = EXTENDED_DURATIONS | (AERIAL_DURATIONS if kind in AERIAL_BOSSES else {})
+    if kind == "Spider":
+        extended["Bite"] = BITE_DURATION
     durations.update(extended)
     rig.animation_data.action = None
     rig.matrix_basis = source_transform
 
     # Ground the final collapse against the skinned geometry. Ignore isolated
     # points such as the tips of a sword or a wing crossing the floor.
-    for defeat in (() if EXTENDED_ONLY else ("Death", "DeathForward")):
+    for defeat in (() if EXTENDED_ONLY or BITE_ONLY else ("Death", "DeathForward")):
         pose.reset()
         drive(pose, defeat, 1.0, legs)
         pose.bake()
@@ -957,7 +979,8 @@ def author(kind, prefix, yaw_degrees, height):
         heights = sorted((collapsed.matrix_world @ v.co).z for v in collapsed.data.vertices)
         pose.death_lift[defeat] = (.04 - heights[len(heights)//80]) / height
 
-    for role, duration in (extended if EXTENDED_ONLY else durations).items():
+    authored = {"Bite": BITE_DURATION} if BITE_ONLY else extended if EXTENDED_ONLY else durations
+    for role, duration in authored.items():
         count = round(duration * FPS)
         scene.frame_start, scene.frame_end = 1, count + 1
         last = {}
@@ -981,6 +1004,9 @@ def author(kind, prefix, yaw_degrees, height):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    if BITE_ONLY:
+        author("Spider", *BOSSES["Spider"])
+        return
     report = {}
     for kind, args in BOSSES.items():
         report[kind] = author(kind, *args)

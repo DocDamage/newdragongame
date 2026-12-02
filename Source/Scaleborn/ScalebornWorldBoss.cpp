@@ -18,6 +18,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "ScalebornDragonActionComponent.h"
 #include "ScalebornGuardBreakDamage.h"
+#include "ScalebornBiteDamage.h"
 #include "ScalebornOathShard.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornRiderActionComponent.h"
@@ -37,6 +38,8 @@ namespace
 		const TCHAR* Name;
 		float Impact = .48f;
 	};
+
+	const FStrike SpiderBite{176.f, 125.f, 52.f, 289.f, TEXT("Fang bite"), .57f};
 
 	struct FBossProfile
 	{
@@ -258,7 +261,7 @@ namespace
 		TEXT("Challenge"), TEXT("Taunt"), TEXT("PhaseThreat"),
 		TEXT("ComboOpen"), TEXT("ComboCross"), TEXT("ComboBreak"), TEXT("ComboFinish"), TEXT("ComboRecover"),
 		TEXT("PhaseStrike"), TEXT("PhaseRecover"), TEXT("SuperCharge"), TEXT("SuperFirst"), TEXT("SuperFinal"), TEXT("SuperRecover"),
-		TEXT("AerialRise"), TEXT("AerialDive"), TEXT("AerialLand")};
+		TEXT("AerialRise"), TEXT("AerialDive"), TEXT("AerialLand"), TEXT("Bite")};
 	static_assert(UE_ARRAY_COUNT(ClipNames) == static_cast<int32>(EAction::Count));
 
 	bool IsSignature(EAction Action)
@@ -273,7 +276,7 @@ namespace
 
 	bool IsStriking(EAction Action)
 	{
-		return Action == EAction::Attack || Action == EAction::Special || Action == EAction::FollowUp
+		return Action == EAction::Attack || Action == EAction::Special || Action == EAction::FollowUp || Action == EAction::Bite
 			|| Action == EAction::Rush || Action == EAction::Counter || Action == EAction::Feint
 			|| Action == EAction::FeintStrike || Action == EAction::Desperation || IsSignature(Action) || SequenceStep(Action) != nullptr;
 	}
@@ -287,6 +290,7 @@ namespace
 	{
 		switch (Action)
 		{
+		case EAction::Bite: return SpiderBite;
 		case EAction::Special: return Boss.Special;
 		case EAction::FollowUp: return Boss.FollowUp;
 		case EAction::Rush: return Boss.Rush;
@@ -367,7 +371,10 @@ bool AScalebornWorldBoss::Configure(EScalebornBoss InKind, FName Id, int32 InSha
 	Clips.Reset(UE_ARRAY_COUNT(ClipNames));
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(ClipNames); ++Index)
 	{
-		if (Index >= static_cast<int32>(EAction::AerialRise) && Sequences[static_cast<int32>(InKind)].AirHeight <= 0.f)
+		const EAction ClipAction = static_cast<EAction>(Index);
+		if ((ClipAction == EAction::Bite && InKind != EScalebornBoss::Spider)
+			|| (ClipAction >= EAction::AerialRise && ClipAction <= EAction::AerialLand
+				&& Sequences[static_cast<int32>(InKind)].AirHeight <= 0.f))
 		{
 			Clips.Add(nullptr);
 			continue;
@@ -520,7 +527,7 @@ void AScalebornWorldBoss::StartStrike(ACharacter& Target, EAction StrikeAction)
 	GetCharacterMovement()->StopMovementImmediately();
 	bImpact = false;
 	bStrikeConnected = false;
-	if (StrikeAction == EAction::Attack || StrikeAction == EAction::Special || StrikeAction == EAction::Feint) ++Strikes;
+	if (StrikeAction == EAction::Attack || StrikeAction == EAction::Special || StrikeAction == EAction::Feint || StrikeAction == EAction::Bite) ++Strikes;
 	Play(StrikeAction);
 }
 
@@ -739,7 +746,8 @@ void AScalebornWorldBoss::ResolveStrike(ACharacter* Target)
 	if (Hit.SizeSquared2D() <= FMath::Square(StrikeRadius) && Hit.Z > -70.f
 		&& Hit.Z < (Action == EAction::Special || Action == EAction::Desperation ? 350.f : 265.f))
 	{
-		bStrikeConnected = UGameplayStatics::ApplyDamage(Target, Strike.Damage * (bPhaseTwo ? 1.20f : 1.f), nullptr, this, nullptr) > 0.f;
+		const TSubclassOf<UDamageType> DamageType = Action == EAction::Bite ? UScalebornBiteDamage::StaticClass() : UDamageType::StaticClass();
+		bStrikeConnected = UGameplayStatics::ApplyDamage(Target, Strike.Damage * (bPhaseTwo ? 1.20f : 1.f), nullptr, this, DamageType) > 0.f;
 	}
 }
 
@@ -1095,6 +1103,11 @@ void AScalebornWorldBoss::Tick(float DeltaSeconds)
 			StartSequence(*Target, EAction::ComboOpen);
 			return;
 		}
+	}
+	if (bCanAttack && Kind == EScalebornBoss::Spider && Distance <= SpiderBite.Reach && Strikes % 3 == 0 && HasClip(EAction::Bite))
+	{
+		StartStrike(*Target, EAction::Bite);
+		return;
 	}
 	if (bCanAttack && Distance <= Boss.Special.Reach
 		&& ((Boss.Mode == ESpecial::Mark && Distance > Boss.Attack.Reach) || Strikes % (bPhaseTwo ? 2 : 3) == 1))

@@ -413,15 +413,31 @@ bool AScalebornHyperSite::UseHomeCrop(ACharacter& Rider, AScalebornPlayerControl
 		}
 		if (HomeState.Piece == Irrigated || HasNearbyBarrel()) WaterHomeCrop(Player);
 		else PersistHomeState(Player);
+		if (auto* Actions = Rider.FindComponentByClass<UScalebornRiderActionComponent>())
+			Actions->PlayCropAnimation(TEXT("Mixamo/Field_Work/Plant_Tree"),
+				TEXT("Mixamo/Farming/Dig_And_Plant_Seeds"), CropActor->GetActorLocation(), 2.8f);
 		return true;
 	}
-	if (HomeState.CropReadyAt <= 0) return WaterHomeCrop(Player);
+	if (HomeState.CropReadyAt <= 0)
+	{
+		if (!WaterHomeCrop(Player)) return false;
+		if (auto* Actions = Rider.FindComponentByClass<UScalebornRiderActionComponent>())
+			Actions->PlayCropAnimation(TEXT("Mixamo/Farming/Watering"), NAME_None,
+				CropActor.IsValid() ? CropActor->GetActorLocation() : GetActorLocation(), 2.1f);
+		return true;
+	}
 	if (HomeState.CropReadyAt > HomeNow()) return true;
 	const auto* Planted = FindHomeCrop(HomeState.Crop);
 	auto* Inventory = Rider.FindComponentByClass<UScalebornInventoryComponent>();
 	if (!Planted || !Inventory) return false;
 	const int32 Collected = Inventory->AddHomeSupply(Planted->Harvest, HomeState.HarvestRemaining);
 	if (Collected == 0) { Player.ClientMessage(TEXT("Your pack is full.")); return true; }
+	if (auto* Actions = Rider.FindComponentByClass<UScalebornRiderActionComponent>())
+	{
+		const bool bPull = HomeState.Crop == TEXT("Hemp") || HomeState.Crop == TEXT("Cannabis");
+		Actions->PlayCropAnimation(bPull ? TEXT("Mixamo/Field_Work/Pull_Plant") : TEXT("Mixamo/Field_Work/Pick_Fruit"),
+			TEXT("Mixamo/Farming/Pull_Plant"), CropActor.IsValid() ? CropActor->GetActorLocation() : GetActorLocation(), 1.85f);
+	}
 	HomeState.HarvestRemaining -= Collected;
 	if (HomeState.HarvestRemaining <= 0)
 	{

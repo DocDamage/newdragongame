@@ -120,6 +120,10 @@ def run():
         checked(f"Exit returns to {destination}")
 
     def homestead(home):
+        animation = rider.get_component_by_class(unreal.ScalebornRiderAnimationComponent)
+        def current_clip():
+            return str(animation.get_active_rider_animation())
+
         prompt = player.get_traversal_prompt
         count = player.get_home_supply_count
         slot = "ScalebornInventoryPIE"
@@ -197,7 +201,8 @@ def run():
         yield from face(hemp, "Plant strawberry")
         yield from choose("Plant hemp")
         yield from tap("E")
-        assert "Water crop" in prompt(), prompt()
+        assert current_clip() == "Mixamo/Field_Work/Plant_Tree", current_clip()
+        yield from until(lambda: "Water crop" in prompt(), "The new planting animation did not finish", 8)
         yield from build(barrel, "rain barrel")
         yield from face(hemp, "Crop is growing")
         yield from face(cannabis, "Plant strawberry")
@@ -243,9 +248,12 @@ def run():
         assert cannabis_mesh() == "SM_CannabisMature", cannabis_mesh()
         yield from tap("E")
         assert count("CannabisFlower") == 2 and not cannabis_mesh()
+        assert current_clip() == "Mixamo/Field_Work/Pull_Plant", current_clip()
+        yield from until(lambda: current_clip() != "Mixamo/Field_Work/Pull_Plant", "Harvest did not release Scarlett", 8)
         yield from face(hemp, "Harvest crop")
         yield from tap("E")
         assert count("HempFiber") == 2
+        checked("Planting and pulling crops play the new field animations through regular interaction")
         checked("Cannabis reloads with its supplied mature mesh and yields flowers while hemp yields fiber")
 
         yield from face(wood, ("woodpile", "timber"))
@@ -348,7 +356,8 @@ def run():
         yield from build(spare, "irrigated bed")
         yield from face(spare, "Plant strawberry")
         yield from tap("E")
-        assert "Crop is growing" in prompt(), prompt()
+        assert current_clip() == "Mixamo/Field_Work/Plant_Tree", current_clip()
+        yield from until(lambda: "Crop is growing" in prompt(), "Irrigated bed did not start growing after planting", 8)
         yield from face(hemp, "Plant hemp")
         yield from chord("LeftControl", "E")
         yield from build(hemp, "fish smoker")

@@ -36,7 +36,7 @@ bool UScalebornRiderActionComponent::TryClimbDown()
 {
 	if (!CanUseActions() || !IsOnFoot() || IsCrawling() || CombatAction != ECombatAction::None
 		|| FishingPhase != EScalebornFishingPhase::Idle || IsPushingWheelbarrow() || CarriedCrate.IsValid()) return false;
-	const FName Clip = PreferRiderClip(TEXT("Mixamo/Climbing/Climbing_Down"));
+	const FName Clip = PreferRiderClip(TEXT("Mixamo/Traversal_Transitions/Ledge_Descent"), TEXT("Mixamo/Climbing/Climbing_Down"));
 	if (Clip.IsNone()) return false;
 
 	const UCapsuleComponent* Capsule = Rider->GetCapsuleComponent();

@@ -78,28 +78,42 @@ def run():
     def combat():
         yield from reset()
         target = spawn(unreal.ScalebornPracticeTarget, rider.get_actor_location() + unreal.Vector(118, 0, -half))
+        yield from tap("LeftMouseButton")
+        yield from watch("Lead_Jab")
+        yield from until(lambda: target.hits >= 1, "The lead jab did not damage its target", 5)
+        yield from finished("Lead_Jab")
+        yield from reset()
+        target.set_actor_location(rider.get_actor_location() + unreal.Vector(118, 0, -half), False, True)
+        yield from frames(10)
         player.simulate_key("W", True)
         yield from frames(3)
         yield from tap("LeftMouseButton")
         player.simulate_key("W", False)
         yield from watch("Cross_Punch")
-        yield from until(lambda: target.hits >= 1, "The cross did not damage its target", 5)
+        yield from until(lambda: target.hits >= 2, "The cross did not damage its target", 5)
         yield from finished("Cross_Punch")
         yield from frames(18)
         yield from tap("V")
         yield from watch("Kicking")
-        yield from until(lambda: target.hits >= 2, "The kick did not damage its target", 5)
+        yield from until(lambda: target.hits >= 3, "The kick did not damage its target", 5)
         yield from finished("Kicking")
         yield from frames(18)
         target.destroy_actor()
         player.simulate_key("RightMouseButton", True)
         try:
-            yield from watch("Block")
+            yield from watch("Standing_Idle_To_Fight_Idle")
             yield from watch("Block_Hold")
         finally:
             player.simulate_key("RightMouseButton", False)
-        yield from finished("Block_Hold")
-        return {"hits": 2, "unarmed_guard": True}
+        yield from watch("Fight_Idle_To_Standing_Idle")
+        yield from finished("Fight_Idle_To_Standing_Idle")
+        yield from tap("LeftMouseButton")
+        for step in ("Lead_Jab", "Cross_Punch", "Hook_Punch", "Uppercut"):
+            yield from watch(step)
+            if step != "Uppercut":
+                yield from tap("LeftMouseButton")
+        yield from finished("Uppercut")
+        return {"hits": 3, "unarmed_guard_transitions": True, "uppercut_finisher": True}
 
     def evades():
         yield from reset()
@@ -123,9 +137,23 @@ def run():
         yield from frames(3)
         yield from tap("Q")
         player.simulate_key("LeftShift", False)
-        yield from watch("Flip_Evade")
-        yield from finished("Flip_Evade")
-        return {"left_step": True, "backstep": True, "flip": True}
+        yield from watch("Backflip")
+        yield from finished("Backflip")
+        yield from reset()
+        before = rider.get_actor_location()
+        player.simulate_key("LeftShift", True)
+        player.simulate_key("W", True)
+        try:
+            yield from frames(3)
+            yield from tap("Q")
+            yield from watch("Forward_Roll")
+        finally:
+            player.simulate_key("W", False)
+            player.simulate_key("LeftShift", False)
+        yield from finished("Forward_Roll")
+        travel = rider.get_actor_location().x - before.x
+        assert 90 < travel < 280, f"Unexpected roll travel: {travel:.1f} cm"
+        return {"left_step": True, "backstep": True, "backflip": True, "roll_cm": round(travel, 1)}
 
     def cover():
         yield from reset()
@@ -138,7 +166,7 @@ def run():
         yield from frames(4)
         assert "Take cover" in player.get_traversal_prompt(), f"{player.get_traversal_prompt()} at {rider.get_actor_location()}, {clip()}"
         yield from tap("E")
-        yield from watch("Cover_Idle")
+        yield from watch("Leaning_On_A_Wall")
         start = rider.get_actor_location()
         player.simulate_key("D", True)
         try:
@@ -216,7 +244,7 @@ def run():
         crate.destroy_actor()
         crop = spawn(unreal.ScalebornRiderInteractable, ground + unreal.Vector(120, 0, 0), unreal.ScalebornInteraction.CROP)
         yield from until(lambda: "Plant seeds" in player.get_traversal_prompt(), "Crop has no plant prompt", 6)
-        for motion, prompt in (("Dig_And_Plant_Seeds", "Water seedlings"), ("Watering", "Harvest crop"), ("Pick_Fruit", "Plant seeds")):
+        for motion, prompt in (("Dig_And_Plant_Seeds", "Water seedlings"), ("Watering", "Harvest crop"), ("Pull_Plant", "Plant seeds")):
             yield from tap("E")
             yield from watch(motion)
             yield from finished(motion)
@@ -230,12 +258,16 @@ def run():
         unreal.GameplayStatics.apply_damage(rider, 10, None, source, None)
         yield from watch("Punch_Impact")
         yield from finished("Punch_Impact")
+        source.set_actor_location(rider.get_actor_location() + unreal.Vector(0, -140, 0), False, True)
+        unreal.GameplayStatics.apply_damage(rider, 10, None, source, None)
+        yield from watch("Rib_Hit")
+        yield from finished("Rib_Hit")
         unreal.GameplayStatics.apply_damage(rider, 75, None, source, None)
         yield from watch("Sweep_Fall")
-        yield from watch("Getting_Up")
-        yield from finished("Getting_Up")
+        yield from watch("Recover_From_Back")
+        yield from finished("Recover_From_Back")
         source.destroy_actor()
-        return {"frontal_reaction": True, "knockdown_and_get_up": True}
+        return {"frontal_reaction": True, "rib_hit": True, "knockdown_and_get_up": True}
 
     def new_motions():
         yield from reset()
@@ -325,10 +357,10 @@ def run():
         try:
             yield from frames(4)
             yield from tap("Z")
-            yield from watch("Climbing_Down")
+            yield from watch("Ledge_Descent")
         finally:
             player.simulate_key("LeftControl", False)
-        yield from finished("Climbing_Down")
+        yield from finished("Ledge_Descent")
         yield from until(movement.is_moving_on_ground, "Scarlett did not land below the ledge")
         assert (rider.get_actor_location() - at).x > 100 and abs(rider.get_actor_location().z - at.z) < 15
         ledge.destroy_actor()
@@ -336,11 +368,46 @@ def run():
                 "casting_spell": True, "climbed_down": True}
 
     available = set(map(str, anim.get_rider_animation_ids()))
-    expected = json.loads((PROJECT / "Saved/mixamo_animations.json").read_text())["entries"]
-    assert set(expected).issubset(available), f"Missing Mixamo entries: {set(expected) - available}"
+    expected = set(json.loads((PROJECT / "Saved/mixamo_animations.json").read_text())["entries"])
+    supplemental = PROJECT / "Saved/mixamo_animations_supplement.json"
+    if supplemental.is_file():
+        expected.update(json.loads(supplemental.read_text())["entries"])
+    assert expected.issubset(available), f"Missing Mixamo entries: {expected - available}"
     results["imported_catalog"] = {"passed": True, "clips": len(expected)}
+
+    def posture_and_rest():
+        yield from reset()
+        player.simulate_key("LeftControl", True)
+        try:
+            yield from watch("Standing_To_Crouched")
+            yield from watch("Crouch_Hold")
+        finally:
+            player.simulate_key("LeftControl", False)
+        yield from watch("Crouch_Rise")
+        yield from finished("Crouch_Rise")
+
+        yield from tap("F6")
+        yield from watch("Ground_Sit")
+        yield from watch("Sitting_On_Ground_Idle")
+        before = rider.get_actor_location()
+        player.simulate_key("W", True)
+        try:
+            yield from watch("Ground_Stand")
+            yield from finished("Ground_Stand")
+            yield from until(lambda: rider.get_actor_location().x > before.x + 45, "Movement stayed locked after standing")
+        finally:
+            player.simulate_key("W", False)
+        yield from reset()
+        yield from tap("F6")
+        yield from watch("Sitting_On_Ground_Idle")
+        yield from tap("F5")
+        yield from watch("Start_Bicycle_Sit_Up")
+        yield from watch("End_Bicycle_Sit_Up")
+        yield from finished("End_Bicycle_Sit_Up")
+        return {"sneak_transitions": True, "movement_exits_ground_rest": True, "floor_exercise": True}
+
     for name, test in (("combat", combat), ("evades", evades), ("cover", cover), ("paired_and_rifle", paired_and_rifle),
-                       ("field_work", field_work), ("new_motions", new_motions), ("reactions", reactions)):
+                       ("field_work", field_work), ("posture_and_rest", posture_and_rest), ("new_motions", new_motions), ("reactions", reactions)):
         try:
             results[name] = {"passed": True, **(yield from test())}
         except Exception:

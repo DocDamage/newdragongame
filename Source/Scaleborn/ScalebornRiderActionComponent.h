@@ -169,6 +169,8 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Scarlett|Traversal")
 	void SetSneaking(bool bHeld);
+
+	void PlayCropAnimation(FName Preferred, FName Fallback, const FVector& At, float Duration);
 	void ToggleCrawl();
 	bool IsCrawling() const { return CrawlPhase != ECrawlPhase::None; }
 
@@ -252,7 +254,7 @@ private:
 	{
 		None, BackEvade, Stagger, Dive, GroundCast, HoverCast, Sword, Grapple, Recall, Emote, ShieldDive, Traversal,
 		Portal, Ward, Distraction, PlantSword, Shadowstrike, AirBrake, Knockdown, RopeSwing, WorldUse,
-		Cover, PairedAction, ChainGrapple, Execution
+		Cover, PairedAction, ChainGrapple, Execution, GroundRest, FurnitureRest
 	};
 	enum class EAttackDirection : uint8 { Neutral, Forward, Side, Back };
 	enum class EComboWeapon : uint8 { Unarmed, Blades, Axe, Bow, Polearm, Hammer, Knife, GreatSword, SwordShield, ShatteredOath };
@@ -348,6 +350,26 @@ private:
 	bool StartTechnique(ETechniqueAction Action, const TCHAR* Clip, float PlayRate = 1.f, bool bLock = true, bool bLoop = false);
 	void NextTechniqueClip(const TCHAR* Clip, bool bLoop = false, float PlayRate = 1.f);
 	void TickTechnique(float DeltaTime);
+	void StandFromGroundRest();
+	struct FFurnitureSeat
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Mesh;
+		FVector Surface = FVector::ZeroVector;
+		FVector Facing = FVector::ForwardVector;
+		bool bBench = false;
+	};
+	TOptional<FFurnitureSeat> FindFurnitureSeat() const;
+	bool BeginFurnitureRest(const FFurnitureSeat& Seat);
+	bool TryStandFromFurniture();
+	void TickFurnitureRest(float Progress, bool bMoveRequested);
+	void ClearFurnitureRest();
+	TWeakObjectPtr<UStaticMeshComponent> SeatedFurniture;
+	FVector FurnitureMeshOrigin = FVector::ZeroVector;
+	FVector FurniturePoseOffset = FVector::ZeroVector;
+	FVector FurnitureStandingSpot = FVector::ZeroVector;
+	bool bFurnitureMeshOffset = false;
+	bool bFurnitureStandRequested = false;
+	bool TickSneakPosture(bool bMoving, float LookYaw, float DeltaTime);
 	bool BeginAdvancedTechnique(EScalebornRiderTechnique Technique);
 	void TickAdvancedTechnique(float DeltaTime, float Progress);
 	bool CancelAdvancedTechnique();
@@ -738,6 +760,7 @@ private:
 	int32 TechniqueStage = 0;
 	bool bTechniqueReleased = false;
 	bool bTechniqueFlying = false;
+	bool bKnockedDownForward = false;
 	bool bChargedBow = false;
 	FVector TechniqueTarget = FVector::ZeroVector;
 	FVector TechniqueOrigin = FVector::ZeroVector;

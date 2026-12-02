@@ -66,6 +66,7 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 {
 	if (IsSmokingCannabis()) return GetSmokingPrompt();
 	if (IsPlayingExecution()) return {};
+	if (TechniqueAction == ETechniqueAction::FurnitureRest) return TEXT("E / Y Stand up");
 	if (TechniqueAction == ETechniqueAction::ChainGrapple) return GetChainGrapplePrompt();
 	if (TechniqueAction == ETechniqueAction::Cover) return TEXT("A / D Slide along cover   W Peek   E / Q Leave cover");
 	if (PushedBarrow.IsValid() && CombatAction == ECombatAction::None)
@@ -107,6 +108,8 @@ FString UScalebornRiderActionComponent::GetWorldInteractionPrompt() const
 			return FString(Resident->GetResidentGreeting().IsEmpty() ? TEXT("E / Y Interact with ")
 				: TEXT("E / Y Talk to ")) + Resident->GetPopulationName();
 	}
+	if (const auto Seat = FindFurnitureSeat())
+		return Seat->bBench ? TEXT("E / Y Sit on bench") : TEXT("E / Y Sit on chair");
 	if (const FString Paired = GetPairedActionPrompt(); !Paired.IsEmpty()) return Paired;
 	if (const FString Chain = GetChainGrapplePrompt(); !Chain.IsEmpty()) return Chain;
 	FHitResult Wall;
@@ -120,7 +123,7 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 		if (SmokingStage == ESmokingStage::HoldIdle) SetSmokingStage(ESmokingStage::Inhale);
 		return true;
 	}
-	if (IsPlayingExecution()) return true;
+	if (IsPlayingExecution() || TryStandFromFurniture()) return true;
 	if (TechniqueAction == ETechniqueAction::Cover) return TryCover();
 	if (TechniqueAction == ETechniqueAction::PairedAction) return TryPairedAction();
 	if (TechniqueAction == ETechniqueAction::ChainGrapple) return TryChainGrapple();
@@ -199,6 +202,11 @@ bool UScalebornRiderActionComponent::TryWorldInteraction()
 				return true;
 			}
 		}
+		if (const auto Seat = FindFurnitureSeat())
+		{
+			if (!BeginFurnitureRest(*Seat)) ShowMessage(TEXT("There is not enough room to sit here"));
+			return true;
+		}
 		return TechniqueAction == ETechniqueAction::WorldUse || TryPromptedExecution() || TryPairedAction() || TryChainGrapple() || TryCover();
 	}
 	return UseWorldInteractable(*Target);
@@ -231,8 +239,9 @@ bool UScalebornRiderActionComponent::UseWorldInteractable(AScalebornRiderInterac
 		}
 		return false;
 	}
-	const FName Clip = Selected == Default && Target->IsHarvestReady() ? PreferRiderClip(HarvestClip, Selected) : Selected;
-	const float Rate = Clip.ToString().StartsWith(TEXT("Mixamo/Field_Work/Pick_Fruit"))
+	const FName PullPlant(TEXT("Mixamo/Field_Work/Pull_Plant"));
+	const FName Clip = Selected == Default && Target->IsHarvestReady() ? PreferRiderClip(PullPlant, Selected) : Selected;
+	const float Rate = Clip == PullPlant || Clip == HarvestClip
 		? FMath::Max(1.f, Animation->GetClipLength(Clip) / 2.f) : 1.1f;
 	return BeginWorldUse(*Target, Clip, Rate);
 }

@@ -65,7 +65,27 @@ def loose_group(stem):
     return "Actions"
 
 
-def stage(pilot):
+def supplemental_files():
+    incoming = PROJECT.parent
+    for file in sorted((incoming / "sit animations").glob("*.fbx")):
+        yield "Seated and Floor", file
+    groups = {
+        "Acrobatics": {"Backflip", "Stand To Roll"},
+        "Field Work": {"Plant Tree", "Pull Plant"},
+        "Ground Recovery": {"Getting Up", "Kip Up", "Stand Up"},
+        "Traversal Transitions": {"Climbing Down"},
+        "Unarmed Combat": {"Lead Jab", "Uppercut", "Standing Idle To Fight Idle", "Fight Idle To Standing Idle"},
+    }
+    for file in sorted((incoming / "stand animations").glob("*.fbx")):
+        group = next((name for name, stems in groups.items() if file.stem in stems), "Posture")
+        yield group, file
+    for name in ("Getting Bit", "Rib Hit"):
+        file = incoming / f"{name}.fbx"
+        if file.is_file():
+            yield "Hit Reactions", file
+
+
+def stage(pilot, supplemental_only=False):
     STAGED.mkdir(parents=True, exist_ok=True)
     files, aliases, sources = {}, {}, {}
 
@@ -83,13 +103,17 @@ def stage(pilot):
             filename.write_bytes(data)
         aliases[alias], sources[alias] = name, origin
 
-    loose_files = list(FOLDER.glob("*.fbx"))
-    for folder in FOLDER.glob("Mixamo *"):
-        if folder.is_dir():
-            loose_files.extend(folder.rglob("*.fbx"))
-    for file in sorted(loose_files):
-        if file.stem not in EXISTING:
-            add(loose_group(file.stem), file.stem, file.read_bytes(), file.relative_to(FOLDER).as_posix())
+    if not supplemental_only:
+        loose_files = list(FOLDER.glob("*.fbx"))
+        for folder in FOLDER.glob("Mixamo *"):
+            if folder.is_dir():
+                loose_files.extend(folder.rglob("*.fbx"))
+        for file in sorted(loose_files):
+            if file.stem not in EXISTING:
+                add(loose_group(file.stem), file.stem, file.read_bytes(), file.relative_to(FOLDER).as_posix())
+    if not pilot:
+        for group, file in supplemental_files():
+            add(group, file.stem, file.read_bytes(), file.relative_to(PROJECT.parent).as_posix())
     reference = None
     for archive in sorted(FOLDER.glob("* Pack.zip")):
         group = archive.stem.removesuffix(" Pack")
@@ -102,10 +126,16 @@ def stage(pilot):
                     if reference is None:
                         reference = pack.read(entry)
                     continue
-                add(group, filename.stem, pack.read(entry), f"{archive.name}/{filename.name}")
-    if reference is None or not aliases:
-        raise RuntimeError("The Mixamo source files or the Lola reference mesh are missing")
-    (STAGED / "SK_MixamoReference.fbx").write_bytes(reference)
+                if not supplemental_only:
+                    add(group, filename.stem, pack.read(entry), f"{archive.name}/{filename.name}")
+        if supplemental_only and reference:
+            break
+    if not aliases:
+        raise RuntimeError("The Mixamo source files are missing")
+    if reference is not None:
+        (STAGED / "SK_MixamoReference.fbx").write_bytes(reference)
+    elif not shared.ASSETS.does_asset_exist(f"{SOURCE}/SK_MixamoReference"):
+        raise RuntimeError("The Lola reference mesh is missing")
     return aliases, sources
 
 
@@ -230,10 +260,149 @@ def field_segments(entries, mesh):
     return result
 
 
-def run(pilot):
+
+def supplemental_segments(entries, mesh):
+    definitions = (
+        ("Seated_And_Floor/Standing_Up", "Ground_Sit", 18, 128, True),
+        ("Seated_And_Floor/Standing_Up", "Ground_Stand", 18, 128, False),
+        ("Posture/Standing_To_Crouched", "Crouch_Hold", 18, 19, False),
+        ("Posture/Crouch_To_Stand", "Crouch_Rise", 8, 51, False),
+        ("Ground_Recovery/Getting_Up", "Recover_From_Back", 24, 167, False),
+        ("Ground_Recovery/Stand_Up", "Recover_From_Front", 33, 198, False),
+        ("Acrobatics/Stand_To_Roll", "Forward_Roll", 8, 61, False),
+        ("Traversal_Transitions/Climbing_Down", "Ledge_Descent", 8, 74, False),
+    )
+    if not any(f"Mixamo/{alias}" in entries for alias, *_ in definitions):
+        return {}
+
+    poses = unreal.AnimPoseExtensions
+    bake = runpy.run_path(str(PROJECT / "Scripts/build_motifect_combat.py"))["make_segment"]
+    result = {}
+    for alias, name, first, last, reverse in definitions:
+        source = entries.get(f"Mixamo/{alias}")
+        if not source:
+            continue
+        group = alias.split("/")[0]
+        roll = group == "Acrobatics"
+        fit_for_capsule = group in {"Ground_Recovery", "Traversal_Transitions"}
+        descending = group == "Traversal_Transitions"
+        tape = source.get_editor_property("data_model_interface")
+        tracks = set(tape.get_bone_track_names())
+        sampled_roots = {str(key): key for key in tracks if str(key) in {"root", "pelvis"}}
+        roll_origin = None
+
+        def fit_pelvis(pose):
+            nonlocal roll_origin
+            sample = {bone: poses.get_bone_pose(pose, bone, unreal.AnimPoseSpaces.LOCAL)
+                      for bone in poses.get_bone_names(pose) if bone in tracks}
+            root_key = sampled_roots["root"]
+            pelvis = poses.get_bone_pose(pose, "pelvis", unreal.AnimPoseSpaces.WORLD)
+            source_root = sample[root_key].translation
+            if roll_origin is None:
+                roll_origin = source_root
+            horizontal = unreal.Vector(source_root.x - roll_origin.x, source_root.y - roll_origin.y, 0)
+            root = unreal.Transform()
+            root.translation = horizontal * .38 if roll else unreal.Vector()
+            pelvis.translation = unreal.Vector(
+                pelvis.translation.x - source_root.x, pelvis.translation.y - source_root.y, pelvis.translation.z)
+            if descending:
+                # The source starts on a raised step. The gameplay capsule
+                # supplies the ledge height and carries the fitted pose down.
+                support = min(poses.get_bone_pose(pose, bone, unreal.AnimPoseSpaces.WORLD).translation.z
+                              for bone in ("foot_l", "foot_r"))
+                pelvis.translation = pelvis.translation - unreal.Vector(0, 0, max(0, support - 8))
+            sample[root_key] = root
+            sample[sampled_roots["pelvis"]] = pelvis
+            return sample
+
+        path = f"{DEST}/Gameplay/MX_Supplement_{name}"
+        if shared.ASSETS.does_asset_exist(path):
+            clip = shared.BUILD["require_asset"](path)
+        else:
+            clip = bake(path.rsplit("/", 1)[-1], DEST, source.get_name(), first, last, 1, mesh,
+                        output=f"{DEST}/Gameplay", root_motion=roll, preserve_root=True,
+                        should_retarget=False, animated_feet=True, reverse=reverse,
+                        sample_local=fit_pelvis if roll or fit_for_capsule else None)
+        result[f"Mixamo/{group}/{name}"] = clip, alias
+    return result
+
+
+
+def remaining_gameplay_segments(entries, mesh):
+    definitions = (
+        ("Seated_And_Floor/Stand_To_Sit", "Seat_Hold", 56, 57, "authored"),
+        ("Seated_And_Floor/Sit_To_Stand", "Seat_Stand", 0, 68, "seat"),
+        ("Posture/Crouching", "Settle_Into_Crouch", 43, 91, "stationary"),
+        ("Posture/Crouching", "Deep_Crouch_Hold", 91, 120, "stationary"),
+        ("Posture/Crouch_Turn_To_Standl", "Crouch_Rise_Left", 0, 25, "turn"),
+        ("Posture/Crouch_Turn_To_Standr", "Crouch_Rise_Right", 0, 25, "turn"),
+        ("Ground_Recovery/Stand_Up", "Prone_Hold", 33, 34, "stationary"),
+        ("Hit_Reactions/Getting_Bit", "Bite_Recoil", 25, 112, "recoil"),
+    )
+    if not any(f"Mixamo/{alias}" in entries for alias, *_ in definitions):
+        return {}
+
+    poses = unreal.AnimPoseExtensions
+    bake = runpy.run_path(str(PROJECT / "Scripts/build_motifect_combat.py"))["make_segment"]
+    output = f"{DEST}/Gameplay"
+    result = {}
+    for alias, name, first, last, mode in definitions:
+        source = entries.get(f"Mixamo/{alias}")
+        if not source:
+            continue
+        group = alias.split("/")[0]
+        path = f"{output}/MX_Supplement_{name}"
+        if shared.ASSETS.does_asset_exist(path):
+            result[f"Mixamo/{group}/{name}"] = shared.BUILD["require_asset"](path), alias
+            continue
+
+        model = source.get_editor_property("data_model_interface")
+        tracks = set(model.get_bone_track_names())
+        root_key = next(key for key in tracks if str(key) == "root")
+        pelvis_key = next(key for key in tracks if str(key) == "pelvis")
+        origin = None
+
+        def fit(pose):
+            nonlocal origin
+            sample = {bone: poses.get_bone_pose(pose, bone, unreal.AnimPoseSpaces.LOCAL)
+                      for bone in poses.get_bone_names(pose) if bone in tracks}
+            root = sample[root_key]
+            if mode == "seat":
+                # Align the standing-up take to the sit-down take's chair and planted feet.
+                root.translation -= unreal.Vector(0, 47.5, 0)
+                sample[root_key] = root
+                return sample
+
+            pelvis = poses.get_bone_pose(pose, pelvis_key, unreal.AnimPoseSpaces.WORLD)
+            travel = root.translation
+            if origin is None:
+                origin = root
+            horizontal = unreal.Vector(travel.x - origin.translation.x, travel.y - origin.translation.y, 0)
+            adjusted = unreal.Transform()
+            if mode == "turn":
+                turn = unreal.MathLibrary.normalized_delta_rotator(root.rotation.rotator(), origin.rotation.rotator()).yaw
+                adjusted.rotation = unreal.Rotator(yaw=turn).quaternion()
+                adjusted.translation = horizontal * .45
+            elif mode == "recoil":
+                adjusted.translation = horizontal * .32
+            pelvis.translation += adjusted.translation - unreal.Vector(travel.x, travel.y, 0)
+            # Keep vertical body motion in the skeletal pose. Grounded root
+            # motion transfers the turn or retreat through the rider's capsule.
+            sample[root_key] = adjusted
+            sample[pelvis_key] = unreal.MathLibrary.make_relative_transform(pelvis, adjusted)
+            return sample
+
+        clip = bake(path.rsplit("/", 1)[-1], DEST, source.get_name(), first, last, 1, mesh, output=output,
+                    root_motion=mode in {"turn", "recoil"}, preserve_root=True, should_retarget=False,
+                    animated_feet=True, sample_local=fit if mode != "authored" else None)
+        result[f"Mixamo/{group}/{name}"] = clip, alias
+    return result
+
+
+def run(pilot, supplemental_only=False):
     unreal.SystemLibrary.execute_console_command(None, "Interchange.FeatureFlags.Import.FBX 0")
     build = shared.BUILD
-    aliases, sources = stage(pilot)
+    aliases, sources = stage(pilot, supplemental_only)
     names = list(dict.fromkeys(aliases.values()))
     unreal.log(f"SCALEBORN MIXAMO staged {len(aliases)} entries and {len(names)} unique clips")
     source = shared.import_fbx("SK_MixamoReference", destination=SOURCE, staging=STAGING)
@@ -255,7 +424,9 @@ def run(pilot):
     for start in range(0, len(pending), 20):
         originals = import_set(pending[start:start + 20], skeleton)
         if donor is None:
-            donor = create_retargeter(source, target, next(iter(originals.values())))
+            donor = shared.ASSETS.load_asset(f"{SOURCE}/RTG_MixamoScarlett") if supplemental_only else None
+            if not donor:
+                donor = create_retargeter(source, target, next(iter(originals.values())))
         entries = {name: shared.ASSETS.find_asset_data(clip.get_path_name()) for name, clip in originals.items()}
         retargeted = build["retarget"]("Mixamo", list(entries.values()), target, output=DEST,
                                       source_mesh=source.get_path_name(), donor=donor.get_path_name())
@@ -271,13 +442,15 @@ def run(pilot):
                 raise RuntimeError(f"Could not save {name}")
         unreal.log(f"SCALEBORN MIXAMO retargeted {len(clips)}/{len(names)} clips")
     measurements = {name: measure(clip, target) for name, clip in clips.items()
-                    if pilot or any(name.endswith("_" + label) for label in PILOT)}
+                    if pilot or supplemental_only or any(name.endswith("_" + label) for label in PILOT)}
     entries = {alias: clips[name] for alias, name in aliases.items()}
     if not pilot:
-        for alias, (clip, source) in field_segments(entries, target).items():
+        segments = {**field_segments(entries, target), **supplemental_segments(entries, target),
+                    **remaining_gameplay_segments(entries, target)}
+        for alias, (clip, source) in segments.items():
             entries[alias] = clip
             sources[alias] = sources[f"Mixamo/{source}"]
-        catalog.set_editor_property("clips", entries)
+        catalog.set_editor_property("clips", {**previous, **entries} if supplemental_only else entries)
         if not shared.ASSETS.save_loaded_asset(catalog, False):
             raise RuntimeError("Could not save Scarlett's Mixamo animation library")
     groups = dict(Counter(alias.split("/")[1] for alias in entries))
@@ -289,13 +462,14 @@ def run(pilot):
 
 if __name__ == "__main__":
     pilot = os.environ.get("SCALEBORN_NEW_PACKS_TEST") == "pilot"
+    supplemental_only = os.environ.get("SCALEBORN_MIXAMO_SUPPLEMENT_ONLY") == "1"
     try:
-        report = run(pilot)
+        report = run(pilot, supplemental_only)
         unreal.log(f"SCALEBORN MIXAMO IMPORT PASS [{report['count']}] clips")
     except Exception:
         report = {"error": traceback.format_exc()}
         unreal.log_error(report["error"])
     finally:
-        suffix = "_pilot" if pilot else ""
+        suffix = "_supplement" if supplemental_only else "_pilot" if pilot else ""
         (PROJECT / f"Saved/mixamo_animations{suffix}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         unreal.SystemLibrary.quit_editor()

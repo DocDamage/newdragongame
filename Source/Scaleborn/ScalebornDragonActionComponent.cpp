@@ -13,6 +13,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
+#include "ScalebornBiteDamage.h"
 #include "GameFramework/PhysicsVolume.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
@@ -505,6 +506,9 @@ void UScalebornDragonActionComponent::TickAction(float DeltaTime)
 void UScalebornDragonActionComponent::TickHits()
 {
 	ACharacter* D = Dragon();
+	const bool bBite = Current.Clip == TEXT("Bite_Fast") || Current.Clip == TEXT("Bite_Heavy")
+		|| Current.Clip == TEXT("Bite_Combo") || Current.Clip == TEXT("Swoop_Bite");
+	const TSubclassOf<UDamageType> DamageType = bBite ? UScalebornBiteDamage::StaticClass() : UDamageType::StaticClass();
 	for (FHit& Hit : Current.Hits)
 	{
 		if (Hit.bDone || Current.Time < Hit.Time * Current.Length)
@@ -533,7 +537,7 @@ void UScalebornDragonActionComponent::TickHits()
 				continue;
 			}
 			Struck.Add(Victim);
-			UGameplayStatics::ApplyDamage(Victim, Hit.Damage, D->GetController(), D, UDamageType::StaticClass());
+			UGameplayStatics::ApplyDamage(Victim, Hit.Damage, D->GetController(), D, DamageType);
 			if (Hit.Push > 0.f)
 			{
 				const FVector Dir = (Victim->GetActorLocation() - D->GetActorLocation()).GetSafeNormal2D();
