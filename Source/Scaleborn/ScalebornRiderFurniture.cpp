@@ -15,7 +15,7 @@ namespace
 {
 	constexpr double AuthoredSeatDepth = 48.5;
 	constexpr double AuthoredSeatHeight = 45.0;
-	constexpr double Reach = 185.0;
+	constexpr double FurnitureInteractionReach = 185.0;
 	const TCHAR* SitDown = TEXT("Mixamo/Seated_And_Floor/Stand_To_Sit");
 	const TCHAR* SeatHold = TEXT("Mixamo/Seated_And_Floor/Seat_Hold");
 	const TCHAR* StandUp = TEXT("Mixamo/Seated_And_Floor/Seat_Stand");
@@ -70,9 +70,9 @@ TOptional<UScalebornRiderActionComponent::FFurnitureSeat> UScalebornRiderActionC
 	TArray<FOverlapResult> Overlaps;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(NearbyFurniture), false, Rider);
 	const FCollisionObjectQueryParams Objects(ECC_TO_BITFIELD(ECC_WorldStatic) | ECC_TO_BITFIELD(ECC_WorldDynamic) | ECC_TO_BITFIELD(ECC_PhysicsBody));
-	GetWorld()->OverlapMultiByObjectType(Overlaps, At, FQuat::Identity, Objects, FCollisionShape::MakeSphere(Reach), Query);
+	GetWorld()->OverlapMultiByObjectType(Overlaps, At, FQuat::Identity, Objects, FCollisionShape::MakeSphere(FurnitureInteractionReach), Query);
 
-	double Nearest = FMath::Square(Reach);
+	double Nearest = FMath::Square(FurnitureInteractionReach);
 	TOptional<FFurnitureSeat> Result;
 	for (const FOverlapResult& Overlap : Overlaps)
 	{

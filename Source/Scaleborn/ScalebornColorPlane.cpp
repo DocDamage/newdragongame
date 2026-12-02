@@ -30,7 +30,7 @@ int32 UScalebornColorPlane::NativePaint(const FPaintArgs& Args, const FGeometry&
 	if (Size.X < 12.f || Size.Y < 12.f) return Layer;
 
 	const FPaintGeometry Surface = Geometry.ToPaintGeometry();
-	const FLinearColor Gold(.96f, .77f, .43f);
+	const FLinearColor SelectionOutlineColor(.96f, .77f, .43f);
 	static const FSlateRoundedBoxBrush Ring(FLinearColor::Transparent, 6.f, FLinearColor::White, 2.f);
 	static const FSlateRoundedBoxBrush Outline(FLinearColor::Transparent, 6.f, FLinearColor::Black, 2.f);
 
@@ -68,7 +68,7 @@ int32 UScalebornColorPlane::NativePaint(const FPaintArgs& Args, const FGeometry&
 		Geometry.ToPaintGeometry(Marker, FSlateLayoutTransform(Position - Half)), &Ring);
 	if (bKeyboardEditing)
 	{
-		static const FSlateRoundedBoxBrush Active(FLinearColor::Transparent, 2.f, Gold, 2.f);
+		static const FSlateRoundedBoxBrush Active(FLinearColor::Transparent, 2.f, SelectionOutlineColor, 2.f);
 		FSlateDrawElement::MakeBox(Elements, ++Layer, Surface, &Active);
 	}
 	return Layer;

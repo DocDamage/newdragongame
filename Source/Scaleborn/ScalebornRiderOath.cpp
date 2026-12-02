@@ -53,8 +53,8 @@ void UScalebornRiderActionComponent::UpdateStowedOath()
 void UScalebornRiderActionComponent::RefreshWearableWeaponFit()
 {
 	if ((!Quiver && !StowedOath) || !Rider) return;
-	const auto* Outfit = Rider->FindComponentByClass<UScalebornOutfitComponent>();
-	const FVector2f Clearance = Outfit ? Outfit->GetWeaponCarryClearance() : FVector2f::ZeroVector;
+	const auto* OutfitComponent = Rider->FindComponentByClass<UScalebornOutfitComponent>();
+	const FVector2f Clearance = OutfitComponent ? OutfitComponent->GetWeaponCarryClearance() : FVector2f::ZeroVector;
 	if (Quiver) Quiver->SetRelativeLocation(QuiverRestOffset + QuiverOutward * Clearance.Y);
 	if (StowedOath)
 		StowedOath->SetRelativeLocation(OathCarryOffset + OathCarryOffset.GetSafeNormal2D() * Clearance.X);
