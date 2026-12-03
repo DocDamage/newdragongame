@@ -11,6 +11,8 @@ param(
     [switch]$ArenaSerialAssetCompilation,
     [ValidateSet('harbor_cobblestones','turning_junction','arena_approach','arena_portal','arena_sand_and_inner_trim')]
     [string]$ArenaCaptureView,
+    [ValidateRange(8,15)]
+    [double]$ArenaRenderCommitFloorGiB = 15,
     [switch]$ContinueArenaEntry,
     [switch]$PreviewArenaFit
 )
@@ -57,6 +59,9 @@ if ($Mode -ne 'Audit') {
     throw 'Audit does not take an approval report'
 }
 if ($Render -and $Mode -notin @('Replay','ArenaPreview')) { throw 'Render is available for the read-only Replay and ArenaPreview stages' }
+if ($PSBoundParameters.ContainsKey('ArenaRenderCommitFloorGiB') -and (!$Render -or $Mode -ne 'ArenaPreview')) {
+    throw 'ArenaRenderCommitFloorGiB is available only for rendered Arena previews'
+}
 if ($CompactArenaPreview -and (!$Render -or $Mode -ne 'ArenaPreview')) { throw 'CompactArenaPreview requires rendered ArenaPreview' }
 if ($ArenaSerialAssetCompilation -and $Mode -ne 'ArenaPreview') { throw 'ArenaSerialAssetCompilation requires ArenaPreview' }
 if ($ArenaCaptureView -and (!$Render -or $Mode -ne 'ArenaPreview')) { throw 'ArenaCaptureView requires rendered ArenaPreview' }
@@ -218,6 +223,8 @@ $arguments = @(
 $editor = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $watchdogMinutes = if ($combat) { 12 } else { 8 }
+$runtimeCommitFloorGiB = $ArenaRenderCommitFloorGiB
+$runtimePhysicalFloorGiB = 11
 $termination = $null
 $nextMemorySample = 0.
 $memorySamples = [System.Collections.Generic.List[object]]::new()
@@ -243,7 +250,8 @@ while (!$editor.WaitForExit(2000)) {
                 PhysicalGiB = $headroom.PhysicalGiB; CommitGiB = $headroom.CommitGiB;
                 ProcessPrivateBytes = $processPrivate; ProcessWorkingSetBytes = $processWorkingSet })
         }
-        if ($headroom -and ($headroom.PhysicalGiB -lt 11 -or $headroom.CommitGiB -lt 15)) { $termination = 'memory guard' }
+        if ($headroom -and ($headroom.PhysicalGiB -lt $runtimePhysicalFloorGiB -or
+            $headroom.CommitGiB -lt $runtimeCommitFloorGiB)) { $termination = 'memory guard' }
         $nextMemorySample = $clock.Elapsed.TotalSeconds + 5.
     }
     if (!$termination -and $clock.Elapsed.TotalMinutes -gt $watchdogMinutes) { $termination = "$watchdogMinutes-minute watchdog" }
@@ -282,6 +290,7 @@ $reportSha256 = if (Test-Path -LiteralPath $report -PathType Leaf) { (Get-FileHa
         StaticMeshCompilationMaxConcurrency = 1; TextureCompilationMaxConcurrency = 1; StaticMeshPlayInEditorMode = 0
     } } else { $null }
     StartupPhysicalGiB = $ready.PhysicalGiB; StartupCommitGiB = $ready.CommitGiB
+    RuntimePhysicalFloorGiB = $runtimePhysicalFloorGiB; RuntimeCommitFloorGiB = $runtimeCommitFloorGiB
     LowestPhysicalGiB = $lowestPhysicalGiB; LowestCommitGiB = $lowestCommitGiB
     LastSamplePhysicalGiB = $lastHeadroom.PhysicalGiB; LastSampleCommitGiB = $lastHeadroom.CommitGiB
     MemorySamples = $memorySamples.ToArray()

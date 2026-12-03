@@ -5,16 +5,10 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Misc/AutomationTest.h"
+#include "ScalebornGroundFootLock.h"
 #include "ScalebornGroundMotion.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
-
-// The runtime helper is deliberately exercised directly; no duplicate phase formula.
-namespace ScalebornGroundMontagePhase
-{
-	bool Resolve(const UAnimMontage& Montage, const UAnimSequence& Sequence, const FScalebornGroundClip& Clip,
-		float TrackSeconds, float InstanceRate, float& SourceSeconds, float& EffectiveCadence);
-}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FScalebornSignedGroundSegmentTest, "Scaleborn.Locomotion.SignedGroundSegment",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -102,14 +96,83 @@ bool FScalebornSignedGroundSegmentTest::RunTest(const FString& Parameters)
 	Slot.AnimTrack.AnimSegments.Add(SecondSegment);
 	TestFalse(TEXT("Ambiguous multiple segments reject"), Resolve(*FasterBackward, .6f, 1.f, Phase, Cadence));
 	Slot.AnimTrack.AnimSegments.RemoveAt(1);
-	Montage->SlotAnimTracks.AddDefaulted();
-	TestFalse(TEXT("Ambiguous multiple slots reject"), Resolve(*FasterBackward, .6f, 1.f, Phase, Cadence));
-	Montage->SlotAnimTracks.RemoveAt(1);
 	FScalebornGroundClip WrongClip;
 	WrongClip.Sequence = Forward;
 	WrongClip.Duration = Forward->GetPlayLength();
 	TestFalse(TEXT("Sequence/metadata identity mismatch rejects"),
 		ScalebornGroundMontagePhase::Resolve(*Montage, *FasterBackward, WrongClip, .6f, 1.f, Phase, Cadence));
+
+	TStrongObjectPtr<UAnimMontage> Incoming(UAnimMontage::CreateSlotAnimationAsDynamicMontage(
+		Forward, TEXT("DefaultSlot"), 0.f, 0.f, 1.f, 3));
+	if (!TestTrue(TEXT("Incoming test montage exists"), Incoming.IsValid())) return false;
+	FAnimSegment& IncomingSegment = Incoming->SlotAnimTracks[0].AnimTrack.AnimSegments[0];
+	FScalebornGroundClip From, To;
+	From.Contacts.SetNum(2);
+	To.Contacts.SetNum(2);
+	From.Contacts[0].PlantMarker = To.Contacts[0].PlantMarker = TEXT("LeftPlant");
+	From.Contacts[1].PlantMarker = To.Contacts[1].PlantMarker = TEXT("RightPlant");
+	From.Contacts[0].PlantTimes = {.2f};
+	From.Contacts[1].PlantTimes = {.7f};
+	To.Contacts[0].PlantTimes = {.25f};
+	To.Contacts[1].PlantTimes = {.75f};
+	const auto ConfigureTransfer = [&](UAnimSequence& Old, UAnimSequence& New)
+	{
+		SetAsset(Old);
+		Configure();
+		IncomingSegment.SetAnimReference(&New, true);
+		IncomingSegment.LoopingCount = 3;
+		IncomingSegment.StartPos = .17f;
+		IncomingSegment.AnimStartTime = .22f;
+		IncomingSegment.AnimEndTime = .92f;
+		From.Sequence = &Old;
+		To.Sequence = &New;
+		From.Duration = Old.GetPlayLength();
+		To.Duration = New.GetPlayLength();
+	};
+	const auto CheckTransfer = [&](const TCHAR* Label, UAnimSequence& Old, UAnimSequence& New,
+		float PreviousTrack, float ExpectedSource, float ExpectedIncomingSource)
+	{
+		float OldSource = 0.f;
+		TestTrue(FString::Printf(TEXT("%s outgoing engine source"), Label),
+			Segment.GetAnimationData(PreviousTrack, OldSource) == &Old);
+		TestEqual(FString::Printf(TEXT("%s outgoing source pose"), Label), OldSource, ExpectedSource, .001f);
+		const auto Track = ScalebornGroundMontagePhase::Transfer(
+			{*Montage, Old, From, PreviousTrack, 1.f}, {*Incoming, New, To, .45f, 1.f});
+		if (TestTrue(FString::Printf(TEXT("%s transfers anchors"), Label), Track.IsSet()))
+		{
+			float Source = 0.f;
+			TestTrue(FString::Printf(TEXT("%s incoming engine source"), Label),
+				IncomingSegment.GetAnimationData(*Track, Source) == &New);
+			TestEqual(FString::Printf(TEXT("%s incoming marker phase"), Label), Source, ExpectedIncomingSource, .001f);
+		}
+	};
+	ConfigureTransfer(*FasterForward, *FasterBackward);
+	CheckTransfer(TEXT("Forward to reverse rate-scaled offsets"), *FasterForward, *FasterBackward, .6f, .4f, .45f);
+	ConfigureTransfer(*FasterBackward, *FasterForward);
+	CheckTransfer(TEXT("Reverse to forward after loop wrap"), *FasterBackward, *FasterForward, 1.48f, .4f, .45f);
+	ConfigureTransfer(*FasterBackward, *FasterBackward);
+	CheckTransfer(TEXT("Reverse to reverse offsets"), *FasterBackward, *FasterBackward, .84f, .4f, .45f);
+	To.Contacts[0].PlantTimes = {.22f};
+	CheckTransfer(TEXT("Reverse incoming repeated segment endpoint"), *FasterBackward, *FasterBackward, 1.f, .2f, .22f);
+
+	To.Direction = -From.Direction;
+	const auto TransferReverse = [&]()
+	{
+		return ScalebornGroundMontagePhase::Transfer(
+			{*Montage, *FasterBackward, From, .84f, 1.f}, {*Incoming, *FasterBackward, To, .45f, 1.f}).IsSet();
+	};
+	TestFalse(TEXT("Opposite travel rejects handoff"), TransferReverse());
+	To.Direction = From.Direction;
+	IncomingSegment.AnimPlayRate = -1.f;
+	TestFalse(TEXT("Same source playback reversal rejects handoff"), TransferReverse());
+	IncomingSegment.AnimPlayRate = 1.f;
+	TestFalse(TEXT("From invalid track position rejects handoff"), ScalebornGroundMontagePhase::Transfer(
+		{*Montage, *FasterBackward, From, .1f, 1.f}, {*Incoming, *FasterBackward, To, .45f, 1.f}).IsSet());
+	const FAnimSegment ExtraIncomingSegment = IncomingSegment;
+	Incoming->SlotAnimTracks[0].AnimTrack.AnimSegments.Add(ExtraIncomingSegment);
+	TestFalse(TEXT("Multiple incoming segments reject handoff"), TransferReverse());
+	Montage->SlotAnimTracks.AddDefaulted();
+	TestFalse(TEXT("Ambiguous multiple slots reject"), Resolve(*FasterBackward, .6f, 1.f, Phase, Cadence));
 	TestEqual(TEXT("Forward source RateScale unchanged"), Forward->RateScale, 1.f, .001f);
 	TestEqual(TEXT("Reverse source RateScale unchanged"), Backward->RateScale, -1.f, .001f);
 	return true;

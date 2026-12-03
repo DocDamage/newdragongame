@@ -10,6 +10,22 @@ class UPrimitiveComponent;
 class USkeletalMeshComponent;
 struct FScalebornGroundClip;
 
+namespace ScalebornGroundMontagePhase
+{
+	struct FPlayback
+	{
+		const UAnimMontage& Montage;
+		const UAnimSequence& Sequence;
+		const FScalebornGroundClip& Clip;
+		float TrackSeconds;
+		float InstanceRate;
+	};
+
+	bool Resolve(const UAnimMontage& Montage, const UAnimSequence& Sequence, const FScalebornGroundClip& Clip,
+		float TrackSeconds, float InstanceRate, float& SourceSeconds, float& EffectiveCadence);
+	TOptional<float> Transfer(const FPlayback& Outgoing, const FPlayback& Incoming);
+}
+
 struct FScalebornGroundLeg
 {
 	FName Upper;

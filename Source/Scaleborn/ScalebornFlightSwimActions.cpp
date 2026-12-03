@@ -39,6 +39,9 @@ namespace
 	TAutoConsoleVariable<bool> CVarDragonShoreIncremental(TEXT("scaleborn.Dragon.ShoreIncremental"), false,
 		TEXT("Advance the validated mounted shallow-shore path with bounded swept steps."), ECVF_Default);
 
+	TAutoConsoleVariable<bool> CVarDragonShoreEarlyCenter(TEXT("scaleborn.Dragon.ShoreEarlyCenter"), false,
+		TEXT("Allow a screened early centerline approach for mounted incremental shore clearance."), ECVF_Default);
+
 	TAutoConsoleVariable<bool> CVarDragonShoreWadeLead(TEXT("scaleborn.Dragon.ShoreWadeLead"), false,
 		TEXT("Preview the authored shore reach during the verified incremental forward sweep."), ECVF_Default);
 	// The authored forehand plant envelope starts near 0.326 seconds. Keep the preview before it.
@@ -47,6 +50,8 @@ namespace
 	constexpr uint8 IncrementalShoreMode = 253;
 	constexpr double ShoreStepTolerance = 0.5;
 	constexpr double ShoreRetryDelay = 0.5;
+	constexpr double ShoreReach = 225.0;
+	constexpr double EarlyShoreReach = 480.0;
 
 	bool OwnsShoreMovement(const UCharacterMovementComponent& Move)
 	{
@@ -81,7 +86,7 @@ namespace
 	};
 
 	bool FindShallowShorePath(ACharacter& Dragon, const UCharacterMovementComponent& Move, double WaterZ,
-		double WadeDepth, FShoreClearancePath& Path)
+		double WadeDepth, FShoreClearancePath& Path, TOptional<float> EarlyWaterOffset = {})
 	{
 		UCapsuleComponent* Capsule = Dragon.GetCapsuleComponent();
 		if (Move.UpdatedComponent != Capsule || !Move.GetGravityDirection().Equals(FVector::DownVector))
@@ -101,7 +106,7 @@ namespace
 		const double MaxBankHeight = FMath::Min(WadeDepth * 0.5, 40.0);
 		const double Radius = Capsule->GetScaledCapsuleRadius();
 		const double HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
-		const FVector Advance = Direction * FMath::Min(2.5 * Radius, 225.0);
+		FVector Advance = Direction * FMath::Min(2.5 * Radius, ShoreReach);
 		const FQuat Rotation = Capsule->GetComponentQuat();
 		const FCollisionShape Shape = Capsule->GetCollisionShape();
 		const ECollisionChannel Channel = Capsule->GetCollisionObjectType();
@@ -115,8 +120,21 @@ namespace
 
 		FHitResult Lip;
 		static const FName ReferenceTerrainTag(TEXT("ScalebornReferenceTerrain"));
-		if (!World.SweepSingleByChannel(Lip, Start, Start + Advance, Rotation, Channel, Shape, Query, Response)
-			|| !Lip.GetActor() || !Lip.GetActor()->ActorHasTag(ReferenceTerrainTag))
+		bool bLip = World.SweepSingleByChannel(Lip, Start, Start + Advance, Rotation, Channel, Shape, Query, Response);
+		const APhysicsVolume* EarlyWater = nullptr;
+		if (!bLip && EarlyWaterOffset.IsSet())
+		{
+			// The pilot only extends a clear approach in the stock brush water volume.
+			const APhysicsVolume* Volume = Move.GetPhysicsVolume();
+			if (IsValid(Volume) && Volume->bWaterVolume && Volume->GetClass() == APhysicsVolume::StaticClass())
+			{
+				EarlyWater = Volume;
+				Advance = Direction * EarlyShoreReach;
+				bLip = World.SweepSingleByChannel(Lip, Start, Start + Advance, Rotation, Channel, Shape, Query, Response);
+			}
+		}
+		if (!bLip || !Lip.GetActor() || !Lip.GetActor()->ActorHasTag(ReferenceTerrainTag)
+			|| (EarlyWater && Lip.bStartPenetrating))
 		{
 			return false;
 		}
@@ -126,7 +144,9 @@ namespace
 		if (!World.LineTraceSingleByChannel(Bank, FVector(LandingXY.X, LandingXY.Y, WaterZ + MaxBankHeight + HalfHeight),
 			FVector(LandingXY.X, LandingXY.Y, WaterZ - 2.0), Channel, Query, Response)
 			|| Bank.GetComponent() != Lip.GetComponent() || !Move.IsWalkable(Bank)
-			|| Bank.ImpactPoint.Z > WaterZ + MaxBankHeight || Bank.ImpactPoint.Z < WaterZ)
+			|| Bank.ImpactPoint.Z > WaterZ + MaxBankHeight || Bank.ImpactPoint.Z < WaterZ
+			|| (EarlyWater && (Bank.bStartPenetrating || !Bank.GetComponent()
+				|| !Bank.GetComponent()->IsRegistered() || Bank.GetComponent()->Mobility != EComponentMobility::Static)))
 		{
 			return false;
 		}
@@ -142,6 +162,24 @@ namespace
 			|| World.OverlapBlockingTestByChannel(Target, Rotation, Channel, Shape, Query, Response))
 		{
 			return false;
+		}
+
+		if (EarlyWater)
+		{
+			// Sample the active water under the projected approach, including the landing XY.
+			constexpr int32 WaterIntervals = 6;
+			for (int32 Index = 0; Index <= WaterIntervals; ++Index)
+			{
+				FVector Point = Start + Advance * (double(Index) / WaterIntervals);
+				Point.Z = WaterZ - 2.0;
+				float SampleWaterZ = 0.f;
+				if (!EarlyWater->EncompassesPoint(Point)
+					|| !ScalebornWater::Immersion(World, Point, SampleWaterZ, EarlyWaterOffset.GetValue(), EarlyWater)
+					|| !FMath::IsNearlyEqual(double(SampleWaterZ), WaterZ, 0.5))
+				{
+					return false;
+				}
+			}
 		}
 
 		Path = {Start, Raised, Target, Bank.GetComponent()};
@@ -192,7 +230,7 @@ static void ObserveShoreApproachReadOnly(ACharacter& Dragon, const UCharacterMov
     FCollisionResponseParams Response;Capsule->InitSweepCollisionParams(Query,Response);
     TArray<AActor*> Attached;Dragon.GetAttachedActors(Attached);Query.AddIgnoredActors(Attached);
     UWorld& World=*Dragon.GetWorld();
-    const double ExactDistance=FMath::Min(2.5*Radius,225.);
+    const double ExactDistance=FMath::Min(2.5*Radius,ShoreReach);
     FHitResult Lip,ExtendedLip,Bank;
     const bool bLip=World.SweepSingleByChannel(Lip,Start,Start+Direction*ExactDistance,Rotation,Channel,Shape,Query,Response);
     // This additional diagnostic horizon has no authority over movement or input.
@@ -223,9 +261,9 @@ static void ObserveShoreApproachReadOnly(ACharacter& Dragon, const UCharacterMov
     // Mirrors FindShallowShorePath from these extra queries; it is not a committed movement result.
     const bool bMirrored225=bDepth&&bLipReference&&bSame&&bWalkable&&bBankInRange&&bLiftLegal
         && RiseBlocked==0&&AdvanceBlocked==0&&TargetBlocked==0;
-    // 480 is an experimental read-only horizon, not a movement setting. A second
-    // sweep is offset 20 cm toward the recorded limb-facing side; it is perception only.
-    constexpr double ExperimentalReach = 480.0;
+    // Both sweeps here are diagnostic. Only the centerline has a movement pilot.
+    // The second sweep is offset 20 cm toward the recorded limb-facing side.
+    constexpr double ExperimentalReach = EarlyShoreReach;
     constexpr double LimbFacingOffset = -20.0;
     const FVector Side(-Direction.Y, Direction.X, 0.0);
     const FVector OffsetStart = Start + Side * LimbFacingOffset;
@@ -385,7 +423,9 @@ bool UScalebornFlightAnimComponent::BeginIncrementalShore(ACharacter& Dragon, UC
 		}
 	}
 	FShoreClearancePath Path;
-	if (!Rider || !FindShallowShorePath(Dragon, Move, WaterZ, WadeDepth, Path))
+	const TOptional<float> EarlyWaterOffset = CVarDragonShoreEarlyCenter.GetValueOnGameThread()
+		? TOptional<float>(SurfaceBelowVolumeTop) : TOptional<float>();
+	if (!Rider || !FindShallowShorePath(Dragon, Move, WaterZ, WadeDepth, Path, EarlyWaterOffset))
 	{
 		return false;
 	}
@@ -423,6 +463,12 @@ bool UScalebornFlightAnimComponent::BeginIncrementalShore(ACharacter& Dragon, UC
 	UE_LOG(LogScalebornShoreMotion, Verbose,
 		TEXT("Incremental begin gen=%u start=%s raised=%s target=%s bank=%s"),
 		Generation, *Path.Start.ToCompactString(), *Path.Raised.ToCompactString(), *Path.Target.ToCompactString(), *Bank->GetPathName());
+	const double Advance = FVector::Dist2D(Path.Raised, Path.Target);
+	if (Advance > ShoreReach + ShoreStepTolerance)
+	{
+		UE_LOG(LogScalebornShoreMotion, Verbose, TEXT("Incremental early center gen=%u reach=%.2f water=%s"),
+			Generation, Advance, *GetPathNameSafe(Shore.SourceWater.Get()));
+	}
 	return true;
 }
 
@@ -529,7 +575,9 @@ UScalebornFlightAnimComponent::EShoreAdvance UScalebornFlightAnimComponent::Adva
 		if (IncrementalShore.Generation == Generation) CancelIncrementalShore(Reason);
 		return EShoreAdvance::Aborted;
 	};
-	if (!CVarDragonShoreClearance.GetValueOnGameThread() || !CVarDragonShoreIncremental.GetValueOnGameThread())
+	const bool bEarly = FVector::DistSquared2D(Path.Raised, Path.Target) > FMath::Square(ShoreReach + ShoreStepTolerance);
+	if (!CVarDragonShoreClearance.GetValueOnGameThread() || !CVarDragonShoreIncremental.GetValueOnGameThread()
+		|| (bEarly && !CVarDragonShoreEarlyCenter.GetValueOnGameThread()))
 		return Abort(TEXT("switch_disabled"));
 	if (IsDiveInputHeld() || bDiving || bSubmerged) return Abort(TEXT("dive"));
 	if (Phase != EPhase::None || ActionOwnsSlot()) return Abort(TEXT("action"));

@@ -1681,8 +1681,9 @@ bool UScalebornRiderActionComponent::ApplyMeleeContact(const FHitResult& Hit, co
 	AController* Instigator, bool bMounted)
 {
 	AActor* Target = Hit.GetActor();
-	const float Damage = UScalebornFabGameplay::ScaleRiderDamage(Instigator, EScalebornRiderDamage::Melee,
-		bMounted ? 32.f : ActiveMove ? ActiveMove->Damage : 12.f);
+	const EScalebornRiderDamage Channel = bMounted ? EScalebornRiderDamage::Magic : EScalebornRiderDamage::Melee;
+	const float BaseDamage = bMounted ? 32.f : ActiveMove ? ActiveMove->Damage : 12.f;
+	const float Damage = UScalebornFabGameplay::ScaleRiderDamage(Instigator, Channel, BaseDamage);
 	const bool bBreaksGuard = ActiveMove && ActiveMove->bBreaksGuard;
 	const TSubclassOf<UDamageType> DamageType = bBreaksGuard ? UScalebornGuardBreakDamage::StaticClass() : UDamageType::StaticClass();
 	if (!bMounted && TryAutoExecution(*Target, Damage, bBreaksGuard)) return true;

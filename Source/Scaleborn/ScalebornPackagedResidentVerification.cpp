@@ -52,8 +52,9 @@ namespace
 {
 	const FString FixtureSaveSlot(TEXT("ScalebornShatteredOath"));
 	const FString PackagedResidentId(TEXT("PirateBeach/Tidemark"));
-	const FString Question(TEXT("Mara, where does the middle stone near the tide line point?"));
+	const FString Question(TEXT("Mara, what do you enjoy about life in Tidemark?"));
 	const FString Duplicate(TEXT("This second input should wait for the first question."));
+	const FString PendingQuestion(TEXT("Which tune do you hum at supper?"));
 	const FVector FloorCenter(4500.0, 0.0, 6000.0);
 	constexpr double FloorHalfHeight = 50.0;
 	constexpr double BenchmarkWalkSeconds = 1.5;
@@ -170,7 +171,8 @@ namespace
 		FPaths::NormalizeDirectoryName(UserDir);
 		FPaths::NormalizeDirectoryName(SavedDir);
 		return Args.Num() == 1 && (Args[0] == TEXT("Write") || Args[0] == TEXT("Read") || Args[0] == TEXT("OrderlyWrite")
-				|| Args[0] == TEXT("OrderlyRead") || Args[0] == TEXT("QueuedWrite") || Args[0] == TEXT("QueuedRead"))
+				|| Args[0] == TEXT("OrderlyRead") || Args[0] == TEXT("QueuedWrite") || Args[0] == TEXT("QueuedRead")
+				|| Args[0] == TEXT("PendingWrite") || Args[0] == TEXT("PendingRead"))
 			&& FPaths::GetCleanFilename(Root).StartsWith(TEXT("ScalebornPackagedResidentVerification-"))
 			&& FPaths::IsSamePath(Root, UserDir)
 			&& FPaths::IsSamePath(SavedDir, Root / TEXT("Saved"));
@@ -199,6 +201,16 @@ namespace
 		const auto* Saved = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(FixtureSaveSlot, 0));
 		return Saved && Saved->ProgressVersion == UScalebornOathProgress::CurrentVersion
 			&& HasRecordedExchange(Saved->ResidentMemory) && (Saved->ExpeditionSteps.FindRef(TEXT("Tidemark")) & 1);
+	}
+
+	bool HasOnlyCompletedTestExchange(const FCometforgeMemorySnapshot& Snapshot)
+	{
+		const auto* Resident = Snapshot.Npcs.Find(PackagedResidentId);
+		return Resident && Resident->Records.Num() == 2 && HasRecordedExchange(Snapshot)
+			&& !Resident->Records.ContainsByPredicate([](const FCometMemoryRecordData& Record)
+		{
+			return Record.Content.Contains(PendingQuestion, ESearchCase::CaseSensitive);
+		});
 	}
 
 	bool SetUpInteraction(UWorld& World, AScalebornPlayerController& Player, ACharacter& Rider, AScalebornPopulationCharacter& Resident)
@@ -269,6 +281,10 @@ namespace
 		FString StagedResidentName = TEXT("Mara Reed");
 		bool bRead = false;
 		bool bOrderly = false, bQueued = false, bAcknowledged = false, bQueuedMutation = false;
+		bool bPendingExit = false;
+		bool bPendingAtExit = false;
+		bool bPendingExcluded = false;
+		bool bPendingLoadBlocked = false;
 		FName AcknowledgedSentinel, QueuedSentinel;
 		static constexpr int32 AcknowledgedValue = 24680, QueuedValue = 13323;
 		bool bReleaseInput = false;
@@ -289,11 +305,21 @@ namespace
 			Report->SetStringField(TEXT("message"), Message);
 			if (bOrderly)
 			{
-				Report->SetStringField(TEXT("mode"), bQueued ? TEXT("queued_observation") : TEXT("acknowledged"));
+				Report->SetStringField(TEXT("mode"), bPendingExit ? TEXT("pending_reply") : bQueued ? TEXT("queued_observation") : TEXT("acknowledged"));
 				Report->SetStringField(TEXT("acknowledged_sentinel"), AcknowledgedSentinel.ToString());
 				Report->SetStringField(TEXT("queued_sentinel"), QueuedSentinel.ToString());
 				Report->SetBoolField(bRead ? TEXT("cold_live_and_primary_matched") : TEXT("manual_save_acknowledged"), bAcknowledged);
 				Report->SetBoolField(bRead ? TEXT("queued_mutation_restored") : TEXT("queued_mutation_before_exit"), bQueuedMutation);
+			}
+			if (bPendingExit)
+			{
+				Report->SetBoolField(TEXT("pending_question_excluded"), bPendingExcluded);
+				if (!bRead)
+				{
+					Report->SetBoolField(TEXT("escape_restored_input"), bEscapeRestoredInput);
+					Report->SetBoolField(TEXT("pending_at_exit_request"), bPendingAtExit);
+					Report->SetBoolField(TEXT("load_blocked"), bPendingLoadBlocked);
+				}
 			}
 			Report->SetStringField(TEXT("map"), World.IsValid() ? World->GetMapName() : FString());
 			Report->SetStringField(TEXT("model_path"), ModelPath);
@@ -331,7 +357,8 @@ namespace
 			IFileManager::Get().MakeDirectory(*ReportDir, true);
 			FString ReportFilename = bRead ? TEXT("packaged_resident_read.json") : TEXT("packaged_resident_write.json");
 			if (Benchmark) ReportFilename = FString::Printf(TEXT("packaged_resident_benchmark_%s.json"), Benchmark->Label);
-			if (bOrderly) ReportFilename = FString::Printf(TEXT("packaged_resident_%s_%s.json"), bQueued ? TEXT("queued") : TEXT("orderly"), bRead ? TEXT("read") : TEXT("write"));
+			if (bOrderly) ReportFilename = FString::Printf(TEXT("packaged_resident_%s_%s.json"),
+				bPendingExit ? TEXT("pending") : bQueued ? TEXT("queued") : TEXT("orderly"), bRead ? TEXT("read") : TEXT("write"));
 			const FString ReportPath = ReportDir / ReportFilename;
 			const bool bReported = FFileHelper::SaveStringToFile(Output, *ReportPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 			UE_LOG(LogTemp, Display, TEXT("SCALEBORN_PACKAGED_RESIDENT %s %s (%s)"),
@@ -483,13 +510,21 @@ namespace
 					if (bOrderly)
 					{
 						const auto* Primary = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(FixtureSaveSlot, 0));
-						const bool bLive = HasRecordedExchange(Memory->CaptureCheckpoint())
+						const auto LiveMemory = Memory->CaptureCheckpoint();
+						const bool bLive = HasRecordedExchange(LiveMemory)
 							&& (Player->GetExpeditionSteps(TEXT("Tidemark")) & 1)
 							&& Player->GetExpeditionSteps(AcknowledgedSentinel) == AcknowledgedValue;
 						const bool bPrimary = Primary && Primary->ProgressVersion == UScalebornOathProgress::CurrentVersion
 							&& HasRecordedExchange(Primary->ResidentMemory)
 							&& Primary->ExpeditionSteps.FindRef(AcknowledgedSentinel) == AcknowledgedValue;
 						bAcknowledged = bLive && bPrimary;
+						if (bPendingExit)
+						{
+							bPendingExcluded = Primary && HasOnlyCompletedTestExchange(Primary->ResidentMemory)
+								&& HasOnlyCompletedTestExchange(LiveMemory);
+							return Finish(TEXT("Cold startup checked the completed checkpoint and the pending question"),
+								bAcknowledged && bPendingExcluded);
+						}
 						bQueuedMutation = bQueued && Player->GetExpeditionSteps(QueuedSentinel) == QueuedValue
 							&& Primary && Primary->ExpeditionSteps.FindRef(QueuedSentinel) == QueuedValue;
 						return Finish(bLive && bPrimary ? TEXT("Cold startup restored the orderly checkpoint") : TEXT("Cold startup or primary slot lacked the orderly checkpoint"), bLive && bPrimary);
@@ -592,7 +627,15 @@ namespace
 					Phase = EPhase::FindPrompt;
 					return true;
 				}
-				UCometforgeFunctions::CloseDialogue(Panel);
+				if (bPendingExit)
+				{
+					Panel->SubmitResidentLine(PendingQuestion);
+					if (!Memory->IsReplyPending()) return Finish(TEXT("The second question did not start an asynchronous reply"));
+					bEscapeRestoredInput = DismissWithSlate(*Player, *Panel, EKeys::Escape);
+					if (!bEscapeRestoredInput) return Finish(TEXT("Escape did not restore input with a pending reply"));
+					bPendingLoadBlocked = !Player->ScalebornLoad();
+				}
+				else UCometforgeFunctions::CloseDialogue(Panel);
 				if (Panel->IsInViewport() || Player->ShouldShowMouseCursor())
 					return Finish(TEXT("Closing the resident panel did not restore game input"));
 				if (bOrderly)
@@ -602,6 +645,15 @@ namespace
 					Player->SetExpeditionSteps(AcknowledgedSentinel, AcknowledgedValue);
 					bAcknowledged = Player->GetExpeditionSteps(AcknowledgedSentinel) == AcknowledgedValue && Player->ScalebornSave();
 					if (!bAcknowledged) return Finish(TEXT("Synchronous checkpoint save was not acknowledged"));
+					if (bPendingExit)
+					{
+						const auto* Primary = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(FixtureSaveSlot, 0));
+						bPendingExcluded = Primary && HasOnlyCompletedTestExchange(Primary->ResidentMemory)
+							&& HasOnlyCompletedTestExchange(Memory->CaptureCheckpoint());
+						bPendingAtExit = Memory->IsReplyPending();
+						return Finish(TEXT("Requested orderly exit immediately after saving with a pending reply"),
+							bPendingAtExit && bPendingExcluded && bPendingLoadBlocked);
+					}
 					if (bQueued)
 					{
 						Player->SetExpeditionSteps(QueuedSentinel, QueuedValue);
@@ -628,8 +680,9 @@ namespace
 		}
 		const auto Fixture = MakeShared<FPackagedResidentProbe>();
 		Fixture->World = World && World->WorldType == EWorldType::Game ? World : nullptr;
-		Fixture->bRead = Args[0] == TEXT("Read") || Args[0] == TEXT("OrderlyRead") || Args[0] == TEXT("QueuedRead");
-		Fixture->bOrderly = Args[0].StartsWith(TEXT("Orderly")) || Args[0].StartsWith(TEXT("Queued"));
+		Fixture->bRead = Args[0] == TEXT("Read") || Args[0] == TEXT("OrderlyRead") || Args[0] == TEXT("QueuedRead") || Args[0] == TEXT("PendingRead");
+		Fixture->bPendingExit = Args[0].StartsWith(TEXT("Pending"));
+		Fixture->bOrderly = Args[0].StartsWith(TEXT("Orderly")) || Args[0].StartsWith(TEXT("Queued")) || Fixture->bPendingExit;
 		Fixture->bQueued = Args[0].StartsWith(TEXT("Queued"));
 		if (Fixture->bOrderly)
 		{

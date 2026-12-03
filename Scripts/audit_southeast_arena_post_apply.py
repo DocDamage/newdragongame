@@ -5,10 +5,14 @@ for MANIFEST, ROAD, PREFLIGHT, DRY and REPORT. Never creates or saves game packa
 """
 import json
 import os
+import sys
 from pathlib import Path
 import traceback
 
 import unreal
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 import preflight_southeast_arena_assembly as preflight
 import southeast_arena_authoring as arena
 import southeast_arena_apply_guard as guard

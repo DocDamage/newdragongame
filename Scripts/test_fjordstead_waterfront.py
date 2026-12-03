@@ -20,12 +20,19 @@ SAVED = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_sav
 SLOT = f"FjordsteadPreview{RUN}"
 OUT = SAVED / "PlanVerification" / "fjordstead_waterfront_preview.json"
 RENDER = os.environ.get("SCALEBORN_FJORDSTEAD_PREVIEW_RENDER") == "1"
+NIGHT = os.environ.get("SCALEBORN_FJORDSTEAD_NIGHT") == "1"
+COMPARE_SEABED = os.environ.get("SCALEBORN_FJORDSTEAD_COMPARE_SEABED") == "1"
+SEABED_SHOULDERS = os.environ.get("SCALEBORN_FJORDSTEAD_SEABED_SHOULDERS")
 INFILL = os.environ.get("SCALEBORN_FJORDSTEAD_PREVIEW_INFILL") == "1"
 MOORING = os.environ.get("SCALEBORN_FJORDSTEAD_PREVIEW_MOORING")
-INSTALLED = bool(os.environ.get("SCALEBORN_FJORDSTEAD_INSTALLED_RECEIPT"))
+INSTALLED_RECEIPT = os.environ.get("SCALEBORN_FJORDSTEAD_INSTALLED_RECEIPT")
+INSTALLED = bool(INSTALLED_RECEIPT)
+INSTALLED_SHOULDERS = INSTALLED and "seabed_shoulders" in json.loads(
+    Path(INSTALLED_RECEIPT).read_text(encoding="utf-8-sig"))
 DIAGNOSE_BEACH_SWIM = os.environ.get("SCALEBORN_FJORDSTEAD_DIAGNOSE_BEACH_SWIM") == "1"
 REGION = "NortheastReach"
 PIER = "Assembly.Northeast.Pier"
+PIER_LIGHTS = "ScalebornFjordsteadPierLights"
 BED_TAG = "ScalebornFjordsteadPreviewBed"
 RAMP_TAG = "ScalebornFjordsteadPreviewRampFloor"
 BOARD_TAG = "ScalebornFjordsteadPreviewRampBoard"
@@ -99,7 +106,17 @@ def read_installed_world(world, root, actors, plan):
     bed, = by_tag(INSTALLED_TAGS[0])
     ramp, = by_tag(INSTALLED_TAGS[1])
     deck = [actor for actor in actors.values() if actor.actor_has_tag(WATERFRONT["DECK_COLLISION_TAG"])]
-    assert len(actors) == 90 and len(deck) == 7 and len(by_tag(INSTALLED_TAGS[2])) == 2
+    shoulders = by_tag("ScalebornFjordsteadSeabedShoulders")
+    assert len(actors) == 90 + len(shoulders) and len(deck) == 7 and len(by_tag(INSTALLED_TAGS[2])) == 2
+    assert bool(shoulders) == INSTALLED_SHOULDERS
+    if shoulders:
+        shoulder, = shoulders
+        component = shoulder.static_mesh_component
+        assert shoulder.get_attach_parent_actor() == root and not component.is_collision_enabled()
+        assert component.static_mesh.get_name() == "SM_FjordsteadSeabedShoulders"
+        assert component.get_material(0) == bed.static_mesh_component.get_material(0)
+        assert (shoulder.get_actor_location() - bed.get_actor_location()).length() < .02
+        RESULT.setdefault("installed_seabed_shoulders", []).append(shoulder.get_path_name())
     assert len(by_tag(INSTALLED_TAGS[3])) == 56
     assert (root.get_actor_location() - unreal.Vector(*plan["deck_root_cm"])).length() < .06
     assert abs(root.get_actor_rotation().yaw - plan["yaw_deg"]) < .01
@@ -363,6 +380,157 @@ def capture(world, player, movement, name, yaw, pitch):
     }
 
 
+def inspect_pier_lanterns(world, root, epoch):
+    def sites():
+        return unreal.GameplayStatics.get_all_actors_with_tag(world, PIER_LIGHTS)
+
+    yield from until(sites, "The installed waterfront did not get its native pier lanterns", 25)
+    site, = sites()
+    assert site.get_outer() == root.get_outer()
+    meshes = site.get_components_by_class(unreal.StaticMeshComponent)
+    lanterns = [mesh for mesh in meshes if mesh.static_mesh.get_name() == "SM_Lantern"]
+    cores = [mesh for mesh in meshes if mesh.component_has_tag("ScalebornFjordsteadLanternCore")]
+    lights = site.get_components_by_class(unreal.PointLightComponent)
+    assert len(lanterns) == len(cores) == len(lights) == 3
+    assert not any(mesh.is_collision_enabled() for mesh in meshes)
+    assert all(light.is_visible() and light.get_editor_property("intensity") > 0 for light in lights)
+    RESULT.setdefault("pier_lanterns", {})[epoch] = {"site": site.get_path_name(), "light_count": len(lights),
+                                                   "lamp_cm": [light.get_world_location().to_tuple() for light in lights]}
+    return [*lights, *cores]
+
+
+def preview_seabed_shoulders(world, bed):
+    payload = Path(SEABED_SHOULDERS).read_bytes()
+    data = json.loads(payload)
+    origin = unreal.Vector(*data["origin_cm"])
+    assert (bed.get_actor_location() - origin).length() < .06
+    assert bed.get_actor_scale3d().to_tuple() == (1., 1., 1.)
+    buffers = unreal.GeometryScriptSimpleMeshBuffers(
+        vertices=[unreal.Vector(*v) for v in data["vertices"]],
+        normals=[unreal.Vector(*n) for n in data["normals"]],
+        uv0=[unreal.Vector2D(*uv) for uv in data["uv"]],
+        triangles=[unreal.IntVector(*t) for t in data["triangles"]])
+    mesh = unreal.DynamicMesh()
+    unreal.GeometryScript_MeshEdits.append_buffers_to_mesh(mesh, buffers)
+    actor = spawn_actor(world, bed, unreal.DynamicMeshActor.static_class(), origin, bed.get_actor_rotation())
+    component = actor.get_dynamic_mesh_component()
+    component.set_dynamic_mesh(mesh)
+    component.set_tangents_type(unreal.DynamicMeshComponentTangentsMode.AUTO_CALCULATED)
+    component.set_material(0, bed.static_mesh_component.get_material(0))
+    component.set_collision_profile_name("NoCollision")
+    assert not component.is_collision_enabled()
+    RESULT["seabed_shoulders"] = {"payload_sha256": hashlib.sha256(payload).hexdigest(),
+                                 "triangles": len(data["triangles"]), "collision": "NoCollision"}
+    return actor
+
+
+def capture_tunnel_lantern(world, region, player, rider, movement):
+    entrance, = [site for site in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.ScalebornExpeditionSite)
+                 if site.actor_has_tag("SmugglerTunnels")
+                 and "Enter Fjordstead Smuggler Tunnels" in str(site.get_use_prompt())]
+    lantern, = [mesh for mesh in entrance.get_components_by_class(unreal.StaticMeshComponent)
+                if mesh.component_has_tag("ScalebornFjordsteadTunnelLantern")]
+    lamp, = entrance.get_components_by_class(unreal.PointLightComponent)
+    intensity = lamp.get_editor_property("intensity")
+    assert lantern.is_visible() and lamp.is_visible() and intensity > 0
+    assert (lamp.get_world_location() - lantern.get_world_location()).length() < 100
+    inward = region.get_region_center(REGION) - lantern.get_world_location()
+    direction = lantern.get_forward_vector()
+    alignment = (direction.x * inward.x + direction.y * inward.y) / hypot(inward.x, inward.y)
+    assert alignment > .99, alignment
+
+    center = entrance.get_actor_location()
+    forward = entrance.get_actor_forward_vector()
+    right = unreal.Vector(-forward.y, forward.x, 0)
+    height = rider.capsule_component.get_scaled_capsule_half_height()
+    attempts = RESULT["tunnel_staging"] = []
+    emitter, = [mesh for mesh in entrance.get_components_by_class(unreal.StaticMeshComponent)
+                if mesh.component_has_tag("ScalebornFjordsteadLanternCore")]
+    assert emitter.is_visible() and not emitter.is_collision_enabled()
+    light_at = emitter.get_world_location()
+    camera = unreal.GameplayStatics.get_player_camera_manager(world, 0)
+    stations = ((480, 0), (600, 0), (750, 0), (600, 220), (600, -220), (750, 300),
+                (750, -300), (850, 500), (850, -500), (1050, 650), (1050, -650))
+    for distance, offset in stations:
+        staging = center + forward * distance + right * offset
+        hit = floor_hit(world, staging, rider, 1000)
+        support = hit[9] if hit[0] else None
+        row = {"point_cm": list(staging.to_tuple()), "floor": support.get_path_name() if support else None}
+        attempts.append(row)
+        if not support or not support.actor_has_tag("ScalebornReferenceTerrain") or not support.actor_has_tag(REGION):
+            continue
+        row["floor_normal_z"] = hit[7].z
+        if hit[7].z < movement.get_editor_property("walkable_floor_z"):
+            continue
+        delta = light_at - staging
+        yaw = degrees(atan2(delta.y, delta.x))
+        movement.stop_movement_immediately()
+        movement.set_movement_mode(unreal.MovementMode.MOVE_NONE)
+        row["teleported"] = rider.teleport(hit[5] + unreal.Vector(0, 0, height + 28), unreal.Rotator(yaw=yaw))
+        if not row["teleported"]:
+            continue
+        movement.set_movement_mode(unreal.MovementMode.MOVE_FALLING)
+        try:
+            yield from until(movement.is_moving_on_ground, "The tunnel staging capsule did not settle", 5)
+        except AssertionError:
+            continue
+        actual = movement.get_editor_property("current_floor").get_editor_property("hit_result").to_tuple()
+        row["matched_ground"] = actual[10] == hit[10]
+        if not row["matched_ground"]:
+            continue
+        player.set_control_rotation(unreal.Rotator(yaw=yaw, pitch=-5))
+        ready = native_time(world)
+        yield from until(lambda: native_time(world) > ready + 1.3, "The tunnel camera did not settle", 18)
+        camera_at = camera.get_camera_location()
+        aim = unreal.MathLibrary.find_look_at_rotation(camera_at, light_at)
+        player.set_control_rotation(aim)
+        ready = native_time(world)
+        yield from until(lambda: native_time(world) > ready + 1.3, "The tunnel camera did not aim", 18)
+        camera_at = camera.get_camera_location()
+        sight = unreal.SystemLibrary.line_trace_single_for_objects(
+            world, camera_at, light_at, STATIC, True, [rider], unreal.DrawDebugTrace.NONE, False)
+        row["camera_cm"] = list(camera_at.to_tuple())
+        if sight:
+            row["camera_blocker"] = sight.to_tuple()[10].get_path_name()
+            continue
+        break
+    else:
+        checkpoint("tunnel_camera_occluded")
+        raise AssertionError("No grounded gameplay camera station with a clear sightline to the tunnel lamp")
+    yield from capture(world, player, movement, "fjordstead_tunnel_lantern", aim.yaw, aim.pitch)
+    # Panning changes the spring arm position. Recheck visibility from the actual offset camera.
+    off_center = RESULT["tunnel_offset_observations"] = []
+    at = rider.get_actor_location()
+    radius = rider.capsule_component.get_scaled_capsule_radius()
+    for pan in (-25, 25, -38, 38, -50, 50):
+        offset_yaw = aim.yaw + pan
+        player.set_control_rotation(unreal.Rotator(yaw=offset_yaw, pitch=aim.pitch))
+        ready = native_time(world)
+        yield from until(lambda: native_time(world) > ready + 1.3, "The offset tunnel camera did not settle", 18)
+        camera_at = camera.get_camera_location()
+        to_rider, to_light = at - camera_at, light_at - camera_at
+        rider_yaw = degrees(atan2(to_rider.y, to_rider.x))
+        lamp_yaw = degrees(atan2(to_light.y, to_light.x))
+        delta_yaw = lambda a, b: abs((a - b + 180) % 360 - 180)
+        separation = delta_yaw(lamp_yaw, rider_yaw)
+        camera_error = delta_yaw(lamp_yaw, camera.get_camera_rotation().yaw)
+        sight = unreal.SystemLibrary.line_trace_single_for_objects(
+            world, camera_at, light_at, STATIC, True, [rider], unreal.DrawDebugTrace.NONE, False)
+        off_center.append({"pan_deg": pan, "separation_deg": separation, "lamp_from_view_yaw_deg": camera_error,
+                           "camera_blocker": sight.to_tuple()[10].get_path_name() if sight else None})
+        silhouette = degrees(atan2(radius, hypot(to_rider.x, to_rider.y)))
+        if sight or separation < silhouette + 3 or camera_error > 36:
+            continue
+        yield from capture(world, player, movement, "fjordstead_tunnel_lantern_off_center", offset_yaw, aim.pitch)
+        break
+    else:
+        raise AssertionError("No offset tunnel camera had a clear view outside the rider silhouette")
+    RESULT["tunnel_lantern"] = {"entrance": entrance.get_path_name(), "lantern": lantern.get_path_name(),
+                               "intensity": intensity, "inland_direction_dot": alignment,
+                               "floor": actual[10].get_path_name()}
+    checkpoint("night_tunnel_lantern_rendered")
+
+
 def walk(world, player, rider, movement, targets, deck, ramp_floor):
     sample_count = 0
     visited = set()
@@ -442,6 +610,13 @@ def run():
     rider.set_editor_property("can_be_damaged", False)
     movement = rider.get_component_by_class(unreal.CharacterMovementComponent)
     yield from until(movement.is_moving_on_ground, "The native beach arrival did not settle", 20)
+    if NIGHT or COMPARE_SEABED or (RENDER and INSTALLED_SHOULDERS):
+        assert RENDER and INSTALLED
+        hour = 22 if NIGHT else 12
+        unreal.SystemLibrary.execute_console_command(world, f"scaleborn.WorldHour {hour}", player)
+        RESULT["world_hour"] = unreal.SystemLibrary.get_console_variable_float_value("scaleborn.WorldHour")
+        RESULT["eye_adaptation_quality"] = unreal.SystemLibrary.get_console_variable_int_value("r.EyeAdaptationQuality")
+        assert RESULT["world_hour"] == hour and RESULT["eye_adaptation_quality"] > 0
     beach_arrival = rider.get_actor_location()
     beach_heading = rider.get_actor_rotation()
     health = player.get_fab_gameplay()
@@ -501,11 +676,52 @@ def run():
     assert names == {actor.get_path_name() for actor in [*deck, ramp]}, names
     first = {"layout": RESULT["layout"], "walk": RESULT["walk"]}
     RESULT["first_epoch"] = first
+    if NIGHT:
+        lantern_parts = yield from inspect_pier_lanterns(world, root, "first")
     if RENDER:
         yield from capture(world, player, movement, "first_deck_and_water", plan["yaw_deg"] + 222, -14)
         yield from capture(world, player, movement, "first_deck_toward_land", plan["yaw_deg"], -11)
         if mooring:
             yield from capture(world, player, movement, "first_port_mooring", plan["yaw_deg"] - 49, -14)
+            if NIGHT:
+                for part in lantern_parts:
+                    part.set_visibility(False)
+                try:
+                    yield from capture(world, player, movement, "first_port_lanterns_hidden", plan["yaw_deg"] - 49, -14)
+                finally:
+                    for part in lantern_parts:
+                        part.set_visibility(True)
+                yield from capture(world, player, movement, "first_port_lanterns_restored", plan["yaw_deg"] - 49, -14)
+                photos = RESULT["screenshots"]
+                camera = photos["first_port_mooring"]["camera_cm"]
+                assert all(dist(camera, photos[key]["camera_cm"]) < 1 for key in
+                           ("first_port_lanterns_hidden", "first_port_lanterns_restored"))
+            if COMPARE_SEABED:
+                bed, = unreal.GameplayStatics.get_all_actors_with_tag(world, INSTALLED_TAGS[0])
+                mesh = bed.static_mesh_component
+                collision = mesh.get_collision_enabled()
+                assert mesh.is_visible()
+                mesh.set_visibility(False)
+                try:
+                    yield from capture(world, player, movement, "first_port_seabed_hidden", plan["yaw_deg"] - 49, -14)
+                    assert not mesh.is_visible() and mesh.get_collision_enabled() == collision
+                finally:
+                    mesh.set_visibility(True)
+                yield from capture(world, player, movement, "first_port_seabed_restored", plan["yaw_deg"] - 49, -14)
+                assert mesh.is_visible() and mesh.get_collision_enabled() == collision
+                frames = RESULT["screenshots"]
+                views = [frames[key] for key in ("first_port_mooring", "first_port_seabed_hidden", "first_port_seabed_restored")]
+                assert all(dist(views[0]["camera_cm"], row["camera_cm"]) < 1 for row in views[1:])
+                RESULT["seabed_visibility"] = {"actor": bed.get_path_name(), "collision": str(collision)}
+                if SEABED_SHOULDERS:
+                    shoulders = preview_seabed_shoulders(world, bed)
+                    try:
+                        yield from capture(world, player, movement, "first_port_seabed_blend", plan["yaw_deg"] - 49, -14)
+                        yield from capture(world, player, movement, "first_starboard_seabed_blend", plan["yaw_deg"] + 49, -14)
+                    finally:
+                        shoulders.destroy_actor()
+                    frame = RESULT["screenshots"]["first_port_seabed_blend"]
+                    assert dist(views[0]["camera_cm"], frame["camera_cm"]) < 1
             yield from capture(world, player, movement, "first_starboard_mooring", plan["yaw_deg"] + 49, -14)
     if mooring:
         first["native_nearshore_swim"] = yield from swim_near_pier(rider, movement, plan, pool)
@@ -519,7 +735,7 @@ def run():
         movement.set_movement_mode(unreal.MovementMode.MOVE_FALLING)
     else:
         assert rider.set_actor_location(unreal.Vector(0, 0, 3500), False, True)
-    tags = (PIER, BED_TAG, RAMP_TAG, BOARD_TAG, INFILL_TAG, POOL_TAG, *INSTALLED_TAGS)
+    tags = (PIER, BED_TAG, RAMP_TAG, BOARD_TAG, INFILL_TAG, POOL_TAG, "ScalebornFjordsteadSeabedShoulders", PIER_LIGHTS, *INSTALLED_TAGS)
     yield from until(lambda: not region.is_region_visible(REGION) and not any(
         unreal.GameplayStatics.get_all_actors_with_tag(world, tag) for tag in tags),
         "The first streamed pier and all preview actors did not unload", 90)
@@ -590,12 +806,31 @@ def run():
         timber = second["timber"]
         assert timber == first["layout"]["timber"]
         assert timber["original_covered"] < timber["infilled_covered"] == timber["samples"], timber
+    if NIGHT:
+        yield from inspect_pier_lanterns(world, root, "recreated")
+        assert RESULT["pier_lanterns"]["first"]["site"] != RESULT["pier_lanterns"]["recreated"]["site"]
+        yield from capture_tunnel_lantern(world, region, player, rider, movement)
+        checkpoint("night_tunnel_captured")
+    if NIGHT or COMPARE_SEABED or (RENDER and INSTALLED_SHOULDERS):
+        player.call_method("UnPossess")
+        assert player.get_controlled_pawn() is None
+        yield from until(lambda: region.get_streaming_status(REGION) == "out of range",
+                         "The night replay did not release Northeast streaming", 90)
     if mooring:
         assert "beach_after_unload" in RESULT, "Both Fjordstead visits were recorded but the beach control failed"
     RESULT["passed"] = True
 
 
+ENDING_PLAY = False
+
+
 def tick(_delta):
+    global ENDING_PLAY
+    if ENDING_PLAY:
+        if not LEVELS.is_in_play_in_editor():
+            unreal.unregister_slate_post_tick_callback(HANDLE)
+            unreal.SystemLibrary.quit_editor()
+        return
     try:
         next(SEQUENCE)
         return
@@ -605,6 +840,10 @@ def tick(_delta):
         RESULT["error"] = traceback.format_exc()
         unreal.log_error(RESULT["error"])
     checkpoint("finished" if RESULT["passed"] else RESULT["stage"])
+    if (NIGHT or COMPARE_SEABED or (RENDER and INSTALLED_SHOULDERS)) and LEVELS.is_in_play_in_editor():
+        ENDING_PLAY = True
+        LEVELS.editor_request_end_play()
+        return
     unreal.unregister_slate_post_tick_callback(HANDLE)
     LEVELS.editor_request_end_play()
     unreal.SystemLibrary.quit_editor()

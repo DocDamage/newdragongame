@@ -5,6 +5,10 @@ param(
     [string]$EditorExe = 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor.exe',
     [string]$SharedCache = 'F:/ScalebornDDC',
     [switch]$Render,
+    [switch]$Night,
+    [switch]$CompareSeabed,
+    [string]$SeabedShoulders,
+    [switch]$InstallSeabedShoulders,
     [switch]$Infill,
     [string]$AuthorAudit,
     [string]$Mooring,
@@ -30,7 +34,17 @@ if ($SaveFittedMap -and (!$AuthorAudit -or !$Mooring)) {
     throw 'Saving the fitted map requires the passing rendered mooring replay and its fit'
 }
 if ($Mooring -and -not ($Infill -or $SaveFittedMap)) { throw 'A mooring replay includes the qualified timber fit' }
-if ($InstalledReceipt -and (!$Mooring -or !$Infill -or $AuthorAudit)) {
+if (($Night -or $CompareSeabed) -and (!$Render -or !$InstalledReceipt)) {
+    throw 'The night and seabed comparison replays require the rendered installed waterfront'
+}
+if ($SeabedShoulders -and !$CompareSeabed -and !$InstallSeabedShoulders) {
+    throw 'Provide a candidate only for the installed comparison or its authoring transaction'
+}
+if ($InstallSeabedShoulders -and (!$SeabedShoulders -or !$AuthorAudit -or !$InstalledReceipt -or $SaveFittedMap)) {
+    throw 'Installing seabed shoulders requires the candidate, rendered preview and installed waterfront receipt'
+}
+if ($Night -and $CompareSeabed) { throw 'The seabed visibility comparison uses noon exposure' }
+if ($InstalledReceipt -and !$InstallSeabedShoulders -and (!$Mooring -or !$Infill -or $AuthorAudit)) {
     throw 'An installed replay needs the mooring plan and timber fit and does not author the level'
 }
 if ($DiagnoseBeachSwim -and (!$Mooring -or !$Infill -or $Render -or $AuthorAudit -or $InstalledReceipt)) {
@@ -62,6 +76,8 @@ $install = @(
     'Content/Scaleborn/World/ReferenceCoast/SM_NortheastReach.uasset'
     'Content/Scaleborn/World/ReferenceCoast/SM_FjordsteadNearshoreBed.uasset'
 )
+$shoulderAsset = 'Content/Scaleborn/World/ReferenceCoast/SM_FjordsteadSeabedShoulders.uasset'
+if (Test-Path -LiteralPath (Join-Path $repo $shoulderAsset) -PathType Leaf) { $install += $shoulderAsset }
 if ($DiagnoseBeachSwim) {
     $install += @(
         'Content/NativeAmericanVillage/Levels/Persistant/PL_Village.umap'
@@ -73,6 +89,11 @@ if ($DiagnoseBeachSwim) {
 }
 $initialHashes = @{}
 foreach ($file in $install) { $initialHashes[$file] = (Get-FileHash -LiteralPath (Join-Path $repo $file)).Hash }
+$shoulders = if ($SeabedShoulders) { (Resolve-Path -LiteralPath $SeabedShoulders).ProviderPath } else { '' }
+if ($shoulders) {
+    $candidate = Get-Content -LiteralPath $shoulders -Raw | ConvertFrom-Json
+    if ($candidate.installed_bed_sha256 -ne $initialHashes[$install[3]]) { throw 'Seabed candidate and installed bed hashes differ' }
+}
 $mooringHash = $null
 if ($mooringPlan) {
     $mooringHash = (Get-FileHash -LiteralPath $mooringPlan).Hash
@@ -84,6 +105,21 @@ if ($mooringPlan) {
             throw 'The installed Northeast map does not match its successful authoring receipt'
         }
         $sourceMapHash = $installed.before_sha256
+        if ($installed.seabed_shoulders) {
+            $authorHost = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $installedProof) 'host.json') -Raw | ConvertFrom-Json
+            if ($authorHost.exit -ne 0 -or !$authorHost.preserved -or
+                $authorHost.hash_before.($install[1]) -ne $installed.before_sha256 -or
+                $authorHost.hash_after.($install[1]) -ne $installed.after_sha256 -or
+                $initialHashes[$shoulderAsset] -ne $installed.asset_sha256 -or
+                (Get-FileHash -LiteralPath $installed.backup).Hash -ne $installed.before_sha256) {
+                throw 'The seabed shoulder receipt or backup does not match the saved waterfront'
+            }
+            $base = Get-Content -LiteralPath $authorHost.installed_receipt -Raw | ConvertFrom-Json
+            if (!$base.passed -or !$base.map_saved -or $base.after_sha256 -ne $installed.before_sha256) {
+                throw 'The seabed shoulders must extend the original fitted map'
+            }
+            $sourceMapHash = $base.before_sha256
+        }
     }
     if ($boatFit.fit_sha256 -ne $fitHash -or $boatFit.map_sha256 -ne $sourceMapHash) {
         throw 'The mooring plan belongs to a different fitted level'
@@ -141,6 +177,10 @@ $variables = @{
     SCALEBORN_FJORDSTEAD_PREVIEW_PLAN = $approvedFit
     SCALEBORN_FJORDSTEAD_PREVIEW_SCRIPT = $fixture
     SCALEBORN_FJORDSTEAD_PREVIEW_RENDER = if ($Render) { '1' } else { '0' }
+    SCALEBORN_FJORDSTEAD_NIGHT = if ($Night) { '1' } else { '0' }
+    SCALEBORN_FJORDSTEAD_COMPARE_SEABED = if ($CompareSeabed) { '1' } else { '0' }
+    SCALEBORN_FJORDSTEAD_SEABED_SHOULDERS = $shoulders
+    SCALEBORN_FJORDSTEAD_INSTALL_SEABED_SHOULDERS = if ($InstallSeabedShoulders) { '1' } else { '0' }
     SCALEBORN_FJORDSTEAD_PREVIEW_INFILL = if ($Infill) { '1' } else { '0' }
     SCALEBORN_FJORDSTEAD_AUTHOR_PROOF = $proof
     SCALEBORN_FJORDSTEAD_PREVIEW_MOORING = $mooringPlan
@@ -178,7 +218,7 @@ try {
         Get-ChildItem -LiteralPath (Split-Path -Parent $report) -File -Filter '*.png' |
             Copy-Item -Destination $archive
     }
-    $protected = if ($SaveFittedMap) { $install | Where-Object { $_ -ne $install[1] } } else { $install }
+    $protected = if ($SaveFittedMap -or $InstallSeabedShoulders) { $install | Where-Object { $_ -ne $install[1] } } else { $install }
     $matches = -not ($protected | Where-Object { $initialHashes[$_] -ne $finalHashes[$_] })
     $knownCache = (Test-Path -LiteralPath $log) -and
         (Select-String -LiteralPath $log -Pattern ('ScalebornLocal: Using data cache path ' + $shared + ': ReadOnly') -SimpleMatch -Quiet)
@@ -235,6 +275,16 @@ if ($DiagnoseBeachSwim) {
     return
 }
 if (-not $evidence.passed) { throw "Fjordstead preview stopped at $($evidence.stage). See $archive" }
+if ($InstallSeabedShoulders) {
+    if (!$evidence.map_saved -or !$evidence.seabed_shoulders -or
+        $evidence.before_sha256 -ne $initialHashes[$install[1]] -or $evidence.after_sha256 -ne $finalHashes[$install[1]] -or
+        $evidence.before_sha256 -eq $evidence.after_sha256 -or
+        $evidence.asset_sha256 -ne (Get-FileHash -LiteralPath (Join-Path $repo $shoulderAsset)).Hash) {
+        throw "Seabed shoulder authoring did not qualify. See $archive"
+    }
+    $evidence | Select-Object stage, untouched_actors, after_sha256, asset_sha256, backup | ConvertTo-Json
+    return
+}
 if ($AuthorAudit) {
     if ($SaveFittedMap -and (!$evidence.map_saved -or $evidence.before_sha256 -ne $initialHashes[$install[1]] -or
         $evidence.after_sha256 -ne $finalHashes[$install[1]] -or $evidence.before_sha256 -eq $evidence.after_sha256)) {

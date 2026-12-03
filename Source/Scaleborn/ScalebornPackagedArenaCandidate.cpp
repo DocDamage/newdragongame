@@ -15,6 +15,8 @@
 #include "Engine/StaticMesh.h"
 #include "StaticMeshResources.h"
 #include "PrimitiveSceneProxy.h"
+#include "Rendering/NaniteStreamingManager.h"
+#include "RenderingThread.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "HAL/IConsoleManager.h"
@@ -31,6 +33,11 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "ScalebornArenaTrial.h"
+#include "ScalebornCampaignSlots.h"
+#include "ScalebornFabGameplay.h"
+#include "ScalebornOathShard.h"
+#include "ScalebornRiderActionComponent.h"
+#include "ScalebornRiderInteractable.h"
 #if !WITH_EDITOR
 #include "ScalebornArenaCombatCompanionV2.h"
 #endif
@@ -43,12 +50,16 @@
 
 namespace ScalebornPackagedArenaCandidate
 {
+using ScalebornArenaRoundOneDraft::EFixtureMode;
 constexpr const TCHAR* CandidatePath = TEXT("/ScalebornArenaCandidate/Maps/LV_SoutheastCandidate");
+constexpr const TCHAR* InstalledPath = TEXT("/Game/Scaleborn/World/Locations/LV_SoutheastCoast");
 constexpr const TCHAR* TerrainPath = TEXT("/Game/Scaleborn/World/ReferenceCoast/SM_MedievalKingdom.SM_MedievalKingdom");
 constexpr const TCHAR* GatePath = TEXT("/Game/Gladiator_Arena/Mesh/SM_MainEntrance.SM_MainEntrance");
-constexpr const TCHAR* SandPath = TEXT("/ScalebornArenaCandidate/Meshes/SM_ArenaFit_Sand.SM_ArenaFit_Sand");
 constexpr const TCHAR* OuterPath = TEXT("/ScalebornArenaCandidate/Meshes/SM_ArenaFit_OuterFooting.SM_ArenaFit_OuterFooting");
 constexpr const TCHAR* InnerPath = TEXT("/ScalebornArenaCandidate/Meshes/SM_ArenaFit_InnerFooting.SM_ArenaFit_InnerFooting");
+constexpr const TCHAR* InstalledSandPath = TEXT("/Game/Scaleborn/World/Locations/SoutheastArenaFit/SM_ArenaFit_Sand.SM_ArenaFit_Sand");
+constexpr const TCHAR* InstalledOuterPath = TEXT("/Game/Scaleborn/World/Locations/SoutheastArenaFit/SM_ArenaFit_OuterFooting.SM_ArenaFit_OuterFooting");
+constexpr const TCHAR* InstalledInnerPath = TEXT("/Game/Scaleborn/World/Locations/SoutheastArenaFit/SM_ArenaFit_InnerFooting.SM_ArenaFit_InnerFooting");
 constexpr const TCHAR* FrameNames[] = { TEXT("harbor_cobblestones"), TEXT("turning_junction"),
  TEXT("arena_approach"), TEXT("arena_portal"), TEXT("arena_sand_and_inner_trim") };
 
@@ -59,21 +70,6 @@ FVector Vector(const TArray<TSharedPtr<FJsonValue>>& A)
 TArray<TSharedPtr<FJsonValue>> Values(const FVector& V)
 {
  return {MakeShared<FJsonValueNumber>(V.X),MakeShared<FJsonValueNumber>(V.Y),MakeShared<FJsonValueNumber>(V.Z)};
-}
-bool IsFixtureRoot(FString& Root)
-{
- FString User; const TCHAR* Cmd=FCommandLine::Get();
- if (!FPlatformProperties::RequiresCookedData() || FParse::Param(Cmd,TEXT("nullrhi"))
-     || !FParse::Param(Cmd,TEXT("ScalebornArenaCandidate"))
-     || !FParse::Value(Cmd,TEXT("ScalebornFixtureRoot="),Root)
-     || !FParse::Value(Cmd,TEXT("UserDir="),User)) return false;
- FPaths::NormalizeDirectoryName(Root); FPaths::NormalizeDirectoryName(User);
- FString Saved=FPaths::ProjectSavedDir(); FPaths::NormalizeDirectoryName(Saved);
- const FString Leaf=FPaths::GetCleanFilename(Root), Prefix=TEXT("ScalebornPackagedArenaCandidate-");
- if (!Leaf.StartsWith(Prefix) || Leaf.Len()!=Prefix.Len()+8) return false;
- for (TCHAR C : Leaf.Right(8)) if (!FChar::IsHexDigit(C)) return false;
- return FPaths::IsSamePath(FPaths::GetPath(Root),TEXT("F:/ScalebornWork/Temp"))
-  && FPaths::IsSamePath(Root,User) && FPaths::IsSamePath(Saved,Root/TEXT("Saved"));
 }
 float SegmentDistance(const FVector& P,const FVector& A,const FVector& B)
 {
@@ -111,10 +107,21 @@ bool ParseGeometry(const TSharedPtr<FJsonObject>& G,TArray<FVector>& Vertices,TA
  return !Vertices.IsEmpty() && !Triangles.IsEmpty();
 }
 
+struct FHarborResidency
+{
+ TAtomic<bool> Complete{false};
+ bool bSafe=false;
+ bool bPrefetchDispatched=false;
+ uint32 Resident=0;
+ uint32 Total=0;
+ float QualityScale=0.f;
+};
+
 struct FProbe : TSharedFromThis<FProbe>
 {
- enum class EStage : uint8 { World, Stream, Settle, WalkRoad, WalkEntry, FrameSettle, FrameWait, Combat };
+ enum class EStage : uint8 { World, Stream, Settle, WalkRoad, WalkEntry, FrameSettle, FrameWait, HarborHold, Combat };
  EStage Stage=EStage::World;
+ EFixtureMode Mode=EFixtureMode::Candidate;
  FString Root, Failure;
  double Started=FPlatformTime::Seconds(), StageStarted=Started;
  TWeakObjectPtr<UWorld> World;
@@ -143,11 +150,53 @@ struct FProbe : TSharedFromThis<FProbe>
  int32 Waypoint=1, FrameIndex=0, SettledFrames=0;
  bool bHeldW=false;
  bool bFramePlaced=false;
+ bool bColdObserve=false;
+ bool bHoldHarbor=false;
+ bool bPrefetchHarbor=false;
+ FString HarborMeshVariant;
+ TSharedPtr<FHarborResidency,ESPMode::ThreadSafe> HarborResidency;
+ bool bLateHarborRequested=false;
+ double HarborFirstCapture=0.;
  bool bExactRoadTrianglesVerified=false, bGateVisualEnvelopeVerified=false;
  bool bFootingRailVerified=false, bCookedProvenanceVerified=false;
  FString PendingFrame;
  FVector FrameRider,FrameCamera;
  FRotator FrameRotation;
+
+ const Nanite::FResources* HarborRoadResources() const
+ {
+  const UStaticMeshComponent* RoadPart=RoadMeshes.IsEmpty() ? nullptr : RoadMeshes[0].Get();
+  const UStaticMesh* Mesh=RoadPart ? RoadPart->GetStaticMesh() : nullptr;
+  const FStaticMeshRenderData* Data=Mesh ? Mesh->GetRenderData() : nullptr;
+  return Data ? Data->NaniteResourcesPtr.Get() : nullptr;
+ }
+
+ void QueueHarborResidency(bool bRequestPrefetch=false)
+ {
+  const Nanite::FResources* Resources=HarborRoadResources();
+  HarborResidency=MakeShared<FHarborResidency,ESPMode::ThreadSafe>();
+  ENQUEUE_RENDER_COMMAND(ScalebornSampleHarborResidency)(
+      [Resources, bRequestPrefetch, Result=HarborResidency](FRHICommandListImmediate&)
+      {
+       Result->bSafe=Resources && Nanite::GStreamingManager.IsSafeForRendering();
+       if(Result->bSafe)
+       {
+        Result->Resident=Resources->NumResidentClusters;
+        Result->Total=Resources->NumClusters;
+        Result->QualityScale=Nanite::GStreamingManager.GetQualityScaleFactor();
+        if(bRequestPrefetch)
+        {
+         Nanite::GStreamingManager.PrefetchResource(Resources,30u);
+         Result->bPrefetchDispatched=true;
+        }
+       }
+       Result->Complete.Store(true);
+      });
+ }
+
+
+ bool IsInstalled() const { return Mode==EFixtureMode::Installed; }
+ const TCHAR* ExpectedMap() const { return IsInstalled() ? InstalledPath : CandidatePath; }
 
  void StopInput()
  {
@@ -168,7 +217,7 @@ struct FProbe : TSharedFromThis<FProbe>
   const FString Folder=Root/TEXT("Saved/PlanVerification/ArenaCandidate");
   IFileManager::Get().MakeDirectory(*Folder,true);
   FString Text; auto Writer=TJsonWriterFactory<>::Create(&Text); FJsonSerializer::Serialize(Report,Writer);
-  const FString Output=Folder/TEXT("arena-candidate.json");
+  const FString Output=Folder/(bColdObserve ? TEXT("arena-installed-cold.json") : TEXT("arena-candidate.json"));
   // No arbitrary output path, overwrite, or normal user save is permitted.
   const bool Saved=!IFileManager::Get().FileExists(*Output) && FFileHelper::SaveStringToFile(Text,*Output);
   FPlatformMisc::RequestExitWithStatus(false,Passed && Saved ? 0 : 1); return false;
@@ -194,7 +243,7 @@ struct FProbe : TSharedFromThis<FProbe>
   if (!FFileHelper::LoadFileToString(Text,*Path)) return false;
   const auto Reader=TJsonReaderFactory<>::Create(Text);
   if(!FJsonSerializer::Deserialize(Reader,Input) || !Input.IsValid()
-      || Input->GetIntegerField(TEXT("version"))!=1 || Input->GetStringField(TEXT("candidate_map"))!=CandidatePath) return false;
+      || Input->GetIntegerField(TEXT("version"))!=1 || Input->GetStringField(TEXT("candidate_map"))!=ExpectedMap()) return false;
   const auto RoadData=Input->GetObjectField(TEXT("road_geometry")), GateData=Input->GetObjectField(TEXT("gate_geometry"));
   if(RoadData->GetStringField(TEXT("verified_source_mesh"))!=TEXT("/Game/CastleTown/Static_Mesh/Cobblestone_Road/SM_Cobbles_4M.SM_Cobbles_4M")
       || GateData->GetStringField(TEXT("verified_source_mesh"))!=GatePath) return false;
@@ -210,6 +259,7 @@ struct FProbe : TSharedFromThis<FProbe>
       || !UniqueTagged(TEXT("ScalebornSoutheastArenaApproachMarker"),ApproachActor)) return false;
   Gate=GateActor; Entry=EntryActor; Approach=ApproachActor; CandidateLevel=GateActor->GetLevel();
   if (!CandidateLevel.IsValid() || EntryActor->GetLevel()!=CandidateLevel.Get() || ApproachActor->GetLevel()!=CandidateLevel.Get()) return false;
+  const FString Prefix=FString(ExpectedMap())+TEXT("_LevelInstance_");
   int32 MatchingStreams=0;
   for (const ULevelStreaming* Stream : World->GetStreamingLevels())
   {
@@ -217,11 +267,11 @@ struct FProbe : TSharedFromThis<FProbe>
    // UE 5.9 LoadLevelInstance_Internal sets the generated WorldAsset and
    // independently records the original on-disk package in PackageNameToLoad.
    FString Package=Stream->GetWorldAssetPackageName(); Package.RemoveFromStart(TEXT("/Temp"));
-   const FString Prefix=FString(CandidatePath)+TEXT("_LevelInstance_");
    const FString Suffix=Package.RightChop(Prefix.Len());
    const FString SourcePackage=Stream->PackageNameToLoad.ToString();
-   UE_LOG(LogTemp,Log,TEXT("Arena candidate stream instance=%s source=%s"),*Package,*SourcePackage);
-   if(Package.StartsWith(Prefix) && Suffix.IsNumeric() && SourcePackage==CandidatePath) ++MatchingStreams;
+   UE_LOG(LogTemp,Log,TEXT("Arena %s stream instance=%s source=%s"),
+      IsInstalled() ? TEXT("installed") : TEXT("candidate"),*Package,*SourcePackage);
+   if(Package.StartsWith(Prefix) && Suffix.IsNumeric() && SourcePackage==ExpectedMap()) ++MatchingStreams;
   }
   if (MatchingStreams!=1) return false;
   auto* GateMesh=GateActor->FindComponentByClass<UStaticMeshComponent>();
@@ -277,15 +327,24 @@ struct FProbe : TSharedFromThis<FProbe>
      || !CheckArray(TEXT("ReinforcementPosts"),{TEXT("reinforcement_shield"),TEXT("reinforcement_charger")})) return false;
   const FObjectPropertyBase* Reward=FindFProperty<FObjectPropertyBase>(Trial->GetClass(),TEXT("RewardPost"));
   if(!Reward || Reward->GetObjectPropertyValue_InContainer(Trial)!=Selected.FindRef(TEXT("reward_post"))) return false;
+  if(IsInstalled())
+  {
+   const AActor* SandActor=Selected.FindRef(TEXT("sand_floor"));
+   const auto* Sand=SandActor ? SandActor->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+   if(!Sand || !Sand->GetStaticMesh() || Sand->GetStaticMesh()->GetPathName()!=InstalledSandPath
+      || Sand->GetCollisionEnabled()!=ECollisionEnabled::NoCollision) return false;
+  }
+  const TCHAR* ExpectedOuter=IsInstalled() ? InstalledOuterPath : OuterPath;
+  const TCHAR* ExpectedInner=IsInstalled() ? InstalledInnerPath : InnerPath;
   int32 Outer=0,Inner=0;
   for(TActorIterator<AStaticMeshActor> It(World.Get());It;++It) if(It->GetLevel()==CandidateLevel.Get())
   {
    auto* C=It->GetStaticMeshComponent(); if(!C || !C->GetStaticMesh()) continue;
    const FString Path=C->GetStaticMesh()->GetPathName();
-   if(Path==OuterPath || Path==InnerPath)
+   if(Path==ExpectedOuter || Path==ExpectedInner)
    {
     if(C->GetCollisionProfileName()!=TEXT("BlockAll") || C->GetCollisionResponseToChannel(ECC_Pawn)!=ECR_Block) return false;
-    if(Path==OuterPath) { ++Outer; OuterFooting=C; } else ++Inner;
+    if(Path==ExpectedOuter) { ++Outer; OuterFooting=C; } else ++Inner;
    }
   }
   if(Outer!=1 || Inner!=1) return false;
@@ -295,7 +354,13 @@ struct FProbe : TSharedFromThis<FProbe>
    if(!Wall) return false; OuterWalls.Add(Wall);
   }
   if(OuterWalls.Num()!=17) return false;
-  Report->SetStringField(TEXT("loaded_candidate_level"),CandidateLevel->GetOutermost()->GetName());
+  if(IsInstalled())
+  {
+   Report->SetStringField(TEXT("loaded_installed_level"),CandidateLevel->GetOutermost()->GetName());
+   Report->SetStringField(TEXT("stream_source_package"),InstalledPath);
+   Report->SetBoolField(TEXT("installed_fit_mesh_paths_verified"),true);
+  }
+  else Report->SetStringField(TEXT("loaded_candidate_level"),CandidateLevel->GetOutermost()->GetName());
   Report->SetNumberField(TEXT("matched_roles"),Selected.Num()); Report->SetBoolField(TEXT("trial_refs_match"),true);
   return true;
  }
@@ -335,6 +400,107 @@ struct FProbe : TSharedFromThis<FProbe>
    RoadMeshes.Add(C);
   }
   return RoadMeshes.Num()==9;
+ }
+
+ bool ApplyHarborMeshVariant()
+ {
+  if(HarborMeshVariant.IsEmpty()) return true;
+  const FString AssetName=FString(TEXT("SM_Cobbles_"))+HarborMeshVariant;
+  const FString AssetPath=TEXT("/ScalebornArenaResidencyProbe/Meshes/")+AssetName+TEXT(".")+AssetName;
+  UStaticMesh* Replacement=LoadObject<UStaticMesh>(nullptr,*AssetPath);
+  UStaticMesh* Original=RoadMeshes.IsEmpty() ? nullptr : RoadMeshes[0]->GetStaticMesh();
+  if(!Replacement || !Original)
+  {
+   Report->SetStringField(TEXT("harbor_substitution_failure"),TEXT("Missing source or packaged variant mesh"));
+   return false;
+  }
+  const FVector OriginDelta=Replacement->GetBounds().Origin-Original->GetBounds().Origin;
+  const FVector ExtentDelta=Replacement->GetBounds().BoxExtent-Original->GetBounds().BoxExtent;
+  Report->SetArrayField(TEXT("harbor_bounds_center_delta_cm"),Values(OriginDelta));
+  Report->SetArrayField(TEXT("harbor_bounds_extent_delta_cm"),Values(ExtentDelta));
+  if(Replacement->GetStaticMaterials().Num()!=Original->GetStaticMaterials().Num()
+     || OriginDelta.GetAbsMax()>5.0 || ExtentDelta.GetAbsMax()>5.0)
+  {
+   Report->SetStringField(TEXT("harbor_substitution_failure"),TEXT("Material count or cooked bounds mismatch"));
+   return false;
+  }
+  for(int32 Slot=0; Slot<Original->GetStaticMaterials().Num(); ++Slot)
+   if(Replacement->GetMaterial(Slot)!=Original->GetMaterial(Slot))
+   {
+    Report->SetStringField(TEXT("harbor_substitution_failure"),TEXT("Cooked material identity changed"));
+    return false;
+   }
+  int32 Replaced=0;
+  for(TActorIterator<AStaticMeshActor> It(World.Get()); It; ++It)
+  {
+   if(It->GetLevel()!=CandidateLevel.Get()) continue;
+   UStaticMeshComponent* Part=It->GetStaticMeshComponent();
+   if(!Part || !Part->IsRegistered() || Part->GetStaticMesh()!=Original || Part->GetCollisionEnabled()!=ECollisionEnabled::NoCollision)
+    continue;
+   Part->UnregisterComponent();
+   const bool Changed=Part->SetStaticMesh(Replacement);
+   Part->RegisterComponent();
+   if(!Changed || !Part->IsRegistered() || Part->GetCollisionEnabled()!=ECollisionEnabled::NoCollision) return false;
+   ++Replaced;
+  }
+  if(Replaced<9 || RoadMeshes.ContainsByPredicate([Replacement](const auto& Part)
+      {return !Part.IsValid() || Part->GetStaticMesh()!=Replacement;})) return false;
+  Report->SetStringField(TEXT("harbor_mesh_variant"),HarborMeshVariant);
+  Report->SetStringField(TEXT("harbor_mesh_path"),Replacement->GetPathName());
+  Report->SetNumberField(TEXT("harbor_mesh_components_changed"),Replaced);
+  return true;
+ }
+
+ bool ObserveColdCheckpoint()
+ {
+  const auto* Trial=TrialActor.Get();
+  const auto* Gameplay=Player->GetFabGameplay();
+  const auto* Actions=Rider->FindComponentByClass<UScalebornRiderActionComponent>();
+  auto* Slots=UScalebornCampaignSlots::Find(World.Get());
+  if(!Trial || !Gameplay || !Actions || !Slots || Slots->HasPendingCampaign()
+     || FVector::DistSquared(Rider->GetActorLocation(),Trial->GetActorLocation())<=FMath::Square(1750.0))
+   return Finish(false,TEXT("Cold Arena bindings or isolated observation position failed"));
+  bool bCampaignChanged=false;
+  const int32 Campaign=Slots->ClaimCampaign(bCampaignChanged);
+  if(bCampaignChanged || Campaign<1 || Campaign>UScalebornCampaignSlots::Count)
+   return Finish(false,TEXT("Cold Arena campaign identity invalid"));
+  const FString Slot=Campaign==1 ? TEXT("ScalebornShatteredOath")
+     : FString::Printf(TEXT("ScalebornShatteredOath_Campaign%d"),Campaign);
+  // Startup already loaded progress through the normal player controller. Read
+  // the primary checkpoint separately so there is no second restore or save.
+  const auto* Saved=Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(Slot,0));
+  if(!Saved || Saved->ProgressVersion!=UScalebornOathProgress::CurrentVersion || !Saved->PlayerState.bHasLeveling)
+   return Finish(false,TEXT("Cold Arena primary checkpoint missing or incompatible"));
+  FScalebornPlayerSnapshot Live;
+  Gameplay->CapturePlayerStats(Live);
+  Actions->CaptureFirearms(Live.Firearms);
+  const FScalebornPlayerSnapshot& Checkpoint=Saved->PlayerState;
+  const bool bMatched=Live.bHasLeveling && FMath::IsNearlyEqual(Live.UpgradeCurrency,Checkpoint.UpgradeCurrency,.01)
+     && FMath::IsNearlyEqual(Live.Health,Checkpoint.Health,.05f) && Live.Firearms.Rifle==Checkpoint.Firearms.Rifle
+     && Live.Firearms.RifleReserve==Checkpoint.Firearms.RifleReserve;
+
+  int32 RewardHearths=0;
+  for(TActorIterator<AScalebornRiderInteractable> It(World.Get());It;++It)
+   if(It->GetLevel()==Trial->GetLevel() && It->ActorHasTag(TEXT("ScalebornSoutheastArenaReward")) && It->IsHearth())
+    ++RewardHearths;
+  Report->SetNumberField(TEXT("subsystem_campaign"),Campaign);
+  Report->SetStringField(TEXT("observed_save_slot"),Slot);
+  Report->SetStringField(TEXT("cold_load_path"),TEXT("normal packaged startup"));
+  Report->SetNumberField(TEXT("saved_currency"),Checkpoint.UpgradeCurrency);
+  Report->SetNumberField(TEXT("loaded_currency"),Live.UpgradeCurrency);
+  Report->SetNumberField(TEXT("saved_health"),Checkpoint.Health);
+  Report->SetNumberField(TEXT("loaded_health"),Live.Health);
+  Report->SetNumberField(TEXT("saved_rifle_ammo"),Checkpoint.Firearms.Rifle);
+  Report->SetNumberField(TEXT("loaded_rifle_ammo"),Live.Firearms.Rifle);
+  Report->SetNumberField(TEXT("saved_rifle_reserve"),Checkpoint.Firearms.RifleReserve);
+  Report->SetNumberField(TEXT("loaded_rifle_reserve"),Live.Firearms.RifleReserve);
+  Report->SetNumberField(TEXT("round_after_cold_load"),Trial->GetRound());
+  Report->SetBoolField(TEXT("cleared_after_cold_load"),Trial->IsCleared());
+  Report->SetNumberField(TEXT("reward_hearth_count_after_cold_load"),RewardHearths);
+  Report->SetBoolField(TEXT("cold_observation_complete"),true);
+  Report->SetBoolField(TEXT("cold_checkpoint_matched"),bMatched);
+  return Finish(bMatched,bMatched ? TEXT("Installed Arena cold checkpoint and live trial observed")
+     : TEXT("Installed Arena cold live player state differed from the primary checkpoint"));
  }
  bool OnRoadTriangles(const UStaticMeshComponent& Mesh,const FVector& Position) const
  {
@@ -505,11 +671,12 @@ struct FProbe : TSharedFromThis<FProbe>
   if(!World.IsValid()) return false;
   if(Stage==EStage::World)
   {
-   if(World->GetMapName()!=TEXT("LV_PirateBeach") || !ReadInput()) return Finish(false,TEXT("Bad persistent map or candidate manifest"));
-   if(!GEngine || !GEngine->GameViewport || !GEngine->GameViewport->Viewport
-      || GEngine->GameViewport->Viewport->GetSizeXY()!=FIntPoint(1280,720)) return Finish(false,TEXT("Expected normal 1280x720 game viewport"));
+   if(World->GetMapName()!=TEXT("LV_PirateBeach") || (!Input.IsValid() && !ReadInput())) return Finish(false,TEXT("Bad persistent map or Arena manifest"));
+   if(!bColdObserve && (!GEngine || !GEngine->GameViewport || !GEngine->GameViewport->Viewport
+      || GEngine->GameViewport->Viewport->GetSizeXY()!=FIntPoint(1280,720))) return Finish(false,TEXT("Expected normal 1280x720 game viewport"));
    Player=Cast<AScalebornPlayerController>(World->GetFirstPlayerController()); Rider=Player.IsValid()?Cast<ACharacter>(Player->GetPawn()):nullptr;
    if(!Rider.IsValid() || !Rider->GetCharacterMovement()->IsMovingOnGround()) return true;
+   if(bColdObserve && !Player->CanLoadProgress()) return true;
    for(TActorIterator<AScalebornFabRegions> It(World.Get());It;++It) {Regions=*It;break;} if(!Regions.IsValid()) return true;
    Origin=AScalebornFabRegions::GetRegionCenter(TEXT("SoutheastCoast"));
    Rider->SetCanBeDamaged(false); auto* M=Rider->GetCharacterMovement(); M->StopMovementImmediately(); M->SetMovementMode(MOVE_None);
@@ -521,6 +688,8 @@ struct FProbe : TSharedFromThis<FProbe>
   {
    if(!Regions->IsRegionVisible(TEXT("SoutheastCoast"))) return true;
    if(!FindTerrain() || !CheckCandidate() || !CheckRoadActors()) return Finish(false,TEXT("Candidate identity, actor roles, references, road poses, or terrain mismatch"));
+   if(!ApplyHarborMeshVariant()) return Finish(false,TEXT("Isolated harbor mesh substitution failed"));
+   if(bColdObserve) return ObserveColdCheckpoint();
    if(!SurveyEntry() || !CheckGateEnvelope() || !CheckOuterRail())
     return Finish(false,TEXT("Entry floor/capsule, gate source projection, or static footing rail failed"));
    Road[0]=Origin+FVector(7750,-3850,0); Road[1]=Origin+FVector(6850,-2100,0); Road[2]=Approach->GetActorLocation();
@@ -597,6 +766,20 @@ struct FProbe : TSharedFromThis<FProbe>
    FrameRider=Rider->GetActorLocation(); FrameCamera=Player->PlayerCameraManager->GetCameraLocation();
    FrameRotation=Player->PlayerCameraManager->GetCameraRotation();
    CaptureRenderEvidence(FrameCamera);
+   if(bHoldHarbor && FrameIndex==0) QueueHarborResidency(bPrefetchHarbor);
+   FScreenshotRequest::RequestScreenshot(PendingFrame,false,false,false,FIntRect(),true);
+   Stage=EStage::FrameWait; StageStarted=FPlatformTime::Seconds(); return true;
+  }
+  if(Stage==EStage::HarborHold)
+  {
+   if(FPlatformTime::Seconds()-HarborFirstCapture<12.) return true;
+   PendingFrame=Root/TEXT("Saved/PlanVerification/ArenaCandidate/harbor_cobblestones_held.png");
+   if(IFileManager::Get().FileExists(*PendingFrame)) return Finish(false,TEXT("Held harbor capture already exists"));
+   const auto Render=ScalebornArenaSharedRender::CaptureRenderEvidence(World.Get(),
+       Player->PlayerCameraManager->GetCameraLocation(),TEXT("harbor_cobblestones_held"));
+   Report->SetObjectField(TEXT("held_harbor_render_evidence"),Render);
+   bLateHarborRequested=true;
+   QueueHarborResidency();
    FScreenshotRequest::RequestScreenshot(PendingFrame,false,false,false,FIntRect(),true);
    Stage=EStage::FrameWait; StageStarted=FPlatformTime::Seconds(); return true;
   }
@@ -604,6 +787,7 @@ struct FProbe : TSharedFromThis<FProbe>
   {
    if(FPlatformTime::Seconds()-StageStarted>25.) return Finish(false,TEXT("Screenshot timeout"));
    if(IFileManager::Get().FileSize(*PendingFrame)<=0) return true;
+   if(HarborResidency && !HarborResidency->Complete.Load()) return true;
    if(!Rider->GetCharacterMovement()->IsMovingOnGround()
       || Rider->GetCharacterMovement()->CurrentFloor.HitResult.GetComponent()!=Terrain.Get()
       || FVector::Dist(Rider->GetActorLocation(),FrameRider)>2.
@@ -615,7 +799,36 @@ struct FProbe : TSharedFromThis<FProbe>
    J->SetBoolField(TEXT("grounded"),true); J->SetStringField(TEXT("floor_component"),Terrain->GetPathName());
    J->SetArrayField(TEXT("camera_position_cm"),Values(Player->PlayerCameraManager->GetCameraLocation()));
    const FRotator R=Player->PlayerCameraManager->GetCameraRotation();
-   J->SetArrayField(TEXT("camera_rotation_deg"),Values(FVector(R.Pitch,R.Yaw,R.Roll))); Frames.Add(MakeShared<FJsonValueObject>(J));
+   J->SetArrayField(TEXT("camera_rotation_deg"),Values(FVector(R.Pitch,R.Yaw,R.Roll)));
+   if(HarborResidency)
+   {
+    const auto Residency=MakeShared<FJsonObject>();
+    Residency->SetBoolField(TEXT("safe_render_thread_sample"),HarborResidency->bSafe);
+    Residency->SetBoolField(TEXT("prefetch_dispatched"),HarborResidency->bPrefetchDispatched);
+    if(HarborResidency->bSafe)
+    {
+     Residency->SetNumberField(TEXT("resident_clusters"),HarborResidency->Resident);
+     Residency->SetNumberField(TEXT("total_clusters"),HarborResidency->Total);
+     Residency->SetNumberField(TEXT("quality_scale"),HarborResidency->QualityScale);
+    }
+    J->SetObjectField(TEXT("nanite_road_residency"),Residency);
+    HarborResidency.Reset();
+   }
+   if(bLateHarborRequested && FrameIndex==0)
+   {
+    J->SetStringField(TEXT("name"),TEXT("harbor_cobblestones_held"));
+    J->SetNumberField(TEXT("held_seconds"),FPlatformTime::Seconds()-HarborFirstCapture);
+    Report->SetObjectField(TEXT("held_harbor_frame"),J);
+   }
+   else
+   {
+    Frames.Add(MakeShared<FJsonValueObject>(J));
+    if(bHoldHarbor && FrameIndex==0)
+    {
+     HarborFirstCapture=FPlatformTime::Seconds();
+     Stage=EStage::HarborHold; StageStarted=HarborFirstCapture; return true;
+    }
+   }
    if(++FrameIndex==5)
    {
     Report->SetBoolField(TEXT("diagnostic_complete"),true);
@@ -623,7 +836,7 @@ struct FProbe : TSharedFromThis<FProbe>
 #if !WITH_EDITOR
     if(FParse::Param(FCommandLine::Get(),TEXT("ScalebornArenaCombat")))
     {
-     if(!Combat.Start(World.Get(),Player.Get(),Rider.Get(),TrialActor.Get(),Terrain.Get(),Entry.Get(),Approach.Get(),Gate.Get(),Root,
+     if(!Combat.Start(World.Get(),Player.Get(),Rider.Get(),TrialActor.Get(),Terrain.Get(),Entry.Get(),Approach.Get(),Gate.Get(),Root,Mode,
        bExactRoadTrianglesVerified && bGateVisualEnvelopeVerified && bFootingRailVerified,Report))
       return Finish(false,TEXT("Arena combat fixture did not start"));
      Stage=EStage::Combat;StageStarted=FPlatformTime::Seconds();return true;
@@ -631,6 +844,7 @@ struct FProbe : TSharedFromThis<FProbe>
 #endif
     // Keep the frames for review, but never label the result accepted until
     // independent cooked provenance and protected-map parity are implemented.
+    if(IsInstalled()) return Finish(false,TEXT("Installed route and five views complete; cook provenance requires host verification"));
     return Finish(bCookedProvenanceVerified,bCookedProvenanceVerified
        ? TEXT("Candidate route and five views complete")
        : TEXT("Diagnostic views complete; cooked provenance and protected parity unverified"));
@@ -643,7 +857,9 @@ struct FProbe : TSharedFromThis<FProbe>
    if(Combat.Tick())return true;
    if(Combat.State!=ScalebornArenaRoundOneDraft::FRunner::EState::Done)return Finish(false,TEXT("Arena combat/reward/return failed"));
    Report->SetBoolField(TEXT("combat_reward_same_world_return_complete"),true);
-   return Finish(false,TEXT("Combat, reward and same-world return completed; cooked provenance and installed parity remain unverified"));
+   return Finish(false,IsInstalled()
+      ? TEXT("Installed Arena combat, reward and same-world return completed; cook provenance requires host verification")
+      : TEXT("Combat, reward and same-world return completed; cooked provenance and installed parity remain unverified"));
   }
 #endif
   return Finish(false,TEXT("Unexpected state"));
@@ -653,12 +869,38 @@ struct FProbe : TSharedFromThis<FProbe>
 void Run(const TArray<FString>& Args,UWorld* World)
 {
  FString Root;
- if(!Args.IsEmpty() || !World || World->WorldType!=EWorldType::Game || !IsFixtureRoot(Root))
- { UE_LOG(LogTemp,Error,TEXT("Arena candidate refused: cooked isolated F: fixture required")); return; }
- const auto Probe=MakeShared<FProbe>(); Probe->Root=Root; Probe->World=World;
+ EFixtureMode Mode=EFixtureMode::Candidate;
+ if(!Args.IsEmpty() || !World || World->WorldType!=EWorldType::Game || !ScalebornArenaRoundOneDraft::TryGetFixtureRoot(Root,Mode))
+ { UE_LOG(LogTemp,Error,TEXT("Arena replay refused: cooked isolated F: candidate or installed fixture required")); return; }
+ const TCHAR* Cmd=FCommandLine::Get();
+ const bool bColdObserve=FParse::Param(Cmd,TEXT("ScalebornArenaColdObserve"));
+ if(bColdObserve && (Mode!=EFixtureMode::Installed || FParse::Param(Cmd,TEXT("ScalebornArenaCombat"))
+    || IFileManager::Get().FileExists(*(Root/TEXT("Saved/PlanVerification/ArenaCandidate/arena-installed-cold.json")))))
+ { UE_LOG(LogTemp,Error,TEXT("Arena cold observation requires an installed non-combat fixture and a fresh receipt path")); return; }
+ const auto Probe=MakeShared<FProbe>(); Probe->Root=Root; Probe->World=World; Probe->Mode=Mode;
+ Probe->bColdObserve=bColdObserve;
+ FString HarborVariant;
+ if(FParse::Value(Cmd,TEXT("ScalebornArenaHarborMesh="),HarborVariant))
+ {
+  if(Mode!=EFixtureMode::Installed || bColdObserve
+     || !FParse::Param(Cmd,TEXT("ScalebornArenaHoldHarbor"))
+     || FParse::Param(Cmd,TEXT("ScalebornArenaCombat"))
+     || !(HarborVariant==TEXT("Control") || HarborVariant==TEXT("Resident")))
+  {
+   UE_LOG(LogTemp,Error,TEXT("Harbor mesh substitution requires the isolated installed harbor visual hold"));
+   return;
+  }
+  Probe->HarborMeshVariant=HarborVariant;
+ }
+ Probe->bHoldHarbor=Mode==EFixtureMode::Installed && !bColdObserve
+     && FParse::Param(Cmd,TEXT("ScalebornArenaHoldHarbor"));
+ Probe->bPrefetchHarbor=Probe->bHoldHarbor && FParse::Param(Cmd,TEXT("ScalebornArenaPrefetchHarbor"));
+ if(Probe->bHoldHarbor) Probe->Report->SetBoolField(TEXT("harbor_prefetch_requested"),Probe->bPrefetchHarbor);
+ Probe->Report->SetStringField(TEXT("fixture_mode"),Mode==EFixtureMode::Installed ? TEXT("installed") : TEXT("candidate"));
+ if(bColdObserve) Probe->Report->SetBoolField(TEXT("cooked_provenance_verified"),false);
  FTSTicker::GetCoreTicker().AddTicker(TEXT("ScalebornPackagedArenaCandidate"),0.f,[Probe](float Delta){return Probe->Tick(Delta);});
 }
 FAutoConsoleCommandWithWorldAndArgs Command(TEXT("scaleborn.TestPackagedArenaCandidate"),
- TEXT("Verify disposable cooked candidate through real input and normal camera."),FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Run));
+ TEXT("Verify an isolated cooked Arena candidate or installed map through real input and normal camera."),FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Run));
 }
 #endif

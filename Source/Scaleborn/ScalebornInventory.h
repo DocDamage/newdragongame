@@ -81,6 +81,7 @@ public:
 	void SetOathRestored(bool bRestored);
 	static bool IsStoryItem(const UItemData& Item);
 	bool Capture(FScalebornInventorySave& OutSave) const;
+	bool CanRestore(const FScalebornInventorySave& Save);
 	bool Restore(const FScalebornInventorySave& Save);
 	bool Owns(FName ItemId) const;
 	bool CollectMilk();
@@ -92,6 +93,8 @@ public:
 	bool SpendHomeSupply(FName Id, int32 Count);
 
 private:
+	using FResolvedSaveStack = TPair<FItemSaveData, UItemData*>;
+	bool ResolveSavedStacks(const FScalebornInventorySave& Save, TArray<FResolvedSaveStack>* Resolved);
 	UItemData* GetNativeItem(const FPrimaryAssetId& Id);
 
 	UPROPERTY(Transient)

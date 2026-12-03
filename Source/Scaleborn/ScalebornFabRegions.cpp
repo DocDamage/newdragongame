@@ -169,6 +169,16 @@ bool AScalebornFabRegions::IsRegionVisible(FName Name) const
 	return false;
 }
 
+#if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS
+const TArray<TWeakObjectPtr<ULevelStreamingDynamic>>* AScalebornFabRegions::FindTrackedRegionStreams(FName Name) const
+{
+	if (Name == TEXT("NorthwestIsland") || Name == TEXT("SouthwestIsland"))
+		Name = TEXT("NativeAmericanVillage");
+	const FRegion* Region = Regions.FindByPredicate([Name](const FRegion& Entry) { return Entry.Name == Name; });
+	return Region ? &Region->Streams : nullptr;
+}
+#endif
+
 FString AScalebornFabRegions::GetStreamingStatus(FName Name) const
 {
 	if (Name == TEXT("PirateBeach")) return TEXT("persistent");

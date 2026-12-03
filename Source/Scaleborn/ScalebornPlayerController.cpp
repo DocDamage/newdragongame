@@ -292,9 +292,9 @@ void AScalebornPlayerController::OnPossess(APawn* InPawn)
 	{
 		if (Rider != InPawn) RiderSpawnTransform = InPawn->GetActorTransform();
 		Rider = InPawn;
-		if (!OathProgress) LoadOathProgress();
 		FabGameplay->SetRider(InPawn);
 		InstallFabRiderSystems(*InPawn);
+		if (!OathProgress) LoadOathProgress();
 	}
 	ApplyContexts(bDragon ? DragonContexts : RiderContexts);
 }

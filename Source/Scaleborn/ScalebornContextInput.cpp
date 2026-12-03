@@ -15,6 +15,18 @@ namespace
 		static const FKey Keys[] = {EKeys::X, EKeys::M, EKeys::LeftBracket, EKeys::RightBracket};
 		return Keys;
 	}
+
+	bool IsBindableContextKey(const FKey& Key)
+	{
+		static const FKey ReservedKeys[] = {
+			EKeys::LeftMouseButton, EKeys::RightMouseButton, EKeys::MiddleMouseButton,
+			EKeys::MouseScrollUp, EKeys::MouseScrollDown, EKeys::Enter, EKeys::Escape,
+			EKeys::F11, EKeys::Tilde, EKeys::Tab, EKeys::Semicolon
+		};
+		return Key.IsValid() && !Key.IsGamepadKey() && !Key.IsModifierKey()
+			&& !Key.IsAxis1D() && !Key.IsAxis2D() && !Key.IsAxis3D()
+			&& !TConstArrayView<FKey>(ReservedKeys).Contains(Key);
+	}
 }
 
 FKey AScalebornPlayerController::GetContextKey(FKey DefaultKey) const
@@ -34,7 +46,7 @@ void AScalebornPlayerController::LoadContextKeys()
 			const FKey Key{FName(*Name)};
 			bool bUsed = false;
 			for (const FKey& Other : ContextKeyDefaults()) bUsed |= Other != Original && GetContextKey(Other) == Key;
-			if (Key.IsValid() && !Key.IsModifierKey() && !Key.IsGamepadKey() && !bUsed)
+			if (IsBindableContextKey(Key) && !bUsed)
 				ContextKeys.Add(Original, Key);
 		}
 	}
@@ -66,9 +78,7 @@ void AScalebornPlayerController::BindContextKeys()
 
 bool AScalebornPlayerController::SetContextKey(FKey DefaultKey, FKey RequestedKey)
 {
-	if (!InputComponent || !ContextKeyDefaults().Contains(DefaultKey) || !RequestedKey.IsValid()
-		|| RequestedKey.IsGamepadKey() || RequestedKey.IsModifierKey()
-		|| RequestedKey.IsAxis1D() || RequestedKey.IsAxis2D() || RequestedKey.IsAxis3D())
+	if (!InputComponent || !ContextKeyDefaults().Contains(DefaultKey) || !IsBindableContextKey(RequestedKey))
 		return false;
 	if (RequestedKey == GetContextKey(DefaultKey)) return true;
 	for (const FKey& Other : ContextKeyDefaults())
@@ -81,11 +91,6 @@ bool AScalebornPlayerController::SetContextKey(FKey DefaultKey, FKey RequestedKe
 		if (const UInputMappingContext* Context = Soft.Get())
 			for (const auto& Mapping : Context->GetMappings())
 				if (Mapping.Key == RequestedKey) return false;
-	if (RequestedKey == EKeys::LeftMouseButton || RequestedKey == EKeys::RightMouseButton
-		|| RequestedKey == EKeys::MiddleMouseButton || RequestedKey == EKeys::MouseScrollUp || RequestedKey == EKeys::MouseScrollDown
-		|| RequestedKey == EKeys::Enter || RequestedKey == EKeys::Escape || RequestedKey == EKeys::F11
-		|| RequestedKey == EKeys::Tilde || RequestedKey == EKeys::Tab) return false;
-
 	FabGameplay->EndForce(false);
 	ContextKeys.Add(DefaultKey, RequestedKey);
 	BindContextKeys();

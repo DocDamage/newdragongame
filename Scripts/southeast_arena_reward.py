@@ -110,7 +110,8 @@ def walk_to(world, rider, player, move, at, radius):
         move.stop_movement_immediately()
 
 
-def fight_round(world, rider, player, move, actions, stats, guards, receipts, stage, checkpoint, observe=None):
+def fight_round(world, rider, player, move, actions, stats, guards, center, receipts, stage, checkpoint, observe=None,
+                witness_before_fire=False):
     camera = unreal.GameplayStatics.get_player_camera_manager(world, 0)
     opening = [guard_state(guard) for guard in guards]
     clips = set()
@@ -122,6 +123,59 @@ def fight_round(world, rider, player, move, actions, stats, guards, receipts, st
         if observe:
             observe()
 
+    def active_motion_seen():
+        return any(clip and not any(name in clip for name in ("Idle", "Patrol", "Walk", "Death", "Hit", "None"))
+                   for clip in clips)
+
+    def reload_rifle():
+        events = row.setdefault("reloads", [])
+        for attempt in range(1, 4):
+            yield from wait(player.can_load_progress, "Rider could not prepare another reload", 12.)
+            if attempt > 1:
+                at = rider.get_actor_location()
+                toward_center = hypot(center.x - at.x, center.y - at.y) > 1100.
+                threat = min((guard for guard in guards if guard.get_health() > 0.),
+                             key=lambda guard: (guard.get_actor_location() - at).length())
+                face(player, rider, center if toward_center else threat.get_actor_location())
+                key = "W" if toward_center else "S"
+                player.simulate_key(key, True)
+                try:
+                    for _ in simulation(world, .85, sample):
+                        at = rider.get_actor_location()
+                        assert move.is_moving_on_ground() and hypot(center.x - at.x, center.y - at.y) < 1850.
+                        yield
+                finally:
+                    player.simulate_key(key, False)
+                    move.stop_movement_immediately()
+                yield from wait(player.can_load_progress, "Rider could not reload after moving", 12.)
+            event = {"attempt": attempt, "position_cm": xyz(rider.get_actor_location()),
+                     "health_before": stats.get_health()}
+            events.append(event)
+            yield from tap(player, "R")
+            for _ in simulation(world, 6., sample):
+                if actions.get_loaded_rounds() > 0:
+                    break
+                yield
+            event.update(loaded_rounds=actions.get_loaded_rounds(), health_after=stats.get_health())
+            checkpoint(stage)
+            if event["loaded_rounds"] > 0:
+                yield from wait(player.can_load_progress, "Native reload did not finish", 10.)
+                return
+        raise AssertionError("Three native rifle reloads transferred no reserve ammunition")
+
+    if witness_before_fire:
+        # Enter normal sentry detection range before ranged damage can reset their AI state.
+        target = min(guards, key=lambda guard: (guard.get_actor_location() - rider.get_actor_location()).length())
+        yield from walk_to(world, rider, player, move, target.get_actor_location(), 420.)
+
+        def observe_approach():
+            sample()
+            return active_motion_seen()
+
+        yield from wait(observe_approach, "No native reinforcement motion after grounded approach", 12.)
+        row["motions_before_first_shot"] = sorted(clips)
+        checkpoint("arena_round_two_reinforcements_engaged")
+
     while True:
         alive = [guard for guard in guards if guard.get_health() > 0.]
         if not alive:
@@ -131,9 +185,7 @@ def fight_round(world, rider, player, move, actions, stats, guards, receipts, st
         assert len(row["attempts"]) < 45, (stage, row["attempts"])
         yield from wait(player.can_load_progress, "Rifle action or damage reaction did not settle", 15.)
         if actions.get_loaded_rounds() == 0:
-            yield from tap(player, "R")
-            yield from wait(lambda: actions.get_loaded_rounds() > 0, "Native rifle reload transferred no reserve ammunition", 12.)
-            yield from wait(player.can_load_progress, "Native reload did not finish", 10.)
+            yield from reload_rifle()
         target = min(alive, key=lambda g: (g.get_actor_location() - rider.get_actor_location()).length())
         delta = target.get_actor_location() - rider.get_actor_location()
         range_cm = hypot(delta.x, delta.y)
@@ -179,7 +231,7 @@ def fight_round(world, rider, player, move, actions, stats, guards, receipts, st
                 move.stop_movement_immediately()
     row.update(defeated=[guard_state(g) for g in guards], motions=sorted(clips))
     assert row["shots"] > 0 and row["hits"] > 0
-    assert any(clip and not any(name in clip for name in ("Idle", "Patrol", "Walk", "Death", "Hit", "None")) for clip in clips), clips
+    assert active_motion_seen(), clips
 
 
 def run_reward(world, rider, player, move, terrain, entry, epoch, checkpoint, primary):
@@ -226,7 +278,9 @@ def run_reward(world, rider, player, move, terrain, entry, epoch, checkpoint, pr
                 appearances[actor.get_path_name()] = guard_state(actor)
 
     rounds = epoch["rounds"] = {}
-    yield from fight_round(world, rider, player, move, actions, stats, guards, rounds, "arena_round_one", checkpoint, sample_reinforcements)
+    center = trial.get_actor_location()
+    yield from fight_round(world, rider, player, move, actions, stats, guards, center, rounds, "arena_round_one",
+                           checkpoint, sample_reinforcements)
     yield from walk_to(world, rider, player, move, trial.get_actor_location(), 900.)
     yield from wait(lambda: trial.get_round() == 2 and len(tagged(world, REINFORCEMENT)) == 2,
                     "Native trial did not spawn both reinforcements after the opening group", 18.)
@@ -258,7 +312,8 @@ def run_reward(world, rider, player, move, terrain, entry, epoch, checkpoint, pr
         if any(guard.get_health() > 0. for guard in second):
             assert trial.get_round() == 2 and not trial.is_cleared()
 
-    yield from fight_round(world, rider, player, move, actions, stats, second, rounds, "arena_round_two", checkpoint, observe_second)
+    yield from fight_round(world, rider, player, move, actions, stats, second, center, rounds, "arena_round_two", checkpoint,
+                           observe_second, witness_before_fire=True)
     yield from walk_to(world, rider, player, move, trial.get_actor_location(), 900.)
     yield from wait(lambda: trial.is_cleared() and len(tagged(world, REWARD)) == 1, "Native trial did not award one hearth", 18.)
     reward, = tagged(world, REWARD)

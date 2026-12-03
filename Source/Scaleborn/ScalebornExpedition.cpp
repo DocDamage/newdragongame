@@ -151,39 +151,111 @@ namespace
 		return Site.AddMesh(*Mesh, FTransform(Rotation, Position, Scale), bCollision);
 	}
 
+	UStaticMeshComponent* PlaceFjordsteadLantern(AScalebornExpeditionSite& Site, const FVector& LocalGround,
+		double Yaw, double Height, float Intensity, float Radius)
+	{
+		const TCHAR* PostPath = TEXT("/Game/Viking_Village/Meshes/ModularBuildings/ModularSet/SM_WoodPillar_01a");
+		const TCHAR* LanternPath = TEXT("/Game/CastleTown/Static_Mesh/Props/Lanterns/SM_Lantern");
+		const UStaticMesh* Post = ExpeditionAsset(PostPath);
+		if (!Post || !ExpeditionAsset(LanternPath)) return nullptr;
+		const double PostHeight = Post->GetBoundingBox().GetSize().Z;
+		if (PostHeight < 1.0) return nullptr;
+
+		GroundMesh(Site, PostPath, LocalGround, Yaw, FVector(.62, .62, Height / PostHeight), false);
+		const FVector LanternFoot = LocalGround + FVector(0, 0, Height);
+		auto* Lantern = GroundMesh(Site, LanternPath, LanternFoot, Yaw, FVector(.8), false);
+		if (!Lantern) return nullptr;
+
+		const FBox Bounds = Lantern->GetStaticMesh()->GetBoundingBox();
+		const FVector Center = Lantern->GetRelativeTransform().TransformPosition(Bounds.GetCenter());
+		if (auto* Sphere = ExpeditionAsset(TEXT("/Engine/BasicShapes/Sphere")))
+		{
+			if (auto* Glow = ExpeditionAsset<UMaterialInterface>(TEXT("/Game/Scaleborn/FX/M_SB_FireJet")))
+			{
+				auto* LightCore = Site.AddMesh(*Sphere, FTransform(FRotator::ZeroRotator, Center, FVector(.065, .065, .105)), false);
+				LightCore->SetCastShadow(false);
+				LightCore->ComponentTags.Add(TEXT("ScalebornFjordsteadLanternCore"));
+				if (auto* Tint = LightCore->CreateDynamicMaterialInstance(0, Glow))
+				{
+					Tint->SetVectorParameterValue(TEXT("HotColor"), FLinearColor(1.f, .50f, .13f));
+					Tint->SetScalarParameterValue(TEXT("Glow"), 2.5f);
+				}
+			}
+		}
+		Site.AddLight(LanternFoot + FVector(0, 0, 18), FColor(255, 183, 95), Intensity, Radius);
+		return Lantern;
+	}
+
 	void PlaceFjordsteadTunnelLantern(AScalebornExpeditionSite& Entrance, FName Region)
 	{
 		const FTransform Transform = Entrance.GetActorTransform();
+		constexpr double LanternHeight = 140.0;
+		const FCollisionObjectQueryParams StaticObjects(ECC_WorldStatic);
+		const FCollisionQueryParams FootingQuery(SCENE_QUERY_STAT(FjordsteadLanternFooting), true, &Entrance);
+		const FCollisionQueryParams SightQuery(SCENE_QUERY_STAT(FjordsteadLanternSight), true);
+		const FVector ApproachEye = Transform.TransformPosition({1400, 0, 165});
+		const FVector Shoulders[] = {{565, -285, 0}, {565, 285, 0}, {750, -325, 0}, {750, 325, 0},
+			{925, -365, 0}, {925, 365, 0}};
 		FHitResult Footing;
-		const FCollisionQueryParams Query(SCENE_QUERY_STAT(FjordsteadTunnelLantern), true, &Entrance);
-		for (const double Side : {-205.0, 205.0})
+		for (const FVector& LocalShoulder : Shoulders)
 		{
-			const FVector Shoulder = Transform.TransformPosition({110, Side, 0});
-			if (Entrance.GetWorld()->LineTraceSingleByObjectType(Footing, Shoulder + FVector(0, 0, 250),
-				Shoulder - FVector(0, 0, 250), FCollisionObjectQueryParams(ECC_WorldStatic), Query)
-				&& Footing.GetActor() && Footing.GetActor()->ActorHasTag(TEXT("ScalebornReferenceTerrain"))
-				&& Footing.GetActor()->ActorHasTag(Region) && Footing.ImpactNormal.Z >= .72) break;
-			Footing = FHitResult();
+			const FVector Shoulder = Transform.TransformPosition(LocalShoulder);
+			FHitResult Candidate;
+			if (!Entrance.GetWorld()->LineTraceSingleByObjectType(Candidate, Shoulder + FVector(0, 0, 500),
+				Shoulder - FVector(0, 0, 500), StaticObjects, FootingQuery)
+				|| !Candidate.GetActor() || !Candidate.GetActor()->ActorHasTag(TEXT("ScalebornReferenceTerrain"))
+				|| !Candidate.GetActor()->ActorHasTag(Region) || Candidate.ImpactNormal.Z < .72) continue;
+
+			const FVector Lamp = Candidate.ImpactPoint + FVector(0, 0, LanternHeight + 18);
+			// Include the entrance's own boulders when checking what a player can see.
+			if (Entrance.GetWorld()->LineTraceTestByObjectType(ApproachEye, Lamp, StaticObjects, SightQuery)) continue;
+			Footing = Candidate;
+			break;
 		}
 		if (!Footing.bBlockingHit) return;
-
-		const TCHAR* PostPath = TEXT("/Game/Viking_Village/Meshes/ModularBuildings/ModularSet/SM_WoodPillar_01a");
-		const TCHAR* LanternPath = TEXT("/Game/CastleTown/Static_Mesh/Props/Lanterns/SM_Lantern");
-		const UStaticMesh* PostMesh = ExpeditionAsset(PostPath);
-		if (!PostMesh || !ExpeditionAsset(LanternPath)) return;
-		const double PostHeight = PostMesh->GetBoundingBox().GetSize().Z;
-		if (PostHeight < 1.0) return;
 
 		const FVector LocalGround = Transform.InverseTransformPosition(Footing.ImpactPoint);
 		const FVector Inland = ScalebornWorldLayout::RegionCenter(Region) - Footing.ImpactPoint;
 		const double Yaw = Transform.InverseTransformVectorNoScale(Inland).Rotation().Yaw;
-		constexpr double LanternHeight = 140.0;
-		GroundMesh(Entrance, PostPath, LocalGround, Yaw, FVector(.62, .62, LanternHeight / PostHeight), false);
-		const FVector LanternFoot = LocalGround + FVector(0, 0, LanternHeight);
-		if (UStaticMeshComponent* Lantern = GroundMesh(Entrance, LanternPath, LanternFoot, Yaw, FVector(.8), false))
-		{
+		if (auto* Lantern = PlaceFjordsteadLantern(Entrance, LocalGround, Yaw, 140.0, 3400.f, 510.f))
 			Lantern->ComponentTags.Add(TEXT("ScalebornFjordsteadTunnelLantern"));
-			Entrance.AddLight(LanternFoot + FVector(0, 0, 18), FColor(255, 183, 95), 3400.f, 510.f);
+	}
+
+	void PlaceFjordsteadPierLights(UWorld& World, ULevel& Level)
+	{
+		AActor* Pier = nullptr;
+		bool bHasFittedWaterfront = false;
+		const FName SiteId(TEXT("ScalebornFjordsteadPierLights"));
+		for (AActor* Actor : Level.Actors)
+		{
+			if (!IsValid(Actor)) continue;
+			if (Actor->ActorHasTag(SiteId)) return;
+			if (Actor->ActorHasTag(TEXT("Assembly.Northeast.Pier"))) Pier = Actor;
+			bHasFittedWaterfront |= Actor->ActorHasTag(TEXT("ScalebornFjordsteadRampSupport"));
+		}
+		if (!Pier || !bHasFittedWaterfront) return;
+		const FTransform Dock(Pier->GetActorRotation(), Pier->GetActorLocation());
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(FjordsteadPierLanternFooting), false);
+		TArray<FVector, TInlineAllocator<3>> Positions;
+		for (const FVector& Station : {FVector(-280, 165, 0), FVector(-1590, 165, 0), FVector(-1590, -165, 0)})
+		{
+			const FVector At = Dock.TransformPosition(Station);
+			FHitResult Ground;
+			if (World.LineTraceSingleByObjectType(Ground, At + FVector(0, 0, 100), At - FVector(0, 0, 90),
+				FCollisionObjectQueryParams(ECC_WorldStatic), Query)
+				&& Ground.GetActor() && Ground.GetActor()->ActorHasTag(TEXT("ScalebornNortheastPier")) && Ground.GetActor()->GetAttachParentActor() == Pier)
+				Positions.Add(Dock.InverseTransformPosition(Ground.ImpactPoint));
+		}
+		if (Positions.Num() != 3)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Fjordstead: %d of 3 pier lantern posts found fitted deck support"), Positions.Num());
+			return;
+		}
+		if (auto* Lights = AScalebornExpeditionSite::Place(World, Level, Dock.GetLocation(), Dock.Rotator(),
+			SiteId, ESite::Scenery, TEXT("Fjordstead pier lanterns")))
+		{
+			for (const FVector& Position : Positions)
+				PlaceFjordsteadLantern(*Lights, Position, 0., 115., 3900.f, 760.f);
 		}
 	}
 
@@ -927,6 +999,8 @@ AScalebornWarCamp* ScalebornExpedition::PlaceRoadCamp(UWorld& World, FName Regio
 
 void ScalebornExpedition::PlaceRegion(UWorld& World, ULevel& Level, FName Region)
 {
+	if (Region == TEXT("NortheastReach"))
+		PlaceFjordsteadPierLights(World, Level);
 	if (Region == TEXT("DragonCave"))
 		ScalebornCamps::Place(World, Level, Region, ScalebornWorldLayout::RegionCenter(Region), FVector::ForwardVector);
 	for (const FVillage& Village : Villages::All)

@@ -115,6 +115,74 @@ def save_level_with_backup(original_hash):
     return backup
 
 
+def install_seabed_shoulders(evidence, report, output):
+    map_key = "Content/Scaleborn/World/Locations/LV_NortheastReach.umap"
+    bed_key = "Content/Scaleborn/World/ReferenceCoast/SM_FjordsteadNearshoreBed.uasset"
+    payload = Path(os.environ["SCALEBORN_FJORDSTEAD_SEABED_SHOULDERS"])
+    installed = read(Path(os.environ["SCALEBORN_FJORDSTEAD_INSTALLED_RECEIPT"]))
+    data = read(payload)
+    witness = read(evidence / "fjordstead_waterfront_preview.json")
+    host = read(evidence / "host.json")
+    before = digest(MAP)
+    assert installed["passed"] and installed["map_saved"] and installed["after_sha256"] == before
+    assert witness["passed"] and witness["installed_map_replay"] and witness["world_hour"] == 12
+    assert host["exit"] == 0 and host["preserved"] and host["rendered"]
+    assert host["hash_before"][map_key] == host["hash_after"][map_key] == before
+    assert host["hash_after"][bed_key] == data["installed_bed_sha256"] == digest(PROJECT / bed_key)
+    assert witness["seabed_shoulders"]["payload_sha256"].upper() == digest(payload)
+    for tag in ("first_port_seabed_restored", "first_port_seabed_blend", "first_starboard_seabed_blend"):
+        frame = witness["screenshots"][tag]
+        assert frame["dimensions"] == [960, 540] and digest(evidence / f"{tag}.png") == frame["sha256"].upper()
+
+    assert LEVELS.load_level(LEVEL)
+    actors = {actor.get_name(): actor for actor in ACTORS.get_all_level_actors()}
+    root, = [actor for actor in actors.values() if actor.actor_has_tag(PIER)]
+    bed, = [actor for actor in actors.values() if actor.actor_has_tag("ScalebornFjordsteadBed")]
+    assert bed.get_attach_parent_actor() == root and bed.static_mesh_component.is_collision_enabled()
+    tag = "ScalebornFjordsteadSeabedShoulders"
+    assert not any(actor.actor_has_tag(tag) for actor in actors.values())
+    package = "/Game/Scaleborn/World/ReferenceCoast/SM_FjordsteadSeabedShoulders"
+    asset_path = PROJECT / "Content/Scaleborn/World/ReferenceCoast/SM_FjordsteadSeabedShoulders.uasset"
+    assert not asset_path.exists() and not unreal.EditorAssetLibrary.does_asset_exist(package)
+    preserved = {key: signature(actor) for key, actor in actors.items()}
+    originals = PROJECT / "Saved/PlanVerification/AssemblyOriginals"
+    originals.mkdir(parents=True, exist_ok=True)
+    backup = originals / f"LV_NortheastReach-{before}.umap"
+    if not backup.exists():
+        shutil.copy2(MAP, backup)
+    assert digest(backup) == before
+    report.update(before_sha256=before, backup=str(backup), reserved_asset=str(asset_path),
+                  stage="backup verified before seabed authoring")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    mesh = unreal.DynamicMesh()
+    buffers = unreal.GeometryScriptSimpleMeshBuffers(
+        vertices=[unreal.Vector(*v) for v in data["vertices"]], normals=[unreal.Vector(*n) for n in data["normals"]],
+        uv0=[unreal.Vector2D(*uv) for uv in data["uv"]], triangles=[unreal.IntVector(*t) for t in data["triangles"]])
+    unreal.GeometryScript_MeshEdits.append_buffers_to_mesh(mesh, buffers)
+    asset, outcome = unreal.GeometryScript_NewAssetUtils.create_new_static_mesh_asset_from_mesh(
+        mesh, package, unreal.GeometryScriptCreateNewStaticMeshAssetOptions())
+    assert asset and outcome == unreal.GeometryScriptOutcomePins.SUCCESS
+    material = bed.static_mesh_component.get_material(0)
+    asset.set_material(0, material)
+    assert asset.get_num_triangles(0) == witness["seabed_shoulders"]["triangles"] and asset.get_material(0) == material
+    actor = COMMON["mesh_actor"](asset, "Fjordstead seabed shoulders", bed.get_actor_location(),
+                                 bed.get_actor_rotation(), (1., 1., 1.), tags=(tag,), collision="NoCollision")
+    actor.static_mesh_component.set_mobility(unreal.ComponentMobility.MOVABLE)
+    LAYOUT["attach_to_pier"](root, actor)
+    actor.static_mesh_component.set_mobility(unreal.ComponentMobility.STATIC)
+    actor.set_actor_enable_collision(False)
+    assert actor.get_outer() == bed.get_outer() and actor.get_attach_parent_actor() == root
+    assert not actor.static_mesh_component.is_collision_enabled()
+    after = {a.get_name(): signature(a) for a in ACTORS.get_all_level_actors() if a != actor}
+    assert after == preserved and digest(MAP) == before
+    assert unreal.EditorAssetLibrary.save_loaded_asset(asset, False) and asset_path.is_file()
+    assert LEVELS.save_current_level() and digest(MAP) != before
+    report.update(passed=True, map_saved=True, stage="saved visual seabed shoulders", untouched_actors=len(preserved),
+                  after_sha256=digest(MAP), seabed_shoulders=signature(actor), asset_sha256=digest(asset_path))
+
+
 def run():
     run_id = os.environ["SCALEBORN_FJORDSTEAD_PREVIEW_RUN"]
     profile = Path(os.environ["SCALEBORN_FJORDSTEAD_PREVIEW_PROFILE"]).resolve()
@@ -126,6 +194,14 @@ def run():
     evidence = Path(os.environ["SCALEBORN_FJORDSTEAD_AUTHOR_PROOF"])
     save = os.environ.get("SCALEBORN_FJORDSTEAD_SAVE_FITTED") == "1"
     report = {"passed": False, "stage": "installed authoring project", "mode": "author_audit"}
+    if os.environ.get("SCALEBORN_FJORDSTEAD_INSTALL_SEABED_SHOULDERS") == "1":
+        try:
+            install_seabed_shoulders(evidence, report, output)
+        except Exception:
+            report["error"] = traceback.format_exc()
+            unreal.log_error(report["error"])
+        finish_authoring(report, output)
+        return
     try:
         host = read(evidence / "host.json")
         preview = read(evidence / "fjordstead_waterfront_preview.json")
@@ -205,6 +281,10 @@ def run():
     except Exception:
         report["error"] = traceback.format_exc()
         unreal.log_error(report["error"])
+    finish_authoring(report, output)
+
+
+def finish_authoring(report, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     unreal.SystemLibrary.quit_editor()

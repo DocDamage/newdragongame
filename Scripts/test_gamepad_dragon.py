@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 from pathlib import Path
 from time import monotonic
 import traceback
@@ -14,10 +15,11 @@ LEVELS = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 EDITOR = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
 MAP = unreal.ScalebornWorldMapLibrary
 REPORT = {"passed": False, "checks": []}
+REPORT_PATH = Path(os.environ.get("SCALEBORN_GAMEPAD_REPORT", PROJECT / "Saved/gamepad_dragon.json"))
 
 
 def save():
-    (PROJECT / "Saved/gamepad_dragon.json").write_text(json.dumps(REPORT, indent=2), encoding="utf-8")
+    REPORT_PATH.write_text(json.dumps(REPORT, indent=2), encoding="utf-8")
 
 
 def until(condition, seconds, error):
@@ -37,6 +39,45 @@ def check(name):
     REPORT["checks"].append(name)
     save()
     unreal.log("GAMEPAD_DRAGON_TEST " + name)
+
+
+def verify_mounted_magic(world, player, rider, animation, tap):
+    REPORT["mounted_magic"] = []
+    yield from tap("Gamepad_DPad_Right")
+    for strength, intelligence, expected in ((20, 10, 32.0), (20, 30, 44.8), (30, 30, 44.8)):
+        unreal.SystemLibrary.execute_console_command(
+            world, f"scaleborn.TestMountedMagicStats {strength} {intelligence}", player)
+        targets = unreal.GameplayStatics.get_all_actors_with_tag(world, "QA.MountedMagicTarget")
+        assert len(targets) == 1, "The fixture did not spawn one mounted spell target"
+        target = targets[0]
+        hits = []
+
+        def record_damage(victim, amount, damage_type, instigator, causer):
+            hits.append({"damage": amount, "player_instigator": instigator == player, "rider_causer": causer == rider})
+
+        delegate = target.on_take_any_damage
+        delegate.add_callable_unique(record_damage)
+        try:
+            yield from tap("Gamepad_RightTrigger")
+            clip = str(animation.get_active_rider_animation())
+            assert clip.startswith("Riding/Magic/AS_Attack_"), f"RT played {clip} instead of mounted magic"
+            yield from until(lambda: bool(hits), 6, "The mounted spell did not hit the target")
+            yield from until(lambda: not str(animation.get_active_rider_animation()).startswith("Riding/Magic/"),
+                             8, "The mounted spell animation did not finish")
+            REPORT["mounted_magic"].append(dict(strength=strength, intelligence=intelligence, clip=clip,
+                                                expected=expected, hits=hits, target_hits=target.hits))
+            save()
+        finally:
+            delegate.remove_callable(record_damage)
+            target.destroy_actor()
+        yield from wait(.45)
+    for case in REPORT["mounted_magic"]:
+        hits = case["hits"]
+        assert len(hits) == case["target_hits"] == 1, case
+        assert hits[0]["player_instigator"] and hits[0]["rider_causer"], case
+        assert abs(hits[0]["damage"] - case["expected"]) < .05, case
+    check("Mounted magic used only its Casting multiplier and dealt one attributed hit per cast")
+    REPORT["passed"] = True
 
 
 def run():
@@ -124,6 +165,10 @@ def run():
     yield from until(lambda: not animation.is_ride_transition_active(), 12, "Mount transition remained active")
     yield from wait(.8)
 
+    if os.environ.get("SCALEBORN_MOUNTED_MAGIC") == "1":
+        yield from verify_mounted_magic(world, player, rider, animation, tap)
+        return
+
     assert player.set_quick_swap_slot(1, "None")
     assert player.set_quick_swap_slot(0, "Pistol")
     yield from tap("Gamepad_DPad_Right")
@@ -157,6 +202,15 @@ def run():
     assert str(actions.get_current_action()) == prior, "RT attacked underneath the open map"
     MAP.set_world_map_open(world, False)
     check("View opened the map and attack stayed suppressed")
+
+    yield from tap("Semicolon")
+    yield from until(lambda: MAP.is_world_map_open(world), 10, "Semicolon did not open the mounted map")
+    prior = str(actions.get_current_action())
+    yield from tap("Gamepad_RightTrigger")
+    assert str(actions.get_current_action()) == prior, "RT attacked underneath the semicolon-opened map"
+    yield from tap("Semicolon")
+    yield from until(lambda: not MAP.is_world_map_open(world), 10, "Semicolon did not close the mounted map")
+    check("Semicolon opened and closed the map and attack stayed suppressed")
 
     yield from wait(.45)
     assert not unreal.GameplayStatics.is_game_paused(world), "Closing View left the world paused"

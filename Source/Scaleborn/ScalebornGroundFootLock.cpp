@@ -23,6 +23,8 @@
 #include "Misc/Paths.h"
 #endif
 
+DEFINE_LOG_CATEGORY_STATIC(LogScalebornGroundPhase, Log, All);
+
 namespace
 {
 	TAutoConsoleVariable<bool> RiderFootLock(TEXT("scaleborn.Locomotion.RiderFootLock"), false,
@@ -189,6 +191,7 @@ void FScalebornGroundFootLock::RetainFor(const FScalebornGroundClip& From, const
 		PendingSequence = To.Sequence.ToSoftObjectPath();
 		PendingUntil = Until;
 	}
+	else Reset();
 }
 
 bool FScalebornGroundFootLock::IsRetainedFor(const FSoftObjectPath& Sequence, double Now) const
@@ -198,26 +201,84 @@ bool FScalebornGroundFootLock::IsRetainedFor(const FSoftObjectPath& Sequence, do
 
 namespace ScalebornGroundMontagePhase
 {
-	// The contact bake is indexed by source-animation time, not montage-track time.
-	bool Resolve(const UAnimMontage& Montage, const UAnimSequence& Sequence, const FScalebornGroundClip& Clip,
-		float TrackSeconds, float InstanceRate, float& SourceSeconds, float& EffectiveCadence)
+	static const FAnimSegment* FindSegment(const FPlayback& Playback)
 	{
+		const auto& [Montage, Sequence, Clip, TrackSeconds, InstanceRate] = Playback;
 		if (!FMath::IsFinite(TrackSeconds) || !FMath::IsFinite(InstanceRate)
 			|| !FMath::IsFinite(Montage.RateScale) || !FMath::IsFinite(Sequence.RateScale)
 			|| Montage.TimeStretchCurve.IsValid() || Montage.SlotAnimTracks.Num() != 1
-			|| FSoftObjectPath(&Sequence) != Clip.Sequence.ToSoftObjectPath()) return false;
+			|| !FMath::IsFinite(Clip.Duration) || Clip.Duration <= UE_SMALL_NUMBER
+			|| FSoftObjectPath(&Sequence) != Clip.Sequence.ToSoftObjectPath()) return nullptr;
 		const FSlotAnimationTrack& Slot = Montage.SlotAnimTracks[0];
-		if (Slot.SlotName != TEXT("DefaultSlot") || Slot.AnimTrack.AnimSegments.Num() != 1) return false;
+		if (Slot.SlotName != TEXT("DefaultSlot") || Slot.AnimTrack.AnimSegments.Num() != 1) return nullptr;
 		const FAnimSegment& Segment = Slot.AnimTrack.AnimSegments[0];
 		if (!FMath::IsFinite(Segment.AnimPlayRate) || FMath::IsNearlyZero(Segment.AnimPlayRate)
 			|| FMath::IsNearlyZero(Sequence.RateScale) || Segment.LoopingCount < 1
+			|| !FMath::IsFinite(Segment.StartPos) || Segment.StartPos < 0.f
 			|| !FMath::IsFinite(Segment.AnimStartTime) || !FMath::IsFinite(Segment.AnimEndTime)
-			|| Segment.AnimEndTime <= Segment.AnimStartTime || Clip.Duration <= UE_SMALL_NUMBER) return false;
-		const UAnimSequenceBase* Resolved = Segment.GetAnimationData(TrackSeconds, SourceSeconds);
-		EffectiveCadence = FMath::Abs(InstanceRate * Montage.RateScale * Segment.GetValidPlayRate());
-		return Resolved == &Sequence && FMath::IsFinite(SourceSeconds) && FMath::IsFinite(EffectiveCadence)
-			&& EffectiveCadence > UE_SMALL_NUMBER && SourceSeconds >= -KINDA_SMALL_NUMBER
-			&& SourceSeconds <= Clip.Duration + KINDA_SMALL_NUMBER;
+			|| Segment.AnimStartTime < 0.f || Segment.AnimEndTime <= Segment.AnimStartTime
+			|| Segment.AnimEndTime > Clip.Duration + KINDA_SMALL_NUMBER
+			|| Segment.GetAnimReference() != &Sequence) return nullptr;
+		const float SegmentRate = Segment.AnimPlayRate * Sequence.RateScale;
+		const float Rate = InstanceRate * Montage.RateScale * SegmentRate;
+		return FMath::IsFinite(Rate) && FMath::IsFinite(SegmentRate) && !FMath::IsNearlyZero(SegmentRate)
+			&& FMath::Abs(Rate) > UE_SMALL_NUMBER ? &Segment : nullptr;
+	}
+
+	static bool ResolveSource(const FPlayback& Playback, const FAnimSegment& Segment, float& SourceSeconds)
+	{
+		return Segment.GetAnimationData(Playback.TrackSeconds, SourceSeconds) == &Playback.Sequence
+			&& FMath::IsFinite(SourceSeconds) && SourceSeconds >= -KINDA_SMALL_NUMBER
+			&& SourceSeconds <= Playback.Clip.Duration + KINDA_SMALL_NUMBER;
+	}
+
+	bool Resolve(const UAnimMontage& Montage, const UAnimSequence& Sequence, const FScalebornGroundClip& Clip,
+		float TrackSeconds, float InstanceRate, float& SourceSeconds, float& EffectiveCadence)
+	{
+		const FPlayback Playback{Montage, Sequence, Clip, TrackSeconds, InstanceRate};
+		const FAnimSegment* Segment = FindSegment(Playback);
+		if (!Segment || !ResolveSource(Playback, *Segment, SourceSeconds)) return false;
+		EffectiveCadence = FMath::Abs(InstanceRate * Montage.RateScale * Segment->GetValidPlayRate());
+		return true;
+	}
+
+	TOptional<float> Transfer(const FPlayback& Outgoing, const FPlayback& Incoming)
+	{
+		const FAnimSegment* From = FindSegment(Outgoing);
+		const FAnimSegment* To = FindSegment(Incoming);
+		if (!From || !To || Outgoing.Clip.Skeleton != Incoming.Clip.Skeleton
+			|| Outgoing.Sequence.GetSkeleton() != Incoming.Sequence.GetSkeleton()
+			|| Outgoing.InstanceRate * Outgoing.Montage.RateScale <= 0.f
+			|| Incoming.InstanceRate * Incoming.Montage.RateScale <= 0.f) return {};
+		const float IncomingRate = To->GetValidPlayRate();
+		if (&Outgoing.Sequence == &Incoming.Sequence && From->GetValidPlayRate() * IncomingRate < 0.f) return {};
+		float Source = 0.f, FallbackSource = 0.f;
+		if (!ResolveSource(Outgoing, *From, Source) || !ResolveSource(Incoming, *To, FallbackSource)) return {};
+		bool bMatched = false;
+		const float TransferredSource = UScalebornGroundMotion::TransferPhase(
+			Outgoing.Clip, Incoming.Clip, Source, FallbackSource, &bMatched);
+		if (!bMatched || !FMath::IsFinite(TransferredSource) || TransferredSource < To->AnimStartTime - KINDA_SMALL_NUMBER
+			|| TransferredSource > To->AnimEndTime + KINDA_SMALL_NUMBER) return {};
+
+		const float Desired = FMath::Clamp(TransferredSource, To->AnimStartTime, To->AnimEndTime);
+		const float Distance = IncomingRate > 0.f ? Desired - To->AnimStartTime : To->AnimEndTime - Desired;
+		float Track = To->StartPos + Distance / FMath::Abs(IncomingRate);
+		float Evaluated = 0.f;
+		const auto MatchesEngine = [&](float Position)
+		{
+			return To->GetAnimationData(Position, Evaluated) == &Incoming.Sequence
+				&& FMath::IsNearlyEqual(Evaluated, Desired, .0002f);
+		};
+		if (!MatchesEngine(Track))
+		{
+			// At the far endpoint of a repeated segment UE samples the next loop's first pose.
+			Track -= .0001f / FMath::Abs(IncomingRate);
+			if (To->LoopingCount <= 1 || Track < To->StartPos || !MatchesEngine(Track)) return {};
+		}
+		UE_LOG(LogScalebornGroundPhase, Verbose,
+			TEXT("Contact handoff %s to %s outgoing_track=%.6f outgoing_source=%.6f incoming_track=%.6f incoming_source=%.6f"),
+			*Outgoing.Sequence.GetName(), *Incoming.Sequence.GetName(), Outgoing.TrackSeconds, Source, Track, Evaluated);
+		return Track;
 	}
 }
 

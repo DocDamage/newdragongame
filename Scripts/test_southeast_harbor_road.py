@@ -32,6 +32,8 @@ SLOT = f"HarborArenaRoad_{RUN}"
 SAVED = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir())).resolve()
 ARENA_REWARD = os.getenv("SCALEBORN_HARBOR_ARENA_REWARD") == "1"
 ARENA_PREFLIGHT = os.getenv("SCALEBORN_ARENA_PREFLIGHT_RECEIPT")
+CAPTURE_DIR = os.getenv("SCALEBORN_HARBOR_ROAD_CAPTURE_DIR")
+RELEASE_REGIONS = ARENA_REWARD or bool(ARENA_PREFLIGHT and CAPTURE_DIR)
 FIXTURE_SAVE = "ScalebornInventoryPIE_" + SLOT
 PRIMARY = SAVED / "SaveGames" / (FIXTURE_SAVE + ".sav")
 OUTPUT = SAVED / "PlanVerification" / f"{SLOT}.json"
@@ -429,9 +431,20 @@ def run():
     if ARENA_REWARD:
         entry, = tagged(world, "ScalebornSoutheastArenaEntryMarker")
         yield from arena_reward.run_reward(world, rider, player, movement, terrain, entry, arena_epoch, checkpoint, PRIMARY)
-    capture_dir = os.getenv("SCALEBORN_HARBOR_ROAD_CAPTURE_DIR")
-    if capture_dir:
-        yield from capture_grounded_views(world, rider, player, movement, terrain, origin, ground, Path(capture_dir).resolve())
+    if CAPTURE_DIR:
+        yield from capture_grounded_views(world, rider, player, movement, terrain, origin, ground,
+                                         Path(CAPTURE_DIR).resolve())
+    if RELEASE_REGIONS:
+        # Drop the streaming source before ending PIE. Otherwise teardown can
+        # synchronously finish loading the still-requested CastleTown levels.
+        player.call_method("UnPossess")
+        assert player.get_controlled_pawn() is None
+        streamed_regions = (REGION, "MedievalKingdom")
+        yield from until(
+            lambda: all(regions.get_streaming_status(name) == "out of range" for name in streamed_regions),
+            "The Arena fixture did not unload its streamed regions", 75,
+        )
+        RESULT["streamed_regions_released"] = list(streamed_regions)
     if not ARENA_REWARD:
         assert_no_saves()
     if ARENA_PREFLIGHT:
@@ -440,6 +453,13 @@ def run():
 
 
 def step(_delta):
+    global WAITING_FOR_PIE_SHUTDOWN
+    if WAITING_FOR_PIE_SHUTDOWN:
+        if LEVELS.is_in_play_in_editor():
+            return
+        unreal.unregister_slate_post_tick_callback(HANDLE)
+        unreal.SystemLibrary.quit_editor()
+        return
     try:
         next(SEQUENCE)
         return
@@ -450,11 +470,17 @@ def step(_delta):
         unreal.log_error(RESULT["error"])
     RESULT["finished"] = True
     checkpoint()
+    if RELEASE_REGIONS:
+        # Let the editor finish destroying the streamed PIE world before requesting application exit.
+        WAITING_FOR_PIE_SHUTDOWN = True
+        LEVELS.editor_request_end_play()
+        return
     unreal.unregister_slate_post_tick_callback(HANDLE)
     LEVELS.editor_request_end_play()
     unreal.SystemLibrary.quit_editor()
 
 
 unreal.EditorPythonScripting.set_keep_python_script_alive(True)
+WAITING_FOR_PIE_SHUTDOWN = False
 SEQUENCE = run()
 HANDLE = unreal.register_slate_post_tick_callback(step)

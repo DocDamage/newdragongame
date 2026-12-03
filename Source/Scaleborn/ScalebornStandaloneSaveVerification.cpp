@@ -23,12 +23,15 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "ScalebornFabGameplay.h"
+#include "ScalebornCampaignSlots.h"
 #include "ScalebornInventory.h"
 #include "ScalebornOathShard.h"
 #include "ScalebornPauseMenu.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornPresentationSettings.h"
+#include "ScalebornResidentMemory.h"
 #include "ScalebornRiderActionComponent.h"
+#include "ScalebornWorldMap.h"
 #include "UObject/UnrealType.h"
 #include "Widgets/SWindow.h"
 
@@ -44,6 +47,7 @@ namespace
 {
 	const FName Ration(TEXT("TrailRation"));
 	const FString StandaloneProgressSlot(TEXT("ScalebornShatteredOath"));
+	const FString StandaloneBackupSlot = StandaloneProgressSlot + TEXT("_Previous");
 	const FName FixtureDiscovery(TEXT("QA.StandaloneSnapshot"));
 	const FName Strength(TEXT("E_attributeType::NewEnumerator4"));
 
@@ -80,7 +84,101 @@ namespace
 		TWeakObjectPtr<UWorld> World;
 		double Started = FPlatformTime::Seconds();
 		bool bRestart = false;
+		bool bTestRecovery = false;
 		enum class EPhase { Initialize, Baseline, WaitForAutosave } Phase = EPhase::Initialize;
+
+		bool CheckRecovery(AScalebornPlayerController& PC, UScalebornInventoryComponent& Inventory)
+		{
+			const FName Witness(TEXT("QA.StandaloneRecovery"));
+			const FString ResidentId(TEXT("QA/RecoveryResident"));
+			const auto HasState = [&](int32 Steps, int32 Count)
+			{
+				const auto* Memory = UScalebornResidentMemory::Find(PC.GetWorld());
+				if (!Memory) return false;
+				const auto Checkpoint = Memory->CaptureCheckpoint();
+				const auto* Resident = Checkpoint.Npcs.Find(ResidentId);
+				return PC.GetExpeditionSteps(Witness) == Steps && Inventory.CountHomeSupply(Ration) == Count
+					&& FMath::IsNearlyEqual(PC.GetFabGameplay()->GetHealth(), Steps == 2 ? 145.f : 125.f, .1f)
+					&& Resident && Resident->Records.Num() == 1 && Resident->Records[0].Content == FString::FromInt(Steps);
+			};
+			if (bRestart)
+				return Finish(TEXT("Cold startup checked the complete backup after an invalid primary"), HasState(2, 2));
+
+			if (UGameplayStatics::DoesSaveGameExist(StandaloneProgressSlot, 0)
+				|| UGameplayStatics::DoesSaveGameExist(StandaloneBackupSlot, 0) || Inventory.CountHomeSupply(Ration) != 0)
+				return Finish(TEXT("Recovery Write requires an isolated fresh slot"));
+			PC.SetExpeditionSteps(Witness, 2);
+			if (Inventory.AddHomeSupply(Ration, 2) != 2 || !PC.ScalebornSave())
+				return Finish(TEXT("Could not create the valid backup checkpoint"));
+			auto* Backup = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(StandaloneProgressSlot, 0));
+			if (!Backup) return Finish(TEXT("Could not read the native checkpoint"));
+			Backup->PlayerState.Health = 145.f;
+			auto& Record = Backup->ResidentMemory.Npcs.FindOrAdd(ResidentId).Records.AddDefaulted_GetRef();
+			Record.Id = TEXT("recovery-sentinel");
+			Record.Content = TEXT("2");
+			Record.Tags.Add(TEXT("role:player"));
+			if (!UGameplayStatics::SaveGameToSlot(Backup, StandaloneBackupSlot, 0))
+				return Finish(TEXT("Could not stage the backup checkpoint"));
+			TArray<uint8> BackupBytes;
+			if (!UGameplayStatics::LoadDataFromSlot(BackupBytes, StandaloneBackupSlot, 0))
+				return Finish(TEXT("Could not read the backup bytes"));
+			auto* Primary = DuplicateObject<UScalebornOathProgress>(Backup, GetTransientPackage());
+			Primary->ExpeditionSteps.Add(Witness, 3);
+			Primary->PlayerState.Health = 125.f;
+			Primary->ResidentMemory.Npcs.FindChecked(ResidentId).Records[0].Content = TEXT("3");
+			FItemSaveData* Rations = Primary->Inventory.Items.FindByPredicate([](const FItemSaveData& Stack)
+			{
+				return Stack.ItemID.PrimaryAssetName == Ration;
+			});
+			if (!Rations) return Finish(TEXT("The native checkpoint was missing its ration stack"));
+			Rations->Count = 3;
+			const auto WritePrimary = [&] { return UGameplayStatics::SaveGameToSlot(Primary, StandaloneProgressSlot, 0); };
+			if (!WritePrimary() || !PC.ScalebornLoad() || !HasState(3, 3))
+				return Finish(TEXT("The valid primary did not win over the valid backup"));
+			const FItemSaveData ValidRations = *Rations;
+			Rations->ItemID.PrimaryAssetName = TEXT("QA_UnknownRecoveryItem");
+			if (!WritePrimary() || !PC.ScalebornLoad() || !HasState(2, 2)
+				|| !PC.ScalebornLoad() || !HasState(2, 2))
+				return Finish(TEXT("Invalid primary inventory prevented complete and repeatable backup recovery"));
+			TArray<uint8> AfterSave;
+			if (!PC.ScalebornSave() || !UGameplayStatics::LoadDataFromSlot(AfterSave, StandaloneBackupSlot, 0)
+				|| AfterSave != BackupBytes)
+				return Finish(TEXT("Saving after recovery overwrote the good backup"));
+
+			const auto RefusesWithoutChangingState = [&]
+			{
+				TArray<uint8> Before, After;
+				return UGameplayStatics::LoadDataFromSlot(Before, StandaloneProgressSlot, 0)
+					&& !PC.ScalebornLoad() && HasState(2, 2)
+					&& UGameplayStatics::LoadDataFromSlot(After, StandaloneProgressSlot, 0) && After == Before;
+			};
+			*Rations = ValidRations;
+			Primary->ProgressVersion = UScalebornOathProgress::CurrentVersion + 1;
+			if (!WritePrimary() || !RefusesWithoutChangingState()) return Finish(TEXT("Future progress was not protected"));
+			Primary->ProgressVersion = UScalebornOathProgress::CurrentVersion;
+			Primary->ResidentMemory.DataVersion = 2;
+			if (!WritePrimary() || !RefusesWithoutChangingState()) return Finish(TEXT("Future resident memory was not protected"));
+			Primary->ResidentMemory.DataVersion = Backup->ResidentMemory.DataVersion;
+			Rations->ItemID.PrimaryAssetName = TEXT("QA_UnknownRecoveryItem");
+			if (!WritePrimary() || !UGameplayStatics::SaveGameToSlot(Primary, StandaloneBackupSlot, 0)
+				|| !RefusesWithoutChangingState())
+				return Finish(TEXT("Two invalid checkpoints altered the running campaign"));
+
+			if (!UGameplayStatics::SaveGameToSlot(Primary, StandaloneProgressSlot + TEXT("_Campaign2"), 0))
+				return Finish(TEXT("Could not stage an invalid destination campaign"));
+			UWorld* Game = PC.GetWorld();
+			PC.TogglePauseMenu();
+			TArray<UUserWidget*> Menus;
+			UWidgetBlueprintLibrary::GetAllWidgetsOfClass(Game, Menus, UScalebornPauseMenu::StaticClass(), true);
+			auto* Menu = Menus.Num() == 1 ? Cast<UScalebornPauseMenu>(Menus[0]) : nullptr;
+			const auto* Slots = UScalebornCampaignSlots::Find(Game);
+			if (!Menu || !Slots || !Game->IsPaused() || !MenuAction(*Menu, TEXT("OpenCampaigns"))
+				|| !MenuAction(*Menu, TEXT("OpenSecondCampaign")) || Slots->HasPendingCampaign()
+				|| !Menu->IsInViewport() || !HasState(2, 2) || !MenuAction(*Menu, TEXT("ResumeGame")))
+				return Finish(TEXT("An invalid destination passed campaign preflight or changed the running campaign"));
+			return Finish(TEXT("Verified primary, backup, refusal and rotation. Staged invalid primary for restart"),
+				UGameplayStatics::SaveDataToSlot(BackupBytes, StandaloneBackupSlot, 0));
+		}
 
 		bool Tick()
 		{
@@ -95,6 +193,7 @@ namespace
 			auto* Inventory = PC && PC->GetPawn() ? PC->GetPawn()->FindComponentByClass<UScalebornInventoryComponent>() : nullptr;
 			auto* Actions = PC && PC->GetPawn() ? PC->GetPawn()->FindComponentByClass<UScalebornRiderActionComponent>() : nullptr;
 			if (!Stats || !Inventory || !Actions || !PC->CanLoadProgress() || Stats->GetAttributeCount() == 0) return true;
+			if (bTestRecovery) return CheckRecovery(*PC, *Inventory);
 
 			const auto Check = [&](float Health, int32 Count)
 			{
@@ -179,6 +278,7 @@ namespace
 		const auto Fixture = MakeShared<FSaveFixture>();
 		Fixture->World = World && World->WorldType == EWorldType::Game ? World : nullptr;
 		Fixture->bRestart = Args[0] == TEXT("Read");
+		Fixture->bTestRecovery = FParse::Param(FCommandLine::Get(), TEXT("ScalebornFixtureProgressRecovery"));
 		FTSTicker::GetCoreTicker().AddTicker(TEXT("ScalebornStandaloneSave"), .05f, [Fixture](float) { return Fixture->Tick(); });
 	}
 
@@ -189,10 +289,13 @@ namespace
 	void VerifyStandaloneSettings(const TArray<FString>& Args, UWorld* World)
 	{
 		if (!IsIsolatedFixture(Args) || !World || World->WorldType != EWorldType::Game) return;
+		enum class EPhase { Settings, MapOpen, MapReleased, MapClose, Crawl };
 		const TWeakObjectPtr<UWorld> GameWorld(World);
 		const double Started = FPlatformTime::Seconds();
+		const bool bInvalidSavedBinding = Args[0] == TEXT("Read")
+			&& FParse::Param(FCommandLine::Get(), TEXT("ScalebornFixtureInvalidBinding"));
 		FTSTicker::GetCoreTicker().AddTicker(TEXT("ScalebornStandaloneSettings"), .05f,
-			[GameWorld, Started, bRead = Args[0] == TEXT("Read"), bWaitingForCrawl = false](float) mutable
+			[GameWorld, Started, bRead = Args[0] == TEXT("Read"), bInvalidSavedBinding, Phase = EPhase::Settings](float) mutable
 			{
 				const auto End = [](const TCHAR* Message, bool bPassed = false)
 				{
@@ -214,22 +317,49 @@ namespace
 				};
 				const auto Check = [&]
 				{
-					return SavedBinding() == EKeys::NumPadSeven.GetFName() && Settings->IsVSyncEnabled()
+					const FKey ExpectedSavedKey = bInvalidSavedBinding ? EKeys::Semicolon : EKeys::NumPadSeven;
+					return SavedBinding() == ExpectedSavedKey.GetFName() && Settings->IsVSyncEnabled()
 						&& Settings->GetOverallScalabilityLevel() == 1
 						&& FMath::IsNearlyEqual(ScalebornPresentationSettings::ReadVolume(), .42f);
 				};
-				if (bWaitingForCrawl)
+				const FKey CrawlKey = bInvalidSavedBinding ? EKeys::X : EKeys::NumPadSeven;
+				if (Phase == EPhase::MapOpen)
 				{
-					PC->SimulateKey(EKeys::NumPadSeven.GetFName(), false);
+					if (Actions->IsCrawling()) return End(TEXT("The map shortcut also dispatched crawl"));
+					if (!UScalebornWorldMapLibrary::IsWorldMapOpen(Game)) return true;
+					PC->SimulateKey(EKeys::Semicolon.GetFName(), false);
+					Phase = EPhase::MapReleased;
+					return true;
+				}
+				if (Phase == EPhase::MapReleased)
+				{
+					if (PC->IsInputKeyDown(EKeys::Semicolon)) return true;
+					PC->SimulateKey(EKeys::Semicolon.GetFName(), true);
+					Phase = EPhase::MapClose;
+					return true;
+				}
+				if (Phase == EPhase::MapClose)
+				{
+					if (Actions->IsCrawling()) return End(TEXT("Closing the map also dispatched crawl"));
+					if (UScalebornWorldMapLibrary::IsWorldMapOpen(Game) || Game->IsPaused()) return true;
+					PC->SimulateKey(EKeys::Semicolon.GetFName(), false);
+					PC->SimulateKey(CrawlKey.GetFName(), true);
+					Phase = EPhase::Crawl;
+					return true;
+				}
+				if (Phase == EPhase::Crawl)
+				{
+					PC->SimulateKey(CrawlKey.GetFName(), false);
 					if (!Actions->IsCrawling() || !Check()) return End(TEXT("The new binding or applied settings did not take effect"));
+					if (bInvalidSavedBinding) return End(TEXT("Cold startup rejected saved semicolon, preserved the map toggle, and dispatched default X"), true);
 					return End(bRead ? TEXT("Cold startup retained crawl binding, Medium quality, vertical sync and 42% volume")
-						: TEXT("Gameplay dispatched the new key and the menu persisted audio and video"), true);
+						: TEXT("Menu rejected reserved and duplicate keys, reset bindings, preserved the map toggle, and dispatched NumPadSeven"), true);
 				}
 				if (bRead)
 				{
 					if (!Check()) return End(TEXT("One or more settings did not survive a cold process"));
-					PC->SimulateKey(EKeys::NumPadSeven.GetFName(), true);
-					bWaitingForCrawl = true;
+					PC->SimulateKey(EKeys::Semicolon.GetFName(), true);
+					Phase = EPhase::MapOpen;
 					return true;
 				}
 				PC->TogglePauseMenu();
@@ -243,6 +373,18 @@ namespace
 					|| !FScalebornStandaloneMenuTest::CaptureKey(*Menu, EKeys::NumPadSeven)
 					|| SavedBinding() != EKeys::NumPadSeven.GetFName())
 					return End(TEXT("Keyboard binding did not reject a used key or accept a free key"));
+				if (!MenuAction(*Menu, TEXT("BeginKeyboardBinding"))
+					|| !FScalebornStandaloneMenuTest::CaptureKey(*Menu, EKeys::Semicolon)
+					|| SavedBinding() != EKeys::NumPadSeven.GetFName())
+					return End(TEXT("Semicolon assignment replaced the previous crawl binding"));
+				if (!FScalebornStandaloneMenuTest::CaptureKey(*Menu, EKeys::M)
+					|| SavedBinding() != EKeys::NumPadSeven.GetFName())
+					return End(TEXT("A duplicate key replaced the previous crawl binding"));
+				if (!MenuAction(*Menu, TEXT("RestoreKeyboardDefaults")) || !SavedBinding().IsNone()
+					|| !MenuAction(*Menu, TEXT("BeginKeyboardBinding"))
+					|| !FScalebornStandaloneMenuTest::CaptureKey(*Menu, EKeys::NumPadSeven)
+					|| SavedBinding() != EKeys::NumPadSeven.GetFName())
+					return End(TEXT("Restoring default keys did not clear the binding or permit rebinding"));
 				if (!MenuAction(*Menu, TEXT("CloseDetailPage")) || !MenuAction(*Menu, TEXT("OpenAudioVideo")))
 					return End(TEXT("Audio and Video could not open from the pause menu"));
 				const auto Control = [Menu](FName Name) -> UObject*
@@ -259,8 +401,8 @@ namespace
 				VSync->SetIsChecked(true);
 				if (!MenuAction(*Menu, TEXT("ApplyAudioVideo")) || !MenuAction(*Menu, TEXT("ResumeGame")) || Game->IsPaused())
 					return End(TEXT("The menu failed to apply settings and resume gameplay"));
-				PC->SimulateKey(EKeys::NumPadSeven.GetFName(), true);
-				bWaitingForCrawl = true;
+				PC->SimulateKey(EKeys::Semicolon.GetFName(), true);
+				Phase = EPhase::MapOpen;
 				return true;
 			});
 	}

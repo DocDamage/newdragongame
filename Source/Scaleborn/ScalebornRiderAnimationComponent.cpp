@@ -228,7 +228,7 @@ bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float
 		return false;
 	}
 	UAnimSequence* Sequence = PoseOverride ? PoseOverride : ResolveClip(ClipId);
-	if (!Sequence || ClipId.ToString().StartsWith(TEXT("Weapons/SpearProp/")))
+	if (!Sequence || !Sequence->GetSkeleton() || ClipId.ToString().StartsWith(TEXT("Weapons/SpearProp/")))
 	{
 		return false;
 	}
@@ -237,29 +237,37 @@ bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float
 	const float BlendOut = bCombatBlend ? 0.14f : 0.18f;
 	const bool bHoldClip = bHoldUntilEnd || (Sequence && RiderClips::HasLockedAirDismountRoot(ClipId, *Sequence));
 	const float BlendOutTrigger = bHoldClip ? 0.f : bCombatBlend ? 0.06f : -1.f;
+	UAnimMontage* Montage = UAnimMontage::CreateSlotAnimationAsDynamicMontage(
+		Sequence, TEXT("DefaultSlot"), BlendIn, BlendOut, PlayRate, bLoop ? 100000 : 1, BlendOutTrigger);
+	if (!Montage) return false;
 	float StartTime = InitialPosition;
 	const FScalebornGroundClip* PreviousGroundClip = nullptr;
 	const FScalebornGroundClip* IncomingGroundClip = nullptr;
-	if (bKeepCycle && bLoop && Sequence && ActiveMontage && Anim->Montage_IsActive(ActiveMontage))
+	if (bKeepCycle && bLoop && ActiveMontage && Anim->Montage_IsActive(ActiveMontage))
 	{
 		const UAnimSequence* OldSequence = ResolveClip(ActiveClip);
 		const float OldLength = OldSequence ? OldSequence->GetPlayLength() : 0.f;
 		if (OldLength > UE_SMALL_NUMBER)
 		{
-			const float Phase = FMath::Fmod(Anim->Montage_GetPosition(ActiveMontage), OldLength) / OldLength;
+			const float PreviousTrack = Anim->Montage_GetPosition(ActiveMontage);
+			const float Phase = FMath::Fmod(PreviousTrack, OldLength) / OldLength;
 			StartTime = Phase * Sequence->GetPlayLength();
-			if (bCanCorrectGroundRate && !bCombatBlend && (bDisableRootMotion || !Sequence->HasRootMotion())
+			if (bCanCorrectGroundRate && GroundPoseOwner.Get() == ActiveMontage
+				&& !bCombatBlend && (bDisableRootMotion || !Sequence->HasRootMotion())
 				&& (UScalebornGroundMotion::IsRiderCorrectionEnabled() || FScalebornGroundFootLock::IsEnabled(false)))
 			{
+				const auto* Instance = Anim->GetActiveInstanceForMontage(ActiveMontage);
 				auto* Ground = GetWorld()->GetSubsystem<UScalebornGroundMotion>();
 				const auto* From = Ground ? Ground->FindClip(*OldSequence) : nullptr;
 				const auto* To = Ground ? Ground->FindClip(*Sequence) : nullptr;
-				if (From && To)
+				if (Instance && From && To)
 				{
-					bool bMatchedMarkers = false;
-					StartTime = UScalebornGroundMotion::TransferPhase(*From, *To, Phase * OldLength, StartTime, &bMatchedMarkers);
-					if (bMatchedMarkers && GroundPoseOwner.Get() == ActiveMontage)
+					const auto MatchedTrack = ScalebornGroundMontagePhase::Transfer(
+						{*ActiveMontage, *OldSequence, *From, PreviousTrack, Instance->GetPlayRate()},
+						{*Montage, *Sequence, *To, StartTime, PlayRate});
+					if (MatchedTrack)
 					{
+						StartTime = *MatchedTrack;
 						PreviousGroundClip = From;
 						IncomingGroundClip = To;
 					}
@@ -267,14 +275,13 @@ bool UScalebornRiderAnimationComponent::PlayClip(FName ClipId, bool bLoop, float
 			}
 		}
 	}
-	UAnimMontage* Montage = Sequence ? Anim->PlaySlotAnimationAsDynamicMontage(
-		Sequence, TEXT("DefaultSlot"), BlendIn, BlendOut, PlayRate, bLoop ? 100000 : 1, BlendOutTrigger, StartTime) : nullptr;
-	if (!Montage)
+	if (Anim->Montage_Play(Montage, PlayRate, EMontagePlayReturnType::MontageLength, StartTime) <= 0.f)
 	{
 		return false;
 	}
 	if (PreviousGroundClip && IncomingGroundClip)
 		GroundFootLock.RetainFor(*PreviousGroundClip, *IncomingGroundClip, GetWorld()->GetTimeSeconds() + BlendIn + .05f);
+	else GroundFootLock.Reset();
 	ActiveMontage = Montage;
 	ActiveClip = ClipId;
 	GroundPoseOwner.Reset();

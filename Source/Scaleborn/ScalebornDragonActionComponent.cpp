@@ -64,8 +64,10 @@ namespace
 		if (const auto* Sentry = Cast<AScalebornBeachSentry>(&Target); Sentry && Sentry->GetHealth() <= 0.f) return {};
 		if (const auto* Boss = Cast<AScalebornWorldBoss>(&Target)) return {Boss->GetHealth() > 0.f && Boss->CanBeDamaged()};
 		if (const auto* Character = Cast<ACharacter>(&Target)) return {Character->CanBeDamaged(), Character->CanBeDamaged()};
-		const bool bMovable = Part && Part->IsSimulatingPhysics();
-		return {bMovable && Target.CanBeDamaged(), false, bMovable};
+		const bool bDamage = Target.CanBeDamaged()
+			&& (Target.IsA<APawn>() || Target.ActorHasTag(TEXT("ScalebornDamageable")));
+		const bool bImpulse = Part && Part->IsSimulatingPhysics();
+		return {bDamage, false, bImpulse};
 	}
 
 	/** Every clip the component knows, by id: the pack's, the tucked copies, the built action clips, the review crouch. */
@@ -673,6 +675,13 @@ void UScalebornDragonActionComponent::TickHits()
 		Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
 		Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
 		GetWorld()->OverlapMultiByObjectType(Overlaps, Centre, FQuat::Identity, Objects, FCollisionShape::MakeSphere(Hit.Radius), Query);
+#if !UE_BUILD_SHIPPING
+		if (DragonMeleeTrace.GetValueOnGameThread())
+		{
+			UE_LOG(LogTemp, Display, TEXT("SCALEBORN_DRAGON_MELEE_WINDOW clip=%s phase=%.2f center={%s} radius=%.1f components=%d"),
+				*Current.Clip.ToString(), Hit.Time, *Centre.ToCompactString(), Hit.Radius, Overlaps.Num());
+		}
+#endif
 		TSet<AActor*> Struck;
 		for (const FOverlapResult& O : Overlaps)
 		{

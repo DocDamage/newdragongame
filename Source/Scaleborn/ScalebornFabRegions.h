@@ -22,6 +22,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Regions")
 	FString GetStreamingStatus(FName Name) const;
 
+#if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS
+	const TArray<TWeakObjectPtr<ULevelStreamingDynamic>>* FindTrackedRegionStreams(FName Name) const;
+#endif
+
 	UFUNCTION(BlueprintPure, Category = "Scaleborn|Regions")
 	static FVector GetRegionCenter(FName Name);
 

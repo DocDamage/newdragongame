@@ -59,20 +59,25 @@ namespace
 			&& (Save.ProgressVersion < 2 || UScalebornResidentMemory::IsSupportedCheckpoint(Save.ResidentMemory));
 	}
 
-	UScalebornOathProgress* ReadProgress(const FString& Slot, bool& bRecovered)
+	bool CanRestoreProgress(const UScalebornOathProgress& Save, UScalebornInventoryComponent& Inventory)
+	{
+		return IsSupportedProgress(Save) && Inventory.CanRestore(Save.Inventory);
+	}
+
+	UScalebornOathProgress* ReadProgress(const FString& Slot, UScalebornInventoryComponent& Inventory, bool& bRecovered)
 	{
 		bRecovered = false;
 		if (auto* Save = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(Slot, 0)))
 		{
 			if (!IsKnownProgressVersion(*Save)) return nullptr;
-			if (IsSupportedProgress(*Save)) return Save;
+			if (CanRestoreProgress(*Save, Inventory)) return Save;
 		}
 		auto* Backup = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(Slot + TEXT("_Previous"), 0));
-		bRecovered = Backup && IsSupportedProgress(*Backup);
+		bRecovered = Backup && CanRestoreProgress(*Backup, Inventory);
 		return bRecovered ? Backup : nullptr;
 	}
 
-	bool PersistProgress(UScalebornOathProgress& Save, const FString& Slot)
+	bool PersistProgress(UScalebornOathProgress& Save, const FString& Slot, UScalebornInventoryComponent& Inventory)
 	{
 		TArray<uint8> Payload;
 		if (!UGameplayStatics::SaveGameToMemory(&Save, Payload)) return false;
@@ -83,7 +88,7 @@ namespace
 			if (auto* Existing = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromMemory(Previous)))
 			{
 				if (!IsKnownProgressVersion(*Existing)) return false;
-				if (IsSupportedProgress(*Existing))
+				if (CanRestoreProgress(*Existing, Inventory))
 				{
 					const FString Backup = Slot + TEXT("_Previous");
 					const FString Legacy = Slot + TEXT("_Legacy");
@@ -170,14 +175,19 @@ void AScalebornPlayerController::LoadOathProgress()
 	if (bLocal && (GetWorld()->WorldType != EWorldType::PIE || bSwitchedCampaign) && HasProgressSave())
 	{
 		bool bRecovered = false;
-		OathProgress = ReadProgress(CampaignSaveSlot(ActiveCampaign), bRecovered);
+		if (auto* Inventory = IsValid(Rider) ? Rider->FindComponentByClass<UScalebornInventoryComponent>() : nullptr)
+			OathProgress = ReadProgress(CampaignSaveSlot(ActiveCampaign), *Inventory, bRecovered);
 		bProgressSaveBlocked = !OathProgress;
 		if (bProgressSaveBlocked)
 		{
 			UE_LOG(LogTemp, Warning, TEXT("Could not read the existing Scaleborn save. Writes are disabled."));
 			ClientMessage(TEXT("Progress could not load. The existing save was kept."));
 		}
-		else if (bRecovered) ClientMessage(TEXT("Loaded the previous progress backup"));
+		else if (bRecovered)
+		{
+			UE_LOG(LogTemp, Display, TEXT("Loaded the previous Scaleborn progress backup for campaign %d"), ActiveCampaign);
+			ClientMessage(TEXT("Loaded the previous progress backup"));
+		}
 	}
 	if (!OathProgress) OathProgress = NewObject<UScalebornOathProgress>(this);
 }
@@ -304,7 +314,7 @@ void AScalebornPlayerController::MarkPlayerResourcesChanged()
 
 bool AScalebornPlayerController::WriteProgress(const FString& Slot)
 {
-	const auto* Inventory = TrackedInventory.Get();
+	auto* Inventory = TrackedInventory.Get();
 	const auto* Equipment = TrackedEquipment.Get();
 	if (!IsLocalController() || bProgressSaveBlocked || !OathProgress || bRestoringProgress
 		|| !Inventory || !Equipment || !FabGameplay) return false;
@@ -326,7 +336,7 @@ bool AScalebornPlayerController::WriteProgress(const FString& Slot)
 		Equipment->CaptureFirearms(Save->PlayerState.Firearms);
 		if (const auto* Memory = UScalebornResidentMemory::Find(GetWorld()); Memory && Memory->HasCampaign(ActiveCampaign))
 			Save->ResidentMemory = Memory->CaptureCheckpoint();
-		bSaved = IsSupportedProgress(*Save) && PersistProgress(*Save, Slot);
+		bSaved = CanRestoreProgress(*Save, *Inventory) && PersistProgress(*Save, Slot, *Inventory);
 		if (bSaved)
 		{
 			OathProgress->Inventory = MoveTemp(Save->Inventory);
@@ -377,7 +387,8 @@ bool AScalebornPlayerController::HasCampaignSave(int32 Campaign) const
 bool AScalebornPlayerController::OpenCampaign(int32 Campaign)
 {
 	auto* Slots = UScalebornCampaignSlots::Find(GetWorld());
-	if (!Slots || GetNetMode() != NM_Standalone || !CanLoadProgress()
+	auto* Inventory = TrackedInventory.Get();
+	if (!Slots || !Inventory || GetNetMode() != NM_Standalone || !CanLoadProgress()
 		|| Campaign < 1 || Campaign > UScalebornCampaignSlots::Count || Campaign == ActiveCampaign) return false;
 
 	const FName Map(TEXT("/Game/Maps/PirateBeach/LV_PirateBeach"));
@@ -385,7 +396,7 @@ bool AScalebornPlayerController::OpenCampaign(int32 Campaign)
 	if (HasCampaignSave(Campaign))
 	{
 		bool bRecovered = false;
-		if (!ReadProgress(CampaignSaveSlot(Campaign), bRecovered)) return false;
+		if (!ReadProgress(CampaignSaveSlot(Campaign), *Inventory, bRecovered)) return false;
 	}
 	if (bProgressDirty && !WriteProgress(CampaignSaveSlot(ActiveCampaign))) return false;
 
@@ -406,7 +417,8 @@ bool AScalebornPlayerController::CanLoadProgress() const
 
 bool AScalebornPlayerController::ScalebornLoad()
 {
-	if (!CanLoadProgress())
+	auto* Inventory = TrackedInventory.Get();
+	if (!Inventory || !CanLoadProgress())
 	{
 		const auto* Memory = UScalebornResidentMemory::Find(GetWorld());
 		ClientMessage(Memory && Memory->IsReplyPending() ? TEXT("Wait for the resident to finish answering before loading progress")
@@ -415,7 +427,7 @@ bool AScalebornPlayerController::ScalebornLoad()
 	}
 	GetWorldTimerManager().ClearTimer(ProgressSaveTimer);
 	bool bRecovered = false;
-	auto* Loaded = ReadProgress(CampaignSaveSlot(ActiveCampaign), bRecovered);
+	auto* Loaded = ReadProgress(CampaignSaveSlot(ActiveCampaign), *Inventory, bRecovered);
 	const bool bLoaded = Loaded && ApplyProgress(*Loaded);
 	if (bLoaded)
 	{
@@ -424,6 +436,8 @@ bool AScalebornPlayerController::ScalebornLoad()
 		const TGuardValue<bool> SuppressSave(bRestoringProgress, true);
 		if (auto* Traveller = Cast<ACharacter>(Rider.Get())) AScalebornExpeditionSite::ResetInteriors(*Traveller);
 		bProgressSaveBlocked = bProgressDirty = false;
+		if (bRecovered)
+			UE_LOG(LogTemp, Display, TEXT("Loaded the previous Scaleborn progress backup for campaign %d"), ActiveCampaign);
 	}
 	else if (HasProgressSave() && GetWorld()->WorldType != EWorldType::PIE) bProgressSaveBlocked = true;
 	ClientMessage(bLoaded ? (bRecovered ? TEXT("Loaded the previous progress backup") : TEXT("Progress loaded"))

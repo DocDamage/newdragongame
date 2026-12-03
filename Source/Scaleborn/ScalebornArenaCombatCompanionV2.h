@@ -1,6 +1,6 @@
 #pragma once
-// DRAFT: Development-only two-round companion, called by the existing isolated candidate
-// carrier AFTER its live route/entry/rail proofs. Never included in Shipping.
+// Development-only two-round companion for the isolated packaged Arena replay.
+// The caller must complete the live route, gate, and rail checks first.
 #include "CoreMinimal.h"
 #if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS && !WITH_EDITOR
 #include "Camera/PlayerCameraManager.h"
@@ -33,6 +33,34 @@
 
 namespace ScalebornArenaRoundOneDraft
 {
+enum class EFixtureMode : uint8 { Candidate, Installed };
+
+inline bool TryGetFixtureRoot(FString& Root, EFixtureMode& Mode)
+{
+  FString User;
+  const TCHAR* Cmd = FCommandLine::Get();
+  const bool bCandidate = FParse::Param(Cmd, TEXT("ScalebornArenaCandidate"));
+  const bool bInstalled = FParse::Param(Cmd, TEXT("ScalebornArenaInstalled"));
+  if (!FPlatformProperties::RequiresCookedData() || FParse::Param(Cmd, TEXT("nullrhi")) ||
+      bCandidate == bInstalled || !FParse::Value(Cmd, TEXT("ScalebornFixtureRoot="), Root) ||
+      !FParse::Value(Cmd, TEXT("UserDir="), User))
+    return false;
+  FPaths::NormalizeDirectoryName(Root);
+  FPaths::NormalizeDirectoryName(User);
+  FString Saved = FPaths::ProjectSavedDir();
+  FPaths::NormalizeDirectoryName(Saved);
+  const FString Prefix = bInstalled ? TEXT("ScalebornPackagedArenaInstalled-") : TEXT("ScalebornPackagedArenaCandidate-");
+  const FString Leaf = FPaths::GetCleanFilename(Root);
+  if (!Leaf.StartsWith(Prefix) || Leaf.Len() != Prefix.Len() + 8)
+    return false;
+  for (TCHAR C : Leaf.Right(8))
+    if (!FChar::IsHexDigit(C))
+      return false;
+  Mode = bInstalled ? EFixtureMode::Installed : EFixtureMode::Candidate;
+  return FPaths::IsSamePath(FPaths::GetPath(Root), TEXT("F:/ScalebornWork/Temp")) &&
+         FPaths::IsSamePath(Root, User) && FPaths::IsSamePath(Saved, Root / TEXT("Saved"));
+}
+
 // Caller owns the report and must terminate the companion before world teardown.
 // No health/damage/round manipulation, save path override, spawning, or teleport.
 struct FRunner
@@ -209,28 +237,6 @@ struct FRunner
     State = EState::Failed;
     return false;
   }
-  bool FixtureRoot(const FString &Root) const
-  {
-    FString User, Fixture;
-    const TCHAR *Cmd = FCommandLine::Get();
-    if (!FPlatformProperties::RequiresCookedData() || !FParse::Param(Cmd, TEXT("ScalebornArenaCandidate")) ||
-        !FParse::Value(Cmd, TEXT("UserDir="), User) ||
-        !FParse::Value(Cmd, TEXT("ScalebornFixtureRoot="), Fixture))
-      return false;
-    FPaths::NormalizeDirectoryName(User);
-    FPaths::NormalizeDirectoryName(Fixture);
-    FString Saved = FPaths::ProjectSavedDir();
-    FPaths::NormalizeDirectoryName(Saved);
-    const FString Prefix(TEXT("ScalebornPackagedArenaCandidate-")), Leaf = FPaths::GetCleanFilename(Fixture);
-    if (!Leaf.StartsWith(Prefix) || Leaf.Len() != Prefix.Len() + 8)
-      return false;
-    for (TCHAR C : Leaf.Right(8))
-      if (!FChar::IsHexDigit(C))
-        return false;
-    return FPaths::IsSamePath(Root, Fixture) && FPaths::IsSamePath(User, Fixture) &&
-           FPaths::IsSamePath(Saved, Fixture / TEXT("Saved")) &&
-           FPaths::IsSamePath(FPaths::GetPath(Fixture), TEXT("F:/ScalebornWork/Temp"));
-  }
   bool HasCombatMotion() const
   {
     for (const FName N : Motions)
@@ -245,13 +251,16 @@ struct FRunner
   }
   bool Start(UWorld *W, AScalebornPlayerController *P, ACharacter *R, AScalebornArenaTrial *T,
              UStaticMeshComponent *Ground, AActor *InEntry, AActor *InApproach, AActor *InGate,
-             const FString &Root, bool bRouteProof, const TSharedPtr<FJsonObject> &Out)
+             const FString &Root, EFixtureMode Mode, bool bRouteProof, const TSharedPtr<FJsonObject> &Out)
   {
     Report = Out;
+    FString FixtureRoot;
+    EFixtureMode RequestedMode = EFixtureMode::Candidate;
     if (!Report.IsValid() || !bRouteProof || !W || W->WorldType != EWorldType::Game || !P || !R ||
         P->GetPawn() != R || !T || !Ground || !InEntry || !InApproach || !InGate ||
         InGate->GetLevel() != T->GetLevel() || InEntry->GetLevel() != T->GetLevel() ||
-        InApproach->GetLevel() != T->GetLevel() || !FixtureRoot(Root))
+        InApproach->GetLevel() != T->GetLevel() || !TryGetFixtureRoot(FixtureRoot, RequestedMode) ||
+        RequestedMode != Mode || !FPaths::IsSamePath(Root, FixtureRoot))
       return Fail(TEXT("fixture_or_route_guard"));
     if (T->GetRound() != 1 || T->IsCleared() ||
         FVector::DistSquared(R->GetActorLocation(), T->GetActorLocation()) > FMath::Square(1750.0))

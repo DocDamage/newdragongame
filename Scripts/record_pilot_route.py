@@ -3,6 +3,10 @@
 Run in the full editor with rendering enabled. Set SCALEBORN_ROUTE_PILOT to Tidemark,
 TidemarkShore, KeepMarket, Whitevein, WhiteveinPlaza, Lanternrock, or Infernal.
 The report records when the walk is blocked.
+For a Whitevein occlusion comparison, set SCALEBORN_WHITEVEIN_TERRAIN_ISOLATION=1
+alongside SCALEBORN_WHITEVEIN_OCCLUSION=1 to include terrain comparisons.
+Set SCALEBORN_WHITEVEIN_SKELETAL_ISOLATION=1 for paused skeletal comparisons.
+Set SCALEBORN_WHITEVEIN_APPROACH_MATERIAL=1 for same-frame Whitevein floor material probes.
 """
 
 import ast
@@ -24,20 +28,29 @@ RENDER = os.getenv("SCALEBORN_WALK_ONLY") != "1"
 PROFILE = os.getenv("SCALEBORN_ROUTE_PROFILE") == "1"
 if PROFILE and RENDER:
     raise ValueError("Profile the route with SCALEBORN_WALK_ONLY=1 and a rendered editor")
-GRADE = os.getenv("SCALEBORN_ROUTE_COLOR_GRADE")
+GRADE = os.getenv("SCALEBORN_ROUTE_COLOR_GRADE") or None
 if GRADE not in (None, "0", "1"):
     raise ValueError("SCALEBORN_ROUTE_COLOR_GRADE must be 0 or 1")
-HOUR = os.getenv("SCALEBORN_ROUTE_WORLD_HOUR")
+HOUR = os.getenv("SCALEBORN_ROUTE_WORLD_HOUR") or None
 if HOUR is not None:
     HOUR = float(HOUR)
     if not 0 <= HOUR < 24:
         raise ValueError("SCALEBORN_ROUTE_WORLD_HOUR must be between 0 and 24, excluding 24")
-SURFACE = os.getenv("SCALEBORN_ROUTE_SURFACE_PILOT")
+SURFACE = os.getenv("SCALEBORN_ROUTE_SURFACE_PILOT") or None
 if SURFACE not in (None, "0", "1"):
     raise ValueError("SCALEBORN_ROUTE_SURFACE_PILOT must be 0 or 1")
 WHITEVEIN_OCCLUSION = os.getenv("SCALEBORN_WHITEVEIN_OCCLUSION") == "1"
 if WHITEVEIN_OCCLUSION and (PILOT != "WhiteveinPlaza" or not RENDER):
     raise ValueError("The Whitevein occlusion comparison requires a rendered WhiteveinPlaza route")
+WHITEVEIN_TERRAIN_ISOLATION = os.getenv("SCALEBORN_WHITEVEIN_TERRAIN_ISOLATION") == "1"
+if WHITEVEIN_TERRAIN_ISOLATION and not WHITEVEIN_OCCLUSION:
+    raise ValueError("Whitevein terrain isolation requires the Whitevein occlusion comparison")
+WHITEVEIN_SKELETAL_ISOLATION = os.getenv("SCALEBORN_WHITEVEIN_SKELETAL_ISOLATION") == "1"
+if WHITEVEIN_SKELETAL_ISOLATION and not WHITEVEIN_OCCLUSION:
+    raise ValueError("Whitevein skeletal isolation requires the Whitevein occlusion comparison")
+WHITEVEIN_APPROACH_MATERIAL = os.getenv("SCALEBORN_WHITEVEIN_APPROACH_MATERIAL") == "1"
+if WHITEVEIN_APPROACH_MATERIAL and PILOT != "WhiteveinPlaza":
+    raise ValueError("Whitevein approach material probing requires the WhiteveinPlaza route")
 LEVELS = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 EDITOR = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
 ACTORS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
@@ -64,9 +77,10 @@ if SURFACE is not None:
     DIRECTORY /= "SurfaceOn" if SURFACE == "1" else "SurfaceOff"
 if HOUR is not None:
     DIRECTORY /= f"Hour{HOUR:g}"
-if WHITEVEIN_OCCLUSION:
+if WHITEVEIN_OCCLUSION or WHITEVEIN_APPROACH_MATERIAL:
     saved = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()))
-    DIRECTORY = saved / "PlanVerification" / f"WhiteveinOcclusion-{uuid4().hex[:8]}"
+    evidence = "WhiteveinOcclusion" if WHITEVEIN_OCCLUSION else "WhiteveinApproachMaterial"
+    DIRECTORY = saved / "PlanVerification" / f"{evidence}-{uuid4().hex[:8]}"
 DIRECTORY.mkdir(parents=True, exist_ok=True)
 REPORT = {"map": MAP, "pilot": PILOT, "engine": unreal.SystemLibrary.get_engine_version(), "samples": [],
           "walk_passed": False, "capture_hz": 12, "rendered": RENDER, "region_grade": GRADE, "surface_pilot": SURFACE}
@@ -74,6 +88,259 @@ REPORT = {"map": MAP, "pilot": PILOT, "engine": unreal.SystemLibrary.get_engine_
 
 def position(vector):
     return [round(x, 2) for x in vector.to_tuple()]
+
+
+WHITEVEIN_MATERIAL_TOLERANCE_CM = 5.0
+
+
+def whitevein_approach_material(world, rider, move, mine):
+    floor = move.get_editor_property("current_floor")
+    current = floor.get_editor_property("hit_result").to_tuple()
+    component = current[10]
+    if component == mine:
+        surface = "mine_mesh"
+    elif component and component.get_owner() == mine.get_owner():
+        if component.component_has_tag("ScalebornArchitectureApproach"):
+            surface = "approach_tread"
+        elif component.component_has_tag("ScalebornArchitectureRamp"):
+            surface = "approach_ramp"
+        else:
+            return None
+    else:
+        return None
+
+    capsule = rider.capsule_component
+    center = capsule.get_world_location()
+    radius = capsule.get_scaled_capsule_radius()
+    half_height = capsule.get_scaled_capsule_half_height()
+    flat_base = move.get_editor_property("use_flat_base_for_floor_checks")
+    geometry = {
+        "frame": unreal.SystemLibrary.get_frame_count(),
+        "world_seconds": unreal.GameplayStatics.get_time_seconds(world),
+        "surface": surface,
+        "movement_profile": str(capsule.get_collision_profile_name()),
+        "movement_object_type": str(capsule.get_collision_object_type()),
+        "movement_response_to_floor_type": str(capsule.get_collision_response_to_channel(
+            component.get_collision_object_type())),
+        "floor_response_to_pawn": str(component.get_collision_response_to_channel(unreal.CollisionChannel.ECC_PAWN)),
+        "trace_complex_on_move": capsule.get_editor_property("trace_complex_on_move"),
+        "return_material_on_move": capsule.get_editor_property("return_material_on_move"),
+        "flat_base_for_floor_checks": flat_base,
+        "perch_radius_threshold_cm": move.get_editor_property("perch_radius_threshold"),
+        "capsule_center_cm": list(center.to_tuple()),
+        "capsule_radius_cm": radius,
+        "capsule_half_height_cm": half_height,
+        "floor_match": {"status": "unqualified"},
+        "probes": {},
+    }
+
+    def contact(hit):
+        material = hit[8]
+        part = hit[10]
+        distance = (hit[5] - current[5]).length()
+        return {
+            "component": part.get_path_name() if part else None,
+            "impact_cm": list(hit[5].to_tuple()),
+            "physical_material": material.get_path_name() if material else None,
+            "blocking": hit[0],
+            "initial_overlap": hit[1],
+            "distance_cm": distance,
+            "same_component": part == component,
+            "geometry_passed": hit[0] and not hit[1] and part == component
+            and distance <= WHITEVEIN_MATERIAL_TOLERANCE_CM,
+        }
+
+    geometry["movement_floor"] = contact(current)
+    # UE preserves the sweep's impact point in a merged line-floor result, which
+    # cannot witness the line hit's material at that point.
+    if (floor.get_editor_property("line_trace") or not floor.get_editor_property("walkable_floor")
+            or not geometry["movement_floor"]["geometry_passed"]):
+        geometry["floor_match"]["status"] = "movement_floor_not_walkable_sweep"
+        return geometry
+    gravity = move.get_gravity_direction()
+    if (move.get_editor_property("updated_component") != capsule
+            or (gravity - unreal.Vector(0, 0, -1)).length() > 0.001
+            or capsule.get_collision_object_type() != unreal.CollisionChannel.ECC_PAWN):
+        geometry["floor_match"]["status"] = "unsupported_movement_geometry"
+        return geometry
+
+    fresh = move.find_floor(center)
+    native = fresh.get_editor_property("hit_result").to_tuple()
+    geometry["floor_match"] = contact(native)
+    if (fresh.get_editor_property("line_trace") or not fresh.get_editor_property("walkable_floor")
+            or not geometry["floor_match"]["geometry_passed"]):
+        geometry["floor_match"]["status"] = "fresh_floor_mismatch"
+        return geometry
+    geometry["floor_match"]["status"] = "matched"
+    start, end = native[16:18]
+    delta = end - start
+    if delta.z >= 0 or math.hypot(delta.x, delta.y) > 0.01 or (start - center).length() > 0.01:
+        geometry["floor_match"]["status"] = "unsupported_trace_segment"
+        return geometry
+    # UE 5.9 walks with MaxStepHeight + MAX_FLOOR_DIST + UE_KINDA_SMALL_NUMBER.
+    floor_distance = max(2.4, move.get_editor_property("max_step_height") + 2.4001)
+    shrink_height = -delta.z - floor_distance
+    if math.isclose(shrink_height, 0.1 * (half_height - radius), abs_tol=0.05):
+        shape = "primary"
+    elif math.isclose(shrink_height, 0.9 * (half_height - radius), abs_tol=0.05):
+        shape = "edge_retry"
+        radius = max(0.0, radius - 0.1501)
+    else:
+        geometry["floor_match"]["status"] = "unsupported_sweep_dimensions"
+        return geometry
+    half_height = max(radius, half_height - shrink_height)
+    geometry["probe_sweep"] = {
+        "shape": shape, "start_cm": list(start.to_tuple()), "end_cm": list(end.to_tuple()),
+        "geometry": "flat_box" if flat_base else "capsule",
+        "radius_cm": radius, "half_height_cm": half_height, "profile": "Pawn",
+    }
+    for name, complex_trace in (("simple", False), ("complex", True)):
+        args = ("Pawn", complex_trace, [rider], unreal.DrawDebugTrace.NONE, True)
+        if flat_base:
+            box = unreal.Vector(radius * 0.707, radius * 0.707, half_height)
+            hit = unreal.SystemLibrary.box_trace_single_by_profile(
+                world, start, end, box, unreal.Rotator(yaw=-45), *args)
+            if not hit:
+                hit = unreal.SystemLibrary.box_trace_single_by_profile(
+                    world, start, end, box, unreal.Rotator(), *args)
+        else:
+            hit = unreal.SystemLibrary.capsule_trace_single_by_profile(
+                world, start, end, radius, half_height, *args)
+        probe = contact(hit.to_tuple()) if hit else {"status": "no_hit"}
+        if hit:
+            if not probe["geometry_passed"]:
+                probe["status"] = "mismatch"
+            else:
+                probe["status"] = "matched" if probe["physical_material"] else "material_unavailable"
+        geometry["probes"][name] = probe
+    return geometry
+
+
+def whitevein_terrain_isolation(world, snow):
+    southwest = unreal.ScalebornFabRegions.get_region_center("SouthwestIsland")
+    terrain = []
+    mountains = []
+    for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.StaticMeshActor):
+        component = actor.static_mesh_component
+        asset = component.static_mesh if component else None
+        if not asset:
+            continue
+        if actor.actor_has_tag("ScalebornReferenceTerrain") and actor.actor_has_tag("SouthwestIsland"):
+            terrain.append(component)
+        if (actor.get_name() == "StaticMeshActor_91"
+                and actor.get_path_name().startswith("/Game/NativeAmericanVillage/Levels/")):
+            center, _ = actor.get_actor_bounds(False)
+            if math.hypot(center.x - southwest.x, center.y - southwest.y) < 1000.0:
+                mountains.append(component)
+
+    def describe(component):
+        owner = component.get_owner()
+        center, extent, _ = unreal.SystemLibrary.get_component_bounds(component)
+        return {
+            "actor": owner.get_path_name(),
+            "component": component.get_path_name(),
+            "mesh": component.static_mesh.get_path_name(),
+            "bounds_center_cm": position(center),
+            "bounds_extent_cm": position(extent),
+            "visible": not owner.get_editor_property("hidden") and component.is_visible(),
+        }
+
+    targets = {}
+    variants = []
+    for label, components in (("southwest_reference_hidden", terrain), ("southwest_vendor_mountain_hidden", mountains)):
+        evidence = [describe(component) for component in components]
+        targets[label] = {"candidates": evidence}
+        if len(components) != 1:
+            targets[label]["status"] = "ambiguous" if components else "not_found"
+        elif not evidence[0]["visible"]:
+            targets[label]["status"] = "hidden_in_baseline"
+        else:
+            base = components[0]
+            hidden = [base] + [layer for layer in snow if layer.get_attach_parent() == base]
+            targets[label].update(status="isolated", hidden_components=[describe(component) for component in hidden])
+            variants.append((label, hidden))
+    return targets, variants
+
+
+def capture_occlusion(world, capture, texture, variants, *, camera_cut=False):
+    for name, hidden, records in variants:
+        try:
+            for component in hidden:
+                capture.hide_component(component)
+            if camera_cut:
+                capture.set_editor_property("camera_cut_this_frame", True)
+            capture.capture_scene()
+            yield from frames(2)
+            filename = f"occlusion_{name}.png"
+            unreal.RenderingLibrary.export_render_target(world, texture, str(DIRECTORY), filename)
+            assert (DIRECTORY / filename).stat().st_size, f"Empty capture {filename}"
+            records.append({
+                "file": filename, "hidden_components": [component.get_path_name() for component in hidden],
+            })
+        finally:
+            capture.clear_hidden_components()
+
+
+def whitevein_skeletal_isolation(world, capture, texture, isolation):
+    threshold_cm = 2000.0
+    individual_limit = 6
+    paused = unreal.GameplayStatics.is_game_paused(world)
+    assert paused or unreal.GameplayStatics.set_game_paused(world, True), "Could not hold the Whitevein skeletal pose"
+    try:
+        candidates = []
+        for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+            if actor.get_editor_property("hidden"):
+                continue
+            for part in actor.get_components_by_class(unreal.SkinnedMeshComponent):
+                asset = part.get_skinned_asset()
+                if not asset or not part.is_visible():
+                    continue
+                center, extent, _ = unreal.SystemLibrary.get_component_bounds(part)
+                if max(extent.to_tuple()) < threshold_cm:
+                    continue
+                rotation = part.get_world_rotation()
+                row = {
+                    "actor": actor.get_path_name(), "actor_class": actor.get_class().get_path_name(),
+                    "component": part.get_path_name(), "mesh": asset.get_path_name(),
+                    "bounds_center_cm": position(center), "bounds_extent_cm": position(extent),
+                    "world_location_cm": position(part.get_world_location()),
+                    "world_rotation_degrees": [rotation.pitch, rotation.yaw, rotation.roll],
+                    "world_scale": list(part.get_world_scale().to_tuple()),
+                }
+                if isinstance(part, unreal.SkeletalMeshComponent):
+                    mode = part.get_animation_mode()
+                    instance = part.get_anim_instance()
+                    row["animation_mode"] = str(mode)
+                    row["anim_instance_class"] = instance.get_class().get_path_name() if instance else None
+                    if mode == unreal.AnimationMode.ANIMATION_SINGLE_NODE:
+                        row["clip_position_seconds"] = part.get_position()
+                        row["clip_play_rate"] = part.get_play_rate()
+                if hasattr(actor, "get_population_clip"):
+                    row["population_id"] = str(actor.get_population_id())
+                    row["population_region"] = str(actor.get_population_region())
+                    row["population_clip"] = str(actor.get_population_clip())
+                candidates.append((part, row))
+        candidates.sort(key=lambda item: item[1]["component"])
+        individual = 0 < len(candidates) <= individual_limit
+        isolation.update(
+            pose_world_seconds=unreal.GameplayStatics.get_time_seconds(world),
+            minimum_half_extent_cm=threshold_cm,
+            individual_capture_limit=individual_limit,
+            candidates=[row for _, row in candidates],
+            status="no_oversized_candidates" if not candidates else "individual" if individual else "group_only",
+        )
+        records = isolation["captures"]
+        variants = [
+            ("skeletal_baseline", [], records),
+            ("skeletal_oversized_hidden", [part for part, _ in candidates], records),
+        ]
+        if individual:
+            variants.extend((f"skeletal_{index:02d}_hidden", [part], records)
+                            for index, (part, _) in enumerate(candidates, 1))
+        yield from capture_occlusion(world, capture, texture, variants, camera_cut=True)
+    finally:
+        if not paused:
+            unreal.GameplayStatics.set_game_paused(world, False)
 
 
 def save_report(stage):
@@ -330,10 +597,21 @@ def run():
     frame = 0
     leg = 0
     REPORT["airborne_segments"] = []
+    if WHITEVEIN_APPROACH_MATERIAL:
+        REPORT["approach_material_witness"] = {
+            "tolerance_cm": WHITEVEIN_MATERIAL_TOLERANCE_CM,
+            "profile_scope": "Pawn preset probes corroborate the live floor by point and component. "
+                             "They do not reproduce Custom responses or movement-only ignored components.",
+            "samples": [],
+        }
     for _ in range(walk_time_limit * 160):
         now = unreal.GameplayStatics.get_time_seconds(world)
         here = rider.get_actor_location()
         on_ground = move.is_moving_on_ground()
+        if WHITEVEIN_APPROACH_MATERIAL and on_ground:
+            evidence = whitevein_approach_material(world, rider, move, mesh)
+            if evidence is not None:
+                REPORT["approach_material_witness"]["samples"].append(evidence)
         if on_ground != previous_ground:
             if on_ground:
                 began, location = airborne_at
@@ -446,20 +724,20 @@ def run():
             "eye_cm": position(eye), "camera_rotation_degrees": [rotation.pitch, rotation.yaw, rotation.roll],
             "fov_degrees": fov, "captures": [],
         }
-        for name, hidden in (("baseline", []), ("snow_hidden", snow), ("mine_hidden", [mesh])):
-            try:
-                for component in hidden:
-                    capture.hide_component(component)
-                capture.capture_scene()
-                yield from frames(2)
-                filename = f"occlusion_{name}.png"
-                unreal.RenderingLibrary.export_render_target(world, texture, str(DIRECTORY), filename)
-                assert (DIRECTORY / filename).stat().st_size, f"Empty capture {filename}"
-                REPORT["occlusion"]["captures"].append({
-                    "file": filename, "hidden_components": [component.get_path_name() for component in hidden],
-                })
-            finally:
-                capture.clear_hidden_components()
+        occlusion = REPORT["occlusion"]
+        captures = [
+            ("baseline", [], occlusion["captures"]),
+            ("snow_hidden", snow, occlusion["captures"]),
+            ("mine_hidden", [mesh], occlusion["captures"]),
+        ]
+        if WHITEVEIN_TERRAIN_ISOLATION:
+            targets, variants = whitevein_terrain_isolation(world, snow)
+            isolation = occlusion["terrain_isolation"] = {"targets": targets, "captures": []}
+            captures.extend((name, hidden, isolation["captures"]) for name, hidden in variants)
+        yield from capture_occlusion(world, capture, texture, captures)
+        if WHITEVEIN_SKELETAL_ISOLATION:
+            isolation = occlusion["skeletal_isolation"] = {"captures": []}
+            yield from whitevein_skeletal_isolation(world, capture, texture, isolation)
     if RENDER:
         yield from view("ground", at + forward * 300 + unreal.Vector(0, 0, 145))
 

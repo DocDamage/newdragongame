@@ -174,12 +174,12 @@ bool UScalebornInventoryComponent::Capture(FScalebornInventorySave& OutSave) con
 	return true;
 }
 
-bool UScalebornInventoryComponent::Restore(const FScalebornInventorySave& Save)
+bool UScalebornInventoryComponent::ResolveSavedStacks(const FScalebornInventorySave& Save,
+	TArray<FResolvedSaveStack>* Resolved)
 {
-	if (!GetOwner() || !GetOwner()->HasAuthority() || Save.Version < 0 || Save.Version > InventoryVersion) return false;
+	if (Save.Version < 0 || Save.Version > InventoryVersion) return false;
 
 	// Resolve and validate every definition before clearing the live inventory.
-	TArray<TPair<FItemSaveData, UItemData*>> Resolved;
 	for (const FItemSaveData& Stack : Save.Items)
 	{
 		if (Stack.Count <= 0) continue;
@@ -192,8 +192,20 @@ bool UScalebornInventoryComponent::Restore(const FScalebornInventorySave& Save)
 			UE_LOG(LogTemp, Warning, TEXT("Could not restore inventory stack %s"), *Stack.ItemID.ToString());
 			return false;
 		}
-		Resolved.Emplace(Stack, Item);
+		if (Resolved) Resolved->Emplace(Stack, Item);
 	}
+	return true;
+}
+
+bool UScalebornInventoryComponent::CanRestore(const FScalebornInventorySave& Save)
+{
+	return ResolveSavedStacks(Save, nullptr);
+}
+
+bool UScalebornInventoryComponent::Restore(const FScalebornInventorySave& Save)
+{
+	TArray<FResolvedSaveStack> Resolved;
+	if (!GetOwner() || !GetOwner()->HasAuthority() || !ResolveSavedStacks(Save, &Resolved)) return false;
 	ClearCurrentInventoryState();
 	if (Save.Version == 0)
 	{

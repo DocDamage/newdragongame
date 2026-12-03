@@ -1,6 +1,7 @@
 """Play a real enemy ballista, firearm transitions, and the five boss-gated shard sites in PIE."""
 import ast
 import json
+import math
 import os
 from pathlib import Path
 from time import monotonic
@@ -13,9 +14,10 @@ levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 editor = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
 results = {}
 only = set(os.getenv("SCALEBORN_SIEGE_TEST", "").split(",")) - {""}
+report_path = os.getenv("SCALEBORN_SIEGE_REPORT")
 helpers = project / "Scripts/test_rider_animation_catalog.py"
 tree = ast.parse(helpers.read_text(encoding="utf-8-sig"))
-exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in {"frames", "until", "platform"}],
+exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in {"frames", "until", "platform", "mount"}],
                         type_ignores=[]), str(helpers), "exec"))
 
 
@@ -117,6 +119,152 @@ def run():
                 "crew_death_stopped_fire": True, "emplacements": len(engines)}
 
     yield from record("ballista", siege())
+
+    def dragon_melee():
+        yield from until(lambda: region_system.is_region_visible("NativeAmericanVillage"),
+                         "The neighboring region did not finish streaming", 160)
+        dragon, = unreal.GameplayStatics.get_all_actors_with_tag(world, "ScalebornDragon")
+        dragon_move = dragon.get_component_by_class(unreal.CharacterMovementComponent)
+        half = dragon.capsule_component.get_scaled_capsule_half_height()
+        dragon_at = floor + unreal.Vector(0, 0, half - 76)
+        dragon.set_actor_location_and_rotation(dragon_at, unreal.Rotator(), False, True)
+        dragon_move.stop_movement_immediately()
+        dragon_move.set_movement_mode(unreal.MovementMode.MOVE_WALKING)
+        teleport(floor)
+        yield from until(movement.is_moving_on_ground, "Scarlett could not reach the attack fixture")
+        yield from mount(world, player, rider)
+        yield from until(lambda: player.is_controlling_dragon() and animation.is_seated()
+                         and not animation.is_ride_transition_active() and dragon_move.is_moving_on_ground(),
+                         "Mounted dragon did not settle", 12)
+        dragon_actions = dragon.get_component_by_class(unreal.ScalebornDragonActionComponent)
+        unreal.SystemLibrary.execute_console_command(world, "scaleborn.Dragon.DebugMeleeTrace 1", player)
+        origin = dragon.get_actor_location()
+        forward = dragon.get_actor_forward_vector()
+        ground_target = origin + forward * 420
+        ground_target.z = origin.z - half + 39
+        target = temp_actor(unreal.ScalebornBallista, ground_target)
+        initial = target.get_actor_location()
+        footprint, = target.get_components_by_class(unreal.BoxComponent)
+        assert target.is_operational() and not footprint.is_simulating_physics()
+        impacts = []
+
+        def hit(victim, damage, damage_type, instigator, causer):
+            impacts.append({"damage": damage, "player_instigator": instigator == player, "dragon_causer": causer == dragon})
+
+        delegate = target.on_take_any_damage
+        delegate.add_callable_unique(hit)
+        cube = unreal.load_asset("/Engine/BasicShapes/Cube")
+
+        def start_bite(clip_id):
+            yield from tap("Z")
+            yield from until(lambda: str(dragon_actions.get_current_action()) == clip_id,
+                             f"Did not start {clip_id}", 4)
+
+        def finish_bite(clip_id):
+            yield from until(lambda: str(dragon_actions.get_current_action()) != clip_id,
+                             f"{clip_id} did not finish", 6)
+            yield from frames(8)
+
+        def plain_bite():
+            yield from start_bite("Bite_Fast")
+            yield from finish_bite("Bite_Fast")
+
+        def overlaps(actor, reach, radius):
+            center = dragon.get_actor_location() - unreal.Vector(0, 0, half * .3)
+            center += dragon.get_actor_forward_vector() * reach
+            query_types = [unreal.ObjectTypeQuery.ECC_WORLD_DYNAMIC, unreal.ObjectTypeQuery.ECC_PAWN,
+                           unreal.ObjectTypeQuery.ECC_PHYSICS_BODY]
+            parts = unreal.SystemLibrary.sphere_overlap_components(
+                world, center, radius, query_types, unreal.PrimitiveComponent, [dragon, rider]) or []
+            return {part.get_name() for part in parts if part.get_owner() == actor}
+
+        blocker = temp_actor(unreal.StaticMeshActor, origin + forward * 255, unreal.Vector(.8, 5, 5))
+        blocker.static_mesh_component.set_mobility(unreal.ComponentMobility.MOVABLE)
+        blocker.static_mesh_component.set_static_mesh(cube)
+        blocker.static_mesh_component.set_collision_profile_name("BlockAll")
+        try:
+            yield from plain_bite()
+            assert not impacts, f"Cover let a bite through: {impacts}"
+        finally:
+            blocker.destroy_actor()
+        target.set_editor_property("can_be_damaged", False)
+        yield from plain_bite()
+        assert not impacts, f"Damage-disabled ballista took a hit: {impacts}"
+        target.set_editor_property("can_be_damaged", True)
+        yield from plain_bite()
+        assert [row["damage"] for row in impacts] == [30.0], f"Unobstructed bite on the nonphysics ballista: {impacts}"
+        assert target.is_operational() and (target.get_actor_location() - initial).length() < 0.1
+
+        # The base mesh supplies a second candidate on the same actor for the combo.
+        base = next(comp for comp in target.get_components_by_class(unreal.StaticMeshComponent)
+                    if comp.get_name() == "BallistaBase")
+        base.set_collision_profile_name("OverlapAllDynamic")
+        dragon_move.stop_movement_immediately()
+        target.set_actor_location(
+            dragon.get_actor_location() + dragon.get_actor_forward_vector() * 420 - unreal.Vector(0, 0, half - 39),
+            False, True)
+        yield from frames(4)
+        combo_components = overlaps(target, 420, 220)
+        assert {base.get_name(), footprint.get_name()} <= combo_components, combo_components
+        yield from start_bite("Bite_Fast")
+        yield from start_bite("Bite_Combo")
+        yield from finish_bite("Bite_Combo")
+        assert [row["damage"] for row in impacts] == [30.0, 30.0, 30.0, 40.0], impacts
+        assert not target.is_operational(), "The actual bite damage did not disable the ballista"
+        assert all(row["player_instigator"] and row["dragon_causer"] for row in impacts), impacts
+        delegate.remove_callable(hit)
+        target.destroy_actor()
+
+        prop_location = ground_target + dragon.get_actor_right_vector() * 235
+        prop = temp_actor(unreal.StaticMeshActor, prop_location, unreal.Vector(.6, .6, .6))
+        prop_mesh = prop.static_mesh_component
+        prop_mesh.set_mobility(unreal.ComponentMobility.MOVABLE)
+        prop_mesh.set_static_mesh(cube)
+        prop_mesh.set_collision_profile_name("PhysicsActor")
+        prop_mesh.set_simulate_physics(True)
+        prop.set_editor_property("can_be_damaged", False)
+        ballast = temp_actor(unreal.ScalebornBallista, ground_target)
+        ballast_start = ballast.get_actor_location()
+        impacts_before_push = len(impacts)
+        ballast.on_take_any_damage.add_callable_unique(hit)
+        right = dragon.get_actor_right_vector()
+        friendly = next(actor for actor in actors(unreal.ScalebornPopulationCharacter) if actor.get_resident_greeting())
+        friendly.set_actor_tick_enabled(False)
+        friendly.get_component_by_class(unreal.CharacterMovementComponent).disable_movement()
+        friendly.set_editor_property("can_be_damaged", True)
+        friendly.set_actor_location(ground_target - right * 235, False, True)
+        friendly_start = friendly.get_actor_location()
+        friendly_health = friendly.get_population_health()
+        corpse = temp_actor(unreal.ScalebornBeachSentry, ground_target - right * 435)
+        # Arrange an overlapping corpse independently of the dragon attack.
+        unreal.GameplayStatics.apply_damage(corpse, 10000, None, dragon, None)
+        assert corpse.get_health() == 0
+        corpse.set_actor_enable_collision(True)
+        corpse.set_editor_property("can_be_damaged", True)
+        corpse_start = corpse.get_actor_location()
+        yield from frames(40)
+        assert overlaps(friendly, 380, 620) and overlaps(corpse, 380, 620), "Excluded characters must overlap the wing"
+        assert prop_mesh.is_simulating_physics() and prop_mesh.get_physics_linear_velocity().length() < 5
+        prop_start = prop.get_actor_location()
+        yield from tap("RightBracket")
+        yield from until(lambda: str(dragon_actions.get_current_action()) == "Wing_Buffet", "Wing buffet did not start", 4)
+        yield from until(lambda: (prop.get_actor_location() - prop_start).length() > 25,
+                         "The physics prop did not move under wing buffet", 6)
+        yield from finish_bite("Wing_Buffet")
+        prop_displacement = (prop.get_actor_location() - prop_start).length()
+        push_hits = impacts[impacts_before_push:]
+        assert [row["damage"] for row in push_hits] == [15.0], push_hits
+        assert (ballast.get_actor_location() - ballast_start).length() < 0.1, "Nonphysics ballista moved under wing buffet"
+        assert friendly.get_population_health() == friendly_health and (friendly.get_actor_location() - friendly_start).length() < .1
+        assert corpse.get_health() == 0 and (corpse.get_actor_location() - corpse_start).length() < .1
+        corpse.destroy_actor()
+        prop.destroy_actor()
+        ballast.on_take_any_damage.remove_callable(hit)
+        ballast.destroy_actor()
+        return {"ballista_nonphysics": True, "cover_blocked_bite": True, "damage_disabled_control": True,
+                "combo_impacts": impacts[:impacts_before_push], "disabled_by_damage": True,
+                "combo_overlapping_components": sorted(combo_components), "friendly_and_dead_overlap_excluded": True,
+                "physics_prop_displacement_cm": prop_displacement, "nonphysics_buffet_impacts": push_hits}
 
     def arms():
         teleport(floor)
@@ -256,6 +404,8 @@ def run():
                 "regional_ballistas": regional_ballistas}
 
     yield from record("shattered_oath", quest())
+    if "dragon_melee" in only:
+        yield from record("dragon_melee", dragon_melee())
 
 
 sequence = run()
@@ -278,11 +428,13 @@ def step(_):
     except Exception:
         results["setup"] = {"passed": False, "error": traceback.format_exc()}
     suffix = "_" + "_".join(sorted(only)) if only else ""
-    (project / "Saved" / f"rider_siege_playtest{suffix}.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    output = Path(report_path) if report_path else project / "Saved" / f"rider_siege_playtest{suffix}.json"
+    output.write_text(json.dumps(results, indent=2), encoding="utf-8")
     unreal.log("SCALEBORN SIEGE " + ("PASS" if results and all(v["passed"] for v in results.values()) else "FAIL"))
     unreal.unregister_slate_post_tick_callback(handle)
     levels.editor_request_end_play()
     unreal.SystemLibrary.quit_editor()
 
 
+unreal.EditorPythonScripting.set_keep_python_script_alive(True)
 handle = unreal.register_slate_post_tick_callback(step)

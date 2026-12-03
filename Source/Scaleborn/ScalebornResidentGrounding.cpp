@@ -34,6 +34,13 @@ bool AnyGroundingWord(const TArray<FString> &Words, std::initializer_list<const 
       return true;
   return false;
 }
+bool HasWordSequence(const TArray<FString> &Words, const TCHAR *First, const TCHAR *Second)
+{
+  for (int32 Index = 1; Index < Words.Num(); ++Index)
+    if (Words[Index - 1] == First && Words[Index] == Second)
+      return true;
+  return false;
+}
 bool GroundingOverlap(const TArray<FString> &Query, const FString &Fact)
 {
   const TArray<FString> Words = GroundingWords(Fact);
@@ -71,7 +78,36 @@ bool ScalebornResidentGrounding::ContainsGuidanceRisk(const FString &Text)
       AnyGroundingWord(W, {TEXT("smuggler"), TEXT("smugglers"), TEXT("hidden"), TEXT("secret")}) &&
       AnyGroundingWord(W, {TEXT("base"), TEXT("behind"), TEXT("below"), TEXT("between"), TEXT("beneath")}) &&
       AnyGroundingWord(W, {TEXT("rock"), TEXT("rocks"), TEXT("cliff"), TEXT("cliffs"), TEXT("entrance"), TEXT("wall")});
-  return (Action && Subject) || SailingDirections || LocatedMarker;
+  const bool ConcealedLocation =
+      AnyGroundingWord(W, {TEXT("buried"), TEXT("stashed"), TEXT("hidden"), TEXT("concealed")}) &&
+      AnyGroundingWord(W, {TEXT("near"), TEXT("behind"), TEXT("below"), TEXT("beneath"), TEXT("under"),
+                           TEXT("inside"), TEXT("beyond"), TEXT("beside"), TEXT("above")}) &&
+      AnyGroundingWord(W, {TEXT("shipwreck"), TEXT("wreck"), TEXT("cliff"), TEXT("cliffs"), TEXT("shore"),
+                           TEXT("dock"), TEXT("docks"), TEXT("cave"), TEXT("grotto"), TEXT("door"),
+                           TEXT("gate"), TEXT("passage"), TEXT("tunnel"), TEXT("rocks")});
+  const bool PassageTransaction = W.Contains(TEXT("passage")) &&
+      (HasWordSequence(W, TEXT("request"), TEXT("passage")) ||
+       (HasWordSequence(W, TEXT("for"), TEXT("passage")) &&
+           AnyGroundingWord(W, {TEXT("trade"), TEXT("traded"), TEXT("pay"), TEXT("paid"),
+                                TEXT("exchange"), TEXT("exchanged")})));
+  const bool TidalAccessClaim =
+      (HasWordSequence(W, TEXT("ebb"), TEXT("tide")) || HasWordSequence(W, TEXT("low"), TEXT("tide")) ||
+       HasWordSequence(W, TEXT("high"), TEXT("tide")) || HasWordSequence(W, TEXT("incoming"), TEXT("tide"))) &&
+      AnyGroundingWord(W, {TEXT("cave"), TEXT("grotto"), TEXT("opening"), TEXT("entrance"),
+                           TEXT("tunnel"), TEXT("passage"), TEXT("door")}) &&
+      AnyGroundingWord(W, {TEXT("reveal"), TEXT("reveals"), TEXT("revealed"), TEXT("expose"),
+                           TEXT("exposes"), TEXT("exposed"), TEXT("open"), TEXT("opens"), TEXT("accessible")});
+  const bool TangibleRewardClaim =
+      AnyGroundingWord(W, {TEXT("you"), TEXT("your")}) &&
+      AnyGroundingWord(W, {TEXT("coin"), TEXT("coins"), TEXT("silver"), TEXT("gold"), TEXT("herring"), TEXT("kelp")}) &&
+      AnyGroundingWord(W, {TEXT("quest"), TEXT("mission"), TEXT("ledger"), TEXT("cave"), TEXT("grotto"),
+                           TEXT("entrance"), TEXT("tunnel"), TEXT("cache"), TEXT("relic")}) &&
+      (AnyGroundingWord(W, {TEXT("reward"), TEXT("rewards"), TEXT("payment"), TEXT("bounty")}) ||
+       (AnyGroundingWord(W, {TEXT("trade"), TEXT("barter"), TEXT("pay"), TEXT("promise"), TEXT("offer"), TEXT("give")}) &&
+        (HasWordSequence(W, TEXT("for"), TEXT("your")) || HasWordSequence(W, TEXT("if"), TEXT("you")) ||
+         HasWordSequence(W, TEXT("when"), TEXT("you")) || HasWordSequence(W, TEXT("once"), TEXT("you")))));
+  return (Action && Subject) || SailingDirections || LocatedMarker || ConcealedLocation ||
+      PassageTransaction || TidalAccessClaim || TangibleRewardClaim;
 }
 bool ScalebornResidentGrounding::TryGuidance(const FString &Line,
                                              const AScalebornPopulationCharacter &Resident,
@@ -162,12 +198,42 @@ bool FScalebornResidentGuidanceRiskTest::RunTest(const FString &Parameters)
   TestTrue(TEXT("Reject sailing instructions tied to a landmark"),
            ScalebornResidentGrounding::ContainsGuidanceRisk(
                TEXT("Set sail when you can see the landmark.")));
+  TestTrue(TEXT("Reject a fictional lantern placed at a navigable landmark"),
+           ScalebornResidentGrounding::ContainsGuidanceRisk(
+               TEXT("The one the smugglers buried near the old shipwreck by the shore. I’ll remember to look for it by the hidden door in the cliff above the fjord.")));
+  TestTrue(TEXT("Reject unsupported directions to obtain passage"),
+           ScalebornResidentGrounding::ContainsGuidanceRisk(
+               TEXT("You have the blue fjord token. Take it to the docks and request passage to the hidden smugglers’ cut.")));
+  TestTrue(TEXT("Reject unsupported claims about a completed passage trade"),
+           ScalebornResidentGrounding::ContainsGuidanceRisk(
+               TEXT("The blue Fjordmark—the one you traded for passage inland through the fjord’s hidden paths.")));
+  TestTrue(TEXT("Reject Keelwick's invented silver reward and workbench claim"),
+           ScalebornResidentGrounding::ContainsGuidanceRisk(
+               TEXT("The ledger’s marked with the seal of the Keelwick docks—you’ll find the ledger frame in the rafters, just above the rack where we dry the hull tar. The reward’s in the coin pouch at your workbench, twenty silver for the ledger alone, though I’d say it’s worth double more for the truth behind the sea grotto’s whispers.")));
+  TestTrue(TEXT("Reject Tidemark's invented cave accessibility window"),
+           ScalebornResidentGrounding::ContainsGuidanceRisk(
+               TEXT("The trio of stones marks the place where the ebb tide pulls low enough to reveal the cave’s opening, just before the incoming flow hides it. I remember the journal’s old warnings—best visit at low tide, or risk being caught out before the next crest.")));
+  TestTrue(TEXT("Reject Tidemark's invented tangible reward for cave exploration"),
+           ScalebornResidentGrounding::ContainsGuidanceRisk(
+               TEXT("*The tide rolls back, whispering secrets to the shore—I’d trade a hand’s worth of salted herring or a barter of dried kelp for your bravery in the cave. But that’s what you’ll get if you find its entrance…*")));
   TestFalse(TEXT("Allow acknowledgment of a sketch"),
             ScalebornResidentGrounding::ContainsGuidanceRisk(
                 TEXT("I'll remember that your sketch uses a round lantern.")));
   TestFalse(TEXT("Allow an opinion about a song about sailing"),
             ScalebornResidentGrounding::ContainsGuidanceRisk(
                 TEXT("I like the tune the sailors sing when they set sail.")));
+  TestFalse(TEXT("Allow an ordinary song preference involving a wreck"),
+            ScalebornResidentGrounding::ContainsGuidanceRisk(
+                TEXT("I prefer the shanty about the old shipwreck. My sister sings it better.")));
+  TestFalse(TEXT("Allow an ordinary reminiscence about a voyage"),
+            ScalebornResidentGrounding::ContainsGuidanceRisk(
+                TEXT("I remember the passage home. My sister sang all the way.")));
+  TestFalse(TEXT("Allow a tide observation without an accessibility claim"),
+            ScalebornResidentGrounding::ContainsGuidanceRisk(
+                TEXT("I enjoy watching the ebb tide around the little cave's opening. The water is quiet at low tide.")));
+  TestFalse(TEXT("Allow ordinary trade chatter near a landmark"),
+            ScalebornResidentGrounding::ContainsGuidanceRisk(
+                TEXT("I traded salted herring for rope by the little cave. Your neighbors sell dried kelp at the stalls.")));
   return true;
 }
 #endif

@@ -258,8 +258,10 @@ float UScalebornGroundMotion::TransferPhase(const FScalebornGroundClip& From, co
 	float Position, float Fallback, bool* bMatchedMarkers)
 {
 	if (bMatchedMarkers) *bMatchedMarkers = false;
-	if (From.Duration <= UE_SMALL_NUMBER || To.Duration <= UE_SMALL_NUMBER
-		|| FVector::DotProduct(From.Direction, To.Direction) < 0.7) return Fallback;
+	const double DirectionMatch = FVector::DotProduct(From.Direction, To.Direction);
+	if (!FMath::IsFinite(From.Duration) || !FMath::IsFinite(To.Duration)
+		|| !FMath::IsFinite(Position) || !FMath::IsFinite(Fallback) || !FMath::IsFinite(DirectionMatch)
+		|| From.Duration <= UE_SMALL_NUMBER || To.Duration <= UE_SMALL_NUMBER || DirectionMatch < 0.7) return Fallback;
 	const auto A = CollectFootPlantEvents(From);
 	const auto B = CollectFootPlantEvents(To);
 	if (A.Num() < 2 || B.Num() < 2) return Fallback;
@@ -335,6 +337,11 @@ bool FScalebornGroundContactPhaseTest::RunTest(const FString& Parameters)
 	const float Reverse = UScalebornGroundMotion::TransferPhase(Slow, Fast, .95f, .57f, &bMatched);
 	TestFalse(TEXT("Reversals release the old contact phase"), bMatched);
 	TestEqual(TEXT("Reversals use the caller's fallback phase"), Reverse, .57f, .001f);
+	Fast.Direction = Slow.Direction;
+	Fast.Duration = -.6f;
+	TestEqual(TEXT("Invalid contact metadata keeps the fallback"),
+		UScalebornGroundMotion::TransferPhase(Slow, Fast, .95f, .57f, &bMatched), .57f, .001f);
+	TestFalse(TEXT("Invalid metadata cannot retain anchors"), bMatched);
 	return true;
 }
 #endif

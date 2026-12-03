@@ -63,11 +63,11 @@ def triangle_height(vertices, triangles, x, y):
     return heights[0]
 
 
-def clipped_contour(vertices, triangles, surface):
+def clipped_contour(vertices, triangles, surface, half_width=HALF_WIDTH_CM, split_y=()):
     edges = []
     for i, j in boundary_edges(triangles):
         a, b = sorted((vertices[i], vertices[j]), key=lambda point: point[1])
-        if b[1] < -HALF_WIDTH_CM or a[1] > HALF_WIDTH_CM:
+        if b[1] < -half_width or a[1] > half_width:
             continue
         # Only the near shoreline ahead of the original root qualifies.
         if min(a[0], b[0]) < -3000 or max(a[0], b[0]) > 0:
@@ -77,8 +77,8 @@ def clipped_contour(vertices, triangles, surface):
         if b[1] - a[1] < 1e-6:
             raise ValueError("The candidate shoreline doubles back across a cross-section")
         edges.append((a, b))
-    knots = {-HALF_WIDTH_CM, HALF_WIDTH_CM}
-    knots.update(y for edge in edges for _, y, _ in edge if -HALF_WIDTH_CM < y < HALF_WIDTH_CM)
+    knots = {-half_width, half_width, *split_y}
+    knots.update(y for edge in edges for _, y, _ in edge if -half_width < y < half_width)
 
     def section(y):
         hits = []
@@ -211,12 +211,70 @@ def build(terrain, observation):
     return buffers, report
 
 
+def build_visual_shoulders(terrain, bed, evidence):
+    """Extend the visible seabed sideways while retaining its original collision mesh."""
+    origin_x, origin_y, origin_z = evidence["mesh_origin_cm"]
+    yaw = math.radians(evidence["design_pier_yaw_deg"])
+    co, si = math.cos(yaw), math.sin(yaw)
+    width = len(DEPTH_PROFILE)
+    outer = 5200
+    local_land = [(co * (x - origin_x) + si * (y - origin_y),
+                   co * (y - origin_y) - si * (x - origin_x), z)
+                  for x, y, z in terrain["vertices"]]
+    terrain_faces = terrain["triangles"]
+    contour = clipped_contour(local_land, terrain_faces, evidence["measured_surface_cm"],
+                              outer, (-HALF_WIDTH_CM, HALF_WIDTH_CM))
+    uv = atlas_mapper(terrain["vertices"], terrain["uv"])
+    buffers = {key: [] for key in ("vertices", "normals", "uv", "triangles")}
+
+    for sign, original_start in ((-1, 0), (1, len(bed["vertices"]) - width)):
+        strip = [point for point in contour if sign * point[1] >= HALF_WIDTH_CM]
+        local, faces = mesh_rows(strip)
+        seam_start = (len(strip) - 1) * width if sign < 0 else 0
+        positions = []
+        for i, (x, y, z) in enumerate(local):
+            lateral = (abs(y) - HALF_WIDTH_CM) / (outer - HALF_WIDTH_CM)
+            lateral = lateral * lateral * (3 - 2 * lateral)
+            distance = DEPTH_PROFILE[i % width][0]
+            # Hold the surveyed shoreline elevation and gradually deepen the seaward side.
+            reach = min(distance / 450, 1)
+            positions.append((co * x - si * y, si * x + co * y, z - origin_z - 2400 * lateral * reach))
+        normals = [[0., 0., 0.] for _ in positions]
+        for face in faces:
+            a, b, c = (positions[i] for i in face)
+            u, v = [[point[k] - a[k] for k in range(3)] for point in (b, c)]
+            normal = (-det(u[1], u[2], v[1], v[2]), -det(u[2], u[0], v[2], v[0]), -det(u[0], u[1], v[0], v[1]))
+            assert normal[2] > 0, face
+            for i in face:
+                for axis in range(3):
+                    normals[i][axis] += normal[axis]
+            x, y = [sum(local[i][axis] for i in face) / 3 for axis in range(2)]
+            assert triangle_height(local_land, terrain_faces, x, y) is None, "A visual shoulder overlaps dry terrain"
+
+        normals = [[axis / math.hypot(*row) for axis in row] for row in normals]
+        coords = [uv(origin_x + x, origin_y + y) for x, y, _ in positions]
+        for offset in range(width):
+            i, old = seam_start + offset, original_start + offset
+            assert math.dist(positions[i], bed["vertices"][old]) < .01, "Visual shoulder breaks the installed bed edge"
+            positions[i] = bed["vertices"][old]
+            normals[i] = bed["normals"][old]
+            coords[i] = bed["uv"][old]
+        first = len(buffers["vertices"])
+        buffers["vertices"].extend(positions)
+        buffers["normals"].extend(normals)
+        buffers["uv"].extend(coords)
+        buffers["triangles"].extend(tuple(first + i for i in face) for face in faces)
+    return buffers
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("terrain", type=Path)
     parser.add_argument("source_survey", type=Path)
     parser.add_argument("observation", type=Path)
     parser.add_argument("output", type=Path, help="Directory for the candidate mesh and its report")
+    parser.add_argument("--installed-bed", type=Path,
+                        help="Also generate noncolliding side geometry for the installed seabed package")
     args = parser.parse_args()
     observation = read(args.observation)
     if not observation["passed"] or not observation["assembly_preserved"]:
@@ -226,7 +284,8 @@ def main():
     if (survey_sha != observation["source_sha256"]
             or terrain_sha != read(args.source_survey)["reference_triangles_sha256"]):
         parser.error("The reference triangulation does not match the replay")
-    buffers, report = build(read(args.terrain), observation)
+    terrain = read(args.terrain)
+    buffers, report = build(terrain, observation)
     report["terrain_sha256"] = terrain_sha
     report["survey_sha256"] = survey_sha
     report["observation_sha256"] = digest(args.observation)
@@ -234,6 +293,12 @@ def main():
     mesh = args.output / "FjordsteadNearshoreBed.json"
     mesh.write_text(json.dumps(buffers, indent=2) + "\n", encoding="utf-8")
     report["mesh_sha256"] = digest(mesh)
+    if args.installed_bed:
+        shoulders = build_visual_shoulders(terrain, buffers, report)
+        shoulders.update(origin_cm=report["mesh_origin_cm"], installed_bed_sha256=digest(args.installed_bed).upper())
+        output = args.output / "FjordsteadSeabedShoulders.json"
+        output.write_text(json.dumps(shoulders), encoding="utf-8")
+        report["visual_shoulders_sha256"] = digest(output)
     (args.output / "seabed_fit.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"{report['vertices']} vertices, {report['triangles']} triangles, {report['maximum_seam_error_cm']:.5f} cm seam error")
 
