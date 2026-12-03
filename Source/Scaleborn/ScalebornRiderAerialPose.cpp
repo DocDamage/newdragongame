@@ -22,7 +22,7 @@ namespace
 	const FName UpperArms[] = {TEXT("upperarm_l"), TEXT("upperarm_r")};
 	const FName Forearms[] = {TEXT("lowerarm_l"), TEXT("lowerarm_r")};
 	const FName CatchHandBones[] = {TEXT("hand_l"), TEXT("hand_r")};
-	const FName Fingers[2][4][3] = {
+	const FName AerialFingerBones[2][4][3] = {
 		{{TEXT("index_01_l"), TEXT("index_02_l"), TEXT("index_03_l")},
 		 {TEXT("middle_01_l"), TEXT("middle_02_l"), TEXT("middle_03_l")},
 		 {TEXT("ring_01_l"), TEXT("ring_02_l"), TEXT("ring_03_l")},
@@ -202,7 +202,7 @@ void UScalebornRiderAnimationComponent::ApplyAerialPose()
 				static const FScalebornGroundLeg Legs[] = {
 					{TEXT("thigh_l"), TEXT("calf_l"), TEXT("foot_l")}, {TEXT("thigh_r"), TEXT("calf_r"), TEXT("foot_r")}
 				};
-				GroundFootLock.Apply(*Character, *Driver, *Clip, Instance->GetPosition(),
+				GroundFootLock.Apply(*Character, *Driver, *Clip, *ActiveMontage, *Sequence, Instance->GetPosition(),
 					Instance->GetPlayRate(), Legs, false);
 				return;
 			}
@@ -300,14 +300,14 @@ void UScalebornRiderAnimationComponent::ApplyAerialPose()
 		Pose.Reach(Shoulder, ElbowBoneIndex, Hand, Goal, ShoulderPosition + Out * 40.0 - Up * 32.0, Reach);
 
 		const double GripWeight = FMath::SmoothStep(0.23f, 0.34f, Phase) * Reach;
-		const int32 Palm = Pose.Find(Fingers[SideIndex][1][0]);
+		const int32 Palm = Pose.Find(AerialFingerBones[SideIndex][1][0]);
 		if (Palm != INDEX_NONE)
 		{
 			const FVector FingerDirection = (Pose.Position(Palm) - Pose.Position(Hand)).GetSafeNormal();
 			const FVector PommelForward = MeshWorld.InverseTransformVectorNoScale(Saddle.GetRotation().GetForwardVector());
 			Pose.Rotate(Hand, FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(FingerDirection, PommelForward), GripWeight * 0.80));
 		}
-		for (const auto& Finger : Fingers[SideIndex])
+		for (const auto& Finger : AerialFingerBones[SideIndex])
 		{
 			const int32 Knuckle = Pose.Find(Finger[0]);
 			const int32 Middle = Pose.Find(Finger[1]);

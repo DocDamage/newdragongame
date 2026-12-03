@@ -14,10 +14,10 @@ if (!(Test-Path -LiteralPath $editorExeFull -PathType Leaf) -or !(Test-Path -Lit
 }
 $profile = (Resolve-Path -LiteralPath $WarmProfile).Path
 $tempRoot = (Resolve-Path -LiteralPath $env:TEMP).Path
-if ([System.IO.Path]::GetPathRoot($tempRoot) -ne 'C:\' -or (Split-Path -Parent $profile) -ne $tempRoot -or
+if ((Split-Path -Parent $profile) -ne $tempRoot -or
     (Split-Path -Leaf $profile) -cnotmatch '^ScalebornNortheastPierBaseline-[a-f0-9]{8}$' -or
     ((Get-Item -LiteralPath $profile).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-    throw 'Provide the existing isolated C: Northeast pier baseline profile directly below TEMP'
+    throw 'Provide the existing isolated Northeast pier baseline profile directly below TEMP'
 }
 $cache = Join-Path $profile 'Intermediate'
 $ddc = Join-Path $profile 'DerivedDataCache'

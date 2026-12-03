@@ -24,6 +24,12 @@
 #include "GameFramework/PlayerController.h"
 #include "LevelUtils.h"
 #include "Misc/PackageName.h"
+#if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS && !WITH_EDITOR
+#include "HAL/PlatformProperties.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#endif
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "TimerManager.h"
@@ -87,6 +93,42 @@ void AScalebornFabRegions::BeginPlay()
 	};
 	// The southeast island is authored separately from the vendor showcase levels.
 	const TCHAR* SoutheastMap = TEXT("/Game/Scaleborn/World/Locations/LV_SoutheastCoast");
+#if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS && !WITH_EDITOR
+	if (FParse::Param(FCommandLine::Get(), TEXT("ScalebornArenaCandidate")))
+	{
+		FString FixtureRoot, UserDir;
+		const TCHAR* Cmd = FCommandLine::Get();
+		bool bValid = FPlatformProperties::RequiresCookedData()
+			&& FParse::Value(Cmd, TEXT("ScalebornFixtureRoot="), FixtureRoot)
+			&& FParse::Value(Cmd, TEXT("UserDir="), UserDir);
+		FPaths::NormalizeDirectoryName(FixtureRoot);
+		FPaths::NormalizeDirectoryName(UserDir);
+		FString SavedDir = FPaths::ProjectSavedDir();
+		FPaths::NormalizeDirectoryName(SavedDir);
+		const FString Leaf = FPaths::GetCleanFilename(FixtureRoot);
+		const FString Prefix(TEXT("ScalebornPackagedArenaCandidate-"));
+		bValid = bValid && Leaf.StartsWith(Prefix) && Leaf.Len() == Prefix.Len() + 8;
+		if (bValid)
+		{
+			for (TCHAR C : Leaf.Right(8)) { if (!FChar::IsHexDigit(C)) { bValid = false; break; } }
+		}
+		bValid = bValid && FPaths::IsSamePath(FixtureRoot, UserDir)
+			&& FPaths::IsSamePath(SavedDir, FixtureRoot / TEXT("Saved"))
+			&& FPaths::IsSamePath(FPaths::GetPath(FixtureRoot), TEXT("F:/ScalebornWork/Temp"));
+		if (!bValid)
+		{
+			UE_LOG(LogTemp, Error, TEXT("Arena candidate refused: cooked isolated fixture required"));
+			return;
+		}
+		SoutheastMap = TEXT("/ScalebornArenaCandidate/Maps/LV_SoutheastCandidate");
+		if (!FPackageName::DoesPackageExist(SoutheastMap))
+		{
+			UE_LOG(LogTemp, Error, TEXT("Arena candidate refused: cooked candidate map absent"));
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("Arena candidate uses isolated map %s"), SoutheastMap);
+	}
+#endif
 	if (FPackageName::DoesPackageExist(SoutheastMap))
 	{
 		Regions.Add({ TEXT("SoutheastCoast"), Placement(TEXT("SoutheastCoast")), { Map(SoutheastMap) }, 105000.0 });
@@ -330,7 +372,7 @@ void AScalebornFabRegions::PrepareRegionLevels()
 				continue;
 			PreparedLevels.Add(Loaded);
 			if (const auto* Coast = GetWorld()->GetSubsystem<UScalebornReferenceCoast>())
-				Coast->DisableReplacedSurfaceCollision(*Loaded);
+				Coast->DisableReplacedSurfaceCollision(*Loaded, Region.Name);
 			if (bVolcano)
 			{
 				if (Loaded->bAlreadyMovedActors)

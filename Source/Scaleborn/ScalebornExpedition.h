@@ -54,6 +54,7 @@ public:
 	void AddSign(const FString& Label, FVector Local);
 	void SetParentSite(AScalebornExpeditionSite& Entrance) { ParentSite = &Entrance; }
 	void SetResidentActor(ACharacter& Resident);
+	ACharacter* GetResidentActor() const;
 	void PrepareSettlementChange();
 	void RefreshSettlementChange(const AScalebornPlayerController& Player, FName Quest = NAME_None);
 	void SetStep(int32 Index) { Step = Index; }

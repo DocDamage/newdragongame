@@ -123,6 +123,8 @@ public:
 	void YieldSlotToAction();
 	void CancelForDownedDragon();
 	void CancelIncrementalShore(const TCHAR* Reason);
+	/** Game-thread animation input from the committed vertical shore segment. */
+	uint32 GetIncrementalShoreRiseProgress(float& OutProgress) const;
 	/** Light or put out the mouth flame from outside the flight fire (fire on the ground, fireballs). */
 	void SetBreathFlame(bool bOn);
 	/** Held boost (faster, harder wing beats) and air-brake (rear up and shed speed) keys. */
@@ -570,6 +572,7 @@ private:
 		FVector Target = FVector::ZeroVector;
 		FVector LastCenter = FVector::ZeroVector;
 		FVector EntryVelocity = FVector::ZeroVector;
+		double StartZ = 0.0;
 		double CapsuleRadius = 0.0;
 		double CapsuleHalfHeight = 0.0;
 		bool bRaised = false;

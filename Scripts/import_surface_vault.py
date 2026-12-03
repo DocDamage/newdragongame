@@ -1,53 +1,12 @@
 """Import the owned Fab scans used by the coast pilot into the project."""
 
-import json
-import os
-from pathlib import Path
-
 import unreal
 
+from surface_vault_inventory import SOURCE_PACKAGE
 
-VAULT = Path(os.environ.get("SCALEBORN_SURFACE_VAULT", "F:/dev/VaultCache/FabLibrary"))
-DESTINATION = "/Game/Scaleborn/World/ReferenceCoast/SurfacePilot/Source"
-MANIFEST = {
-    "BeachSand": ("Beach_Sand-bd3d015b", "vletdha"),
-    "LavaStone": ("Lava_Stone_Ripple-36e7d299", "tbhofjmr"),
-    "LavaSand": ("Icelandic_Fine_Lava_Sand-a7d593ce", "smtrcjdp"),
-    "CoalAsh": ("Coal_Ash-83550d6e", "rmqltsp0"),
-    "BurntFirewood": ("Burnt_Firewood_Pack-06a51e44", "tkvmbanva"),
-    "BurntGrass": ("Burnt_Grass-3a6ff6b4", "smkpiwn"),
-    "BurntForestFloor": ("Burnt_Forest_Floor-eeac3ab1", "tijmbf3xa"),
-    "GravelRoad": ("Gravel_Road-d253a4f4", "vgxidjt"),
-}
+DESTINATION = f"/Game/{SOURCE_PACKAGE}"
 ASSETS = unreal.EditorAssetLibrary
 TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
-
-
-def source_files():
-    sources = {}
-    for category, (folder, identifier) in MANIFEST.items():
-        parent = "fbx" if category == "BurntFirewood" else "texture-set"
-        files = VAULT / folder / parent / "high"
-        metadata = next(files.glob(f"*/{identifier}.json"), None)
-        if not metadata:
-            raise RuntimeError(f"Missing local Fab source metadata for {category}: {files}")
-        data = json.loads(metadata.read_text(encoding="utf-8-sig"))
-        tags = {entry["key"]: entry["value"] for entry in data.get("meta", ())}
-        sources[category] = {
-            "metadata": str(metadata), "id": identifier, "name": data["name"], "categories": data["categories"],
-            "scan_area": tags.get("scanArea"), "height": tags.get("height"),
-            "maps": {},
-        }
-        maps = ("BaseColor", "Normal", "Roughness", "Opacity") if category == "BurntGrass" else ("BaseColor", "Normal", "Roughness")
-        for kind in maps:
-            texture, = metadata.parent.glob(f"*_4K_{kind}.jpg")
-            sources[category]["maps"][kind] = str(texture)
-        if category == "BurntFirewood":
-            meshes = sorted(metadata.parent.glob("*.fbx"))
-            if len(meshes) != 1:
-                raise RuntimeError(f"Expected a single owned firewood FBX at {metadata.parent}")
-            sources[category]["geometry"] = str(meshes[0])
-    return sources
 
 
 def load(path):

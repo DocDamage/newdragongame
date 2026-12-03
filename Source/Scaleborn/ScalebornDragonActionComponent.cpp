@@ -213,7 +213,7 @@ void UScalebornDragonActionComponent::ApplyGroundFootLock()
 				{TEXT("DEF-thigh_R"), TEXT("DEF-shin_R"), TEXT("DEF-foot_R"), TEXT("DEF-toe_R")}
 			};
 			static const FName StalkSupportFoot(TEXT("DEF-foot_R"));
-			GroundFootLock.Apply(*D, *Mesh, *Clip, Instance->GetPosition(), Instance->GetPlayRate(), Legs, true,
+			GroundFootLock.Apply(*D, *Mesh, *Clip, *Current.Montage.Get(), *Sequence, Instance->GetPosition(), Instance->GetPlayRate(), Legs, true,
 				MontageWeight, bStalkEntry ? StalkSupportFoot : NAME_None);
 			return;
 		}

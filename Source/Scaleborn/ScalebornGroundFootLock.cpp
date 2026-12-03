@@ -1,5 +1,9 @@
 #include "ScalebornGroundFootLock.h"
+#include "ScalebornMountedPilotGuard.h"
 
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
@@ -11,6 +15,13 @@
 #include "ScalebornGroundMotion.h"
 #include "ScalebornSandSlide.h"
 #include "TwoBoneIK.h"
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#include "GameFramework/PlayerController.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#endif
 
 namespace
 {
@@ -85,6 +96,68 @@ namespace
 	}
 }
 
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+namespace ScalebornBladeSolverWitness
+{
+	struct FLegSample
+	{
+		bool bValid = false;
+		bool bLocked = false;
+		bool bSolved = false;
+		float Strength = 0.f;
+		float LockWeight = 0.f;
+		FVector Before = FVector::ZeroVector;
+		FVector Stride = FVector::ZeroVector;
+		FVector Anchor = FVector::ZeroVector;
+		FVector Applied = FVector::ZeroVector;
+	};
+
+	bool IsEnabled(const ACharacter& Character, const USkeletalMeshComponent& Mesh, const FScalebornGroundClip& Clip, bool bDragon)
+	{
+		FString Slot, Probe, Preview, Metadata, Profile;
+		const TCHAR* Command = FCommandLine::Get();
+		if (bDragon || !IsInGameThread() || !Character.GetWorld() || Character.GetWorld()->WorldType != EWorldType::PIE
+			|| !Character.GetWorld()->HasBegunPlay() || Character.GetWorld()->GetNumPlayerControllers() != 1
+			|| !FParse::Param(Command, TEXT("nop4")) || !FParse::Value(Command, TEXT("ScalebornFixtureSlot="), Slot)
+			|| !FParse::Value(Command, TEXT("ScalebornBladeSolverProbe="), Probe)
+			|| !FParse::Value(Command, TEXT("ScalebornBladePreview="), Preview)
+			|| !FParse::Value(Command, TEXT("ScalebornBladePreviewMetadata="), Metadata)
+			|| !FParse::Value(Command, TEXT("UserDir="), Profile) || Slot != Probe || Slot != Preview || Slot != Metadata
+			|| !Slot.StartsWith(TEXT("PlanPilot_")) || Slot.Len() != 18 || FPaths::IsRelative(Profile)) return false;
+		for (TCHAR CharacterDigit : Slot.Right(8))
+			if (!FChar::IsDigit(CharacterDigit) && (CharacterDigit < TEXT('a') || CharacterDigit > TEXT('f'))) return false;
+		FString ProfileDir = Profile, EffectiveProfile = FPaths::ProjectUserDir();
+		FString ParentDir = FPaths::GetPath(Profile), TempDir = FPlatformProcess::UserTempDir();
+		FPaths::NormalizeDirectoryName(ProfileDir); FPaths::NormalizeDirectoryName(EffectiveProfile);
+		FPaths::NormalizeDirectoryName(ParentDir); FPaths::NormalizeDirectoryName(TempDir);
+		const APlayerController* Player = Character.GetWorld()->GetFirstPlayerController();
+		const FString Root = FString::Printf(TEXT("/Game/Scaleborn/Verification/BladeFootPreview_%s/"), *Slot.Right(8));
+		const FString ClipPath = Clip.Sequence.ToSoftObjectPath().ToString();
+		return FPaths::IsSamePath(ProfileDir, EffectiveProfile) && FPaths::IsSamePath(ParentDir, TempDir)
+			&& FPaths::GetCleanFilename(Profile).StartsWith(TEXT("ScalebornBlade-single_blade_walk_"))
+			&& Player && Player->IsLocalController() && Player->GetPawn() == &Character && Mesh.GetOwner() == &Character
+			&& (ClipPath == Root + TEXT("WalkF.WalkF") || ClipPath == Root + TEXT("WalkB.WalkB"));
+	}
+}
+
+namespace ScalebornMountedDragonSolverWitness
+{
+    bool IsEnabled(const ACharacter& Character, const USkeletalMeshComponent& Mesh, const FScalebornGroundClip& Clip, bool bDragon)
+    {
+        FString Slot;
+        if (!bDragon || !IsInGameThread() || !Character.GetWorld() || Character.GetWorld()->WorldType != EWorldType::PIE
+            || !Character.GetWorld()->HasBegunPlay() || Character.GetWorld()->GetNumPlayerControllers() != 1
+            || !ScalebornMountedPilotGuard::GetFixtureSlot(Slot)) return false;
+        const APlayerController* Player = Character.GetWorld()->GetFirstPlayerController();
+        const FString Path = Clip.Sequence.ToSoftObjectPath().ToString();
+        return Player && Player->IsLocalController() && Player->GetPawn() == &Character && Mesh.GetOwner() == &Character
+            && (Path == TEXT("/Game/Scaleborn/Dragon/Actions/AS_SB_Dragon_Strafe_L.AS_SB_Dragon_Strafe_L")
+             || Path == TEXT("/Game/Scaleborn/Dragon/Actions/AS_SB_Dragon_Strafe_R.AS_SB_Dragon_Strafe_R")
+             || Path == TEXT("/Game/Dragon/Animations/AS_Dragon_Walk_Back.AS_Dragon_Walk_Back"));
+    }
+}
+#endif
+
 bool FScalebornGroundFootLock::IsEnabled(bool bDragon)
 {
 	return bDragon ? DragonFootLock.GetValueOnGameThread() || DragonStride.GetValueOnGameThread()
@@ -123,8 +196,75 @@ bool FScalebornGroundFootLock::IsRetainedFor(const FSoftObjectPath& Sequence, do
 	return !PendingSequence.IsNull() && PendingSequence == Sequence && Now <= PendingUntil;
 }
 
+namespace ScalebornGroundMontagePhase
+{
+	// The contact bake is indexed by source-animation time, not montage-track time.
+	bool Resolve(const UAnimMontage& Montage, const UAnimSequence& Sequence, const FScalebornGroundClip& Clip,
+		float TrackSeconds, float InstanceRate, float& SourceSeconds, float& EffectiveCadence)
+	{
+		if (!FMath::IsFinite(TrackSeconds) || !FMath::IsFinite(InstanceRate)
+			|| !FMath::IsFinite(Montage.RateScale) || !FMath::IsFinite(Sequence.RateScale)
+			|| Montage.TimeStretchCurve.IsValid() || Montage.SlotAnimTracks.Num() != 1
+			|| FSoftObjectPath(&Sequence) != Clip.Sequence.ToSoftObjectPath()) return false;
+		const FSlotAnimationTrack& Slot = Montage.SlotAnimTracks[0];
+		if (Slot.SlotName != TEXT("DefaultSlot") || Slot.AnimTrack.AnimSegments.Num() != 1) return false;
+		const FAnimSegment& Segment = Slot.AnimTrack.AnimSegments[0];
+		if (!FMath::IsFinite(Segment.AnimPlayRate) || FMath::IsNearlyZero(Segment.AnimPlayRate)
+			|| FMath::IsNearlyZero(Sequence.RateScale) || Segment.LoopingCount < 1
+			|| !FMath::IsFinite(Segment.AnimStartTime) || !FMath::IsFinite(Segment.AnimEndTime)
+			|| Segment.AnimEndTime <= Segment.AnimStartTime || Clip.Duration <= UE_SMALL_NUMBER) return false;
+		const UAnimSequenceBase* Resolved = Segment.GetAnimationData(TrackSeconds, SourceSeconds);
+		EffectiveCadence = FMath::Abs(InstanceRate * Montage.RateScale * Segment.GetValidPlayRate());
+		return Resolved == &Sequence && FMath::IsFinite(SourceSeconds) && FMath::IsFinite(EffectiveCadence)
+			&& EffectiveCadence > UE_SMALL_NUMBER && SourceSeconds >= -KINDA_SMALL_NUMBER
+			&& SourceSeconds <= Clip.Duration + KINDA_SMALL_NUMBER;
+	}
+}
+
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+void ScalebornMountedPilotGuard::ObservePhase(const ACharacter& Character, const USkeletalMeshComponent& Mesh)
+{
+    FString Slot;
+    const UWorld* World = Character.GetWorld();
+    if (!IsInGameThread() || !World || World->WorldType != EWorldType::PIE || !GetFixtureSlot(Slot)) return;
+    UAnimInstance* Anim = Mesh.GetAnimInstance();
+    UAnimMontage* Montage = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
+    FAnimMontageInstance* Instance = Montage && Anim ? Anim->GetActiveInstanceForMontage(Montage) : nullptr;
+    if (!Instance || Montage->SlotAnimTracks.Num() != 1) return;
+    const FSlotAnimationTrack& SlotTrack = Montage->SlotAnimTracks[0];
+    if (SlotTrack.SlotName != TEXT("DefaultSlot") || SlotTrack.AnimTrack.AnimSegments.Num() != 1) return;
+    const FAnimSegment& Segment = SlotTrack.AnimTrack.AnimSegments[0];
+    float Preliminary = 0.f;
+    const UAnimSequence* Sequence = Cast<UAnimSequence>(Segment.GetAnimationData(Instance->GetPosition(), Preliminary));
+    auto* Ground = World->GetSubsystem<UScalebornGroundMotion>();
+    const FScalebornGroundClip* Clip = Sequence && Ground ? Ground->FindClip(*Sequence) : nullptr;
+    if (!Clip || !ScalebornMountedDragonSolverWitness::IsEnabled(Character, Mesh, *Clip, true)) return;
+    float Source = 0.f, Cadence = 0.f;
+    if (!ScalebornGroundMontagePhase::Resolve(*Montage, *Sequence, *Clip, Instance->GetPosition(), Instance->GetPlayRate(), Source, Cadence)) return;
+    const auto* Movement = Character.GetCharacterMovement();
+    const UPrimitiveComponent* Floor = Movement && Movement->CurrentFloor.IsWalkableFloor() && !Movement->CurrentFloor.HitResult.bStartPenetrating
+        ? Movement->CurrentFloor.HitResult.GetComponent() : nullptr;
+    if (!Floor || !Floor->IsRegistered() || Floor->Mobility != EComponentMobility::Static) return;
+    const float Normalized = FMath::Fmod(FMath::Max(0.f, Source), Clip->Duration) / Clip->Duration;
+    static const FName Bones[] = {TEXT("DEF-hand_L"), TEXT("DEF-hand_R"), TEXT("DEF-foot_L"), TEXT("DEF-foot_R")};
+    for (const FName Bone : Bones)
+    {
+        const FScalebornFootContactTrack* Track = Clip->Contacts.FindByPredicate([Bone](const FScalebornFootContactTrack& Item) { return Item.Bone == Bone; });
+        if (!Track || Track->Samples.Num() < 2) return;
+    }
+    for (const FName Bone : Bones)
+    {
+        const FScalebornFootContactTrack* Track = Clip->Contacts.FindByPredicate([Bone](const FScalebornFootContactTrack& Item) { return Item.Bone == Bone; });
+        UE_LOG(LogTemp, Display, TEXT("MOUNTED_PILOT_PHASE frame=%llu mesh=%s sequence=%s bone=%s source=%.6f duration=%.6f strength=%.6f weight=%.6f floor=%s static=1"),
+            static_cast<unsigned long long>(GFrameCounter), *Mesh.GetPathName(), *Sequence->GetPathName(), *Bone.ToString(),
+            Source, Clip->Duration, EvaluateContact(*Track, Normalized), Instance->GetWeight(), *Floor->GetPathName());
+    }
+}
+#endif
+
 void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshComponent& Mesh,
-	const FScalebornGroundClip& Clip, float MontagePosition, float MontageRate, TConstArrayView<FScalebornGroundLeg> Legs,
+	const FScalebornGroundClip& Clip, const UAnimMontage& Montage, const UAnimSequence& SequenceAsset,
+	float MontagePosition, float MontageRate, TConstArrayView<FScalebornGroundLeg> Legs,
 	bool bDragon, float MontageWeight, FName EarlySupportFoot)
 {
 	check(IsInGameThread());
@@ -133,6 +273,21 @@ void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshCompone
 	const auto* Slide = bDragon ? nullptr : Character.FindComponentByClass<UScalebornSandSlideComponent>();
 	if (!Movement->IsMovingOnGround() || (Slide && Slide->IsSliding()) || !Asset
 		|| !FMath::IsFinite(MontagePosition) || Clip.Duration <= UE_SMALL_NUMBER)
+	{
+		Reset();
+		return;
+	}
+	float SourceSeconds = 0.f;
+	float EffectiveCadence = 0.f;
+	if (!ScalebornGroundMontagePhase::Resolve(Montage, SequenceAsset, Clip, MontagePosition, MontageRate,
+		SourceSeconds, EffectiveCadence) || !FMath::IsFinite(Mesh.GlobalAnimRateScale)
+		|| Mesh.GlobalAnimRateScale <= UE_SMALL_NUMBER)
+	{
+		Reset();
+		return;
+	}
+	EffectiveCadence *= Mesh.GlobalAnimRateScale;
+	if (!FMath::IsFinite(EffectiveCadence))
 	{
 		Reset();
 		return;
@@ -162,7 +317,7 @@ void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshCompone
 	PreviousForward = Forward;
 	if (Dt <= 0.f || Dt > .14f) return;
 
-	const float Normalized = FMath::Fmod(FMath::Max(0.f, MontagePosition), Clip.Duration) / Clip.Duration;
+	const float Normalized = FMath::Fmod(FMath::Max(0.f, SourceSeconds), Clip.Duration) / Clip.Duration;
 	const FReferenceSkeleton& Skeleton = Asset->GetRefSkeleton();
 	const FTransform MeshToWorld = Mesh.GetComponentTransform();
 	const bool bEntry = MontageWeight < .75f && !EarlySupportFoot.IsNone();
@@ -176,7 +331,7 @@ void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshCompone
 	const FVector ClipDirection = (Clip.Direction.X * Forward + Clip.Direction.Y * Right).GetSafeNormal();
 	const FVector Velocity = FVector::VectorPlaneProject(Movement->Velocity, GroundUp);
 	const FVector StrideDirection = Velocity.GetSafeNormal();
-	const double AuthoredSpeed = Clip.AuthoredSpeed * MontageRate * MeshToWorld.GetScale3D().GetAbsMax();
+	const double AuthoredSpeed = Clip.AuthoredSpeed * EffectiveCadence * MeshToWorld.GetScale3D().GetAbsMax();
 	const bool bConsistentDirection = FVector::DotProduct(ClipDirection, StrideDirection) > 0.70;
 	const bool bCanWarp = bWarpStride && bConsistentDirection && FMath::IsFinite(AuthoredSpeed) && AuthoredSpeed > 20.0;
 	const float TargetStride = bCanWarp && Velocity.SizeSquared() > FMath::Square(30.0)
@@ -186,6 +341,39 @@ void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshCompone
 	TArray<FTransform>& Pose = const_cast<TArray<FTransform>&>(Mesh.GetComponentSpaceTransforms());
 	if (Pose.Num() > Skeleton.GetNum()) return;
 	TArray<FResolvedLeg, TInlineAllocator<4>> Goals;
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	const bool bBladeWitness = ScalebornBladeSolverWitness::IsEnabled(Character, Mesh, Clip, bDragon) && Legs.Num() == 2;
+    const bool bDragonWitness = ScalebornMountedDragonSolverWitness::IsEnabled(Character, Mesh, Clip, bDragon) && Legs.Num() == 4;
+    ScalebornBladeSolverWitness::FLegSample DragonWitness[4];
+    auto EmitDragonWitness = [&]()
+    {
+        if (!bDragonWitness) return;
+        for (int32 Index = 0; Index < 4; ++Index)
+        {
+            const auto& Sample = DragonWitness[Index];
+            UE_LOG(LogTemp, Display, TEXT("MOUNTED_DRAGON_SOLVER frame=%llu clip=%s mesh=%s bone=%s source=%.6f cadence=%.6f strength=%.6f valid=%d locked=%d weight=%.6f solved=%d before=%.4f,%.4f,%.4f anchor=%.4f,%.4f,%.4f result=%.4f,%.4f,%.4f"),
+                static_cast<unsigned long long>(GFrameCounter), *Clip.Sequence.ToSoftObjectPath().ToString(), *Mesh.GetPathName(), *Legs[Index].End.ToString(),
+                SourceSeconds, EffectiveCadence, Sample.Strength, Sample.bValid, Sample.bLocked, Sample.LockWeight, Sample.bSolved,
+                Sample.Before.X, Sample.Before.Y, Sample.Before.Z, Sample.Anchor.X, Sample.Anchor.Y, Sample.Anchor.Z,
+                Sample.Applied.X, Sample.Applied.Y, Sample.Applied.Z);
+        }
+    };
+
+	ScalebornBladeSolverWitness::FLegSample BladeWitness[2];
+	auto EmitBladeWitness = [&]()
+	{
+		if (!bBladeWitness) return;
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			const auto& Sample = BladeWitness[Index];
+			UE_LOG(LogTemp, Display, TEXT("BLADE_SOLVER frame=%llu clip=%s mesh=%s bone=%s source=%.6f cadence=%.6f strength=%.6f valid=%d locked=%d weight=%.6f solved=%d before=%.4f,%.4f,%.4f stride=%.4f,%.4f,%.4f anchor=%.4f,%.4f,%.4f result=%.4f,%.4f,%.4f"),
+				static_cast<unsigned long long>(GFrameCounter), *Clip.Sequence.ToSoftObjectPath().ToString(), *Mesh.GetPathName(), *Legs[Index].End.ToString(),
+				SourceSeconds, EffectiveCadence, Sample.Strength, Sample.bValid, Sample.bLocked, Sample.LockWeight, Sample.bSolved,
+				Sample.Before.X, Sample.Before.Y, Sample.Before.Z, Sample.Stride.X, Sample.Stride.Y, Sample.Stride.Z,
+				Sample.Anchor.X, Sample.Anchor.Y, Sample.Anchor.Z, Sample.Applied.X, Sample.Applied.Y, Sample.Applied.Z);
+		}
+	};
+#endif
 	const double Reach = bDragon ? 125.0 : 48.0;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(ScalebornFootLock), false, &Character);
 	if (bLockEnabled)
@@ -219,6 +407,15 @@ void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshCompone
 			const double Stretch = FVector::DotProduct(UncorrectedFoot - Origin, StrideDirection) * (StrideScale - 1.0);
 			StrideFoot += StrideDirection * FMath::Clamp(Stretch, -Limit, Limit);
 		}
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+		if (bBladeWitness)
+		{
+			BladeWitness[I].bValid = true; BladeWitness[I].Strength = Strength;
+			BladeWitness[I].Before = UncorrectedFoot; BladeWitness[I].Stride = StrideFoot; BladeWitness[I].Applied = UncorrectedFoot;
+		}
+        if (bDragonWitness) { DragonWitness[I].bValid = true; DragonWitness[I].Strength = Strength;
+            DragonWitness[I].Before = UncorrectedFoot; DragonWitness[I].Applied = UncorrectedFoot; }
+#endif
 		if (!bLockEnabled)
 		{
 			Contact = {};
@@ -287,12 +484,24 @@ void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshCompone
 			if (Contact.bLocked) Contact.bWaitUntilSwing = true;
 			Contact.bLocked = false;
 		}
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+		if (bBladeWitness) { BladeWitness[I].bLocked = Contact.bLocked; BladeWitness[I].Anchor = Anchor; }
+        if (bDragonWitness) { DragonWitness[I].bLocked = Contact.bLocked; DragonWitness[I].Anchor = Anchor; }
+#endif
 		const float TargetWeight = Contact.bLocked ? 1.f : 0.f;
 		Contact.Weight = FMath::Lerp(Contact.Weight, TargetWeight, 1.f - FMath::Exp(-22.f * Dt));
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+		if (bBladeWitness) BladeWitness[I].LockWeight = Contact.Weight;
+        if (bDragonWitness) DragonWitness[I].LockWeight = Contact.Weight;
+#endif
 		if (Contact.Weight <= .01f && StrideFoot.Equals(UncorrectedFoot, .10)) continue;
 
 		const float EntryWeight = bEntry ? FMath::Lerp(.35f, 1.f, MontageWeight / .75f) : 1.f;
 		const float LockWeight = Contact.Weight * EntryWeight;
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+		if (bBladeWitness) BladeWitness[I].LockWeight = LockWeight;
+        if (bDragonWitness) DragonWitness[I].LockWeight = LockWeight;
+#endif
 		const FVector Goal = MeshToWorld.InverseTransformPosition(FMath::Lerp(StrideFoot, Anchor, LockWeight));
 		const FVector Normal = Contact.Base.IsValid()
 			? Contact.Base->GetComponentTransform().TransformVectorNoScale(Contact.GroundNormal) : Contact.GroundNormal;
@@ -356,7 +565,14 @@ void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshCompone
 	}
 
 	const bool bAdjustBody = Pose.IsValidIndex(Pelvis) && (BodyDrop > .02 || BodyTilt.GetAngle() > .001);
-	if (Goals.IsEmpty() && !bAdjustBody) return;
+	if (Goals.IsEmpty() && !bAdjustBody)
+	{
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+		EmitBladeWitness();
+		EmitDragonWitness();
+#endif
+		return;
+	}
 	TArray<FTransform, TInlineAllocator<320>> Local;
 	Local.SetNumUninitialized(Pose.Num());
 	for (int32 Index = 0; Index < Pose.Num(); ++Index)
@@ -406,5 +622,21 @@ void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshCompone
 			else if (Child == Leg.End) Pose[Child] = End;
 			else if (Skeleton.BoneIsChildOf(Child, Leg.Upper)) Pose[Child] = Local[Child] * Pose[Skeleton.GetParentIndex(Child)];
 		}
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+		if (bBladeWitness && Leg.Index >= 0 && Leg.Index < 2)
+		{
+			BladeWitness[Leg.Index].bSolved = true;
+			BladeWitness[Leg.Index].Applied = MeshToWorld.TransformPosition(Pose[Leg.End].GetLocation());
+		}
+		if (bDragonWitness && Leg.Index >= 0 && Leg.Index < 4)
+		{
+			DragonWitness[Leg.Index].bSolved = true;
+			DragonWitness[Leg.Index].Applied = MeshToWorld.TransformPosition(Pose[Leg.End].GetLocation());
+		}
+#endif
 	}
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	EmitBladeWitness();
+		EmitDragonWitness();
+#endif
 }

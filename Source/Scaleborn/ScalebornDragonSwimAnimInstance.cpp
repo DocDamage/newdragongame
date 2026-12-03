@@ -5,7 +5,20 @@
 #include "Animation/AnimationPoseData.h"
 #include "AnimationRuntime.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "HAL/IConsoleManager.h"
+#include "CoreGlobals.h"
 #include "ScalebornFlightAnimComponent.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogScalebornShoreLegs, Log, All);
+
+namespace
+{
+	TAutoConsoleVariable<bool> CVarDragonShoreLegKinematics(TEXT("scaleborn.Dragon.ShoreLegKinematics"), false,
+		TEXT("Retain the surface-swim leg inputs during the vertical segment of incremental shoreline clearance."),
+		ECVF_Default);
+}
 
 namespace ScalebornSwim
 {
@@ -116,6 +129,15 @@ void UScalebornDragonSwimAnimInstance::DestroyAnimInstanceProxy(FAnimInstancePro
 	delete static_cast<FScalebornDragonSwimAnimProxy*>(InProxy);
 }
 
+void FScalebornDragonSwimAnimProxy::Initialize(UAnimInstance* InAnimInstance)
+{
+	FScalebornDragonAnimProxy::Initialize(InAnimInstance);
+	LegInputs = {Alpha, Speed01, TurnRate};
+	ShoreEntryLegInputs = {};
+	LastSurfaceSwimFrame = 0;
+	ShoreLegGeneration = 0;
+}
+
 void FScalebornDragonSwimAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 {
 	FScalebornDragonAnimProxy::PreUpdate(InAnimInstance, DeltaSeconds);
@@ -136,6 +158,51 @@ void FScalebornDragonSwimAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, flo
 	TailBend = A->TailBendDeg; Idle = A->IdleWave; TurnBend = A->TurnBendDeg;
 	Swing = A->PaddleSwingDeg; HindTuck = A->HindTuckDeg; FrontTuck = A->FrontTuckDeg;
 	TurnSign = A->TurnBendSign; SwingSign = A->LegSwingSign; KneeSgn = A->KneeSign; ElbowSgn = A->ElbowSign;
+	UpdateShoreLegInputs(*A, Flight, bAuthoredTransition);
+}
+
+void FScalebornDragonSwimAnimProxy::UpdateShoreLegInputs(const UScalebornDragonSwimAnimInstance& Anim,
+	const UScalebornFlightAnimComponent* Flight, bool bAuthoredTransition)
+{
+	const FSwimLegInputs PreviousLegInputs = LegInputs;
+	LegInputs = {Alpha, Speed01, TurnRate};
+	float RiseProgress = 0.f;
+	const bool bPilot = Flight && CVarDragonShoreLegKinematics.GetValueOnGameThread();
+	const uint32 Generation = bPilot ? Flight->GetIncrementalShoreRiseProgress(RiseProgress) : 0;
+	if (Generation != 0 && !bAuthoredTransition)
+	{
+		if (Generation != ShoreLegGeneration && LastSurfaceSwimFrame != 0 && LastSurfaceSwimFrame + 1 == GFrameCounter)
+		{
+			ShoreEntryLegInputs = PreviousLegInputs;
+			ShoreLegGeneration = Generation;
+		}
+		if (Generation == ShoreLegGeneration)
+		{
+			// The collision owner zeroes velocity on the entry tick. Preserve the existing swim tuck while
+			// the capsule clears the lip, then let the legs rejoin the ordinary pose before the wade preview.
+			const float Hold = 1.f - ScalebornSwim::Smooth(0.62f, 1.f, RiseProgress);
+			LegInputs.Alpha = FMath::Lerp(Alpha, ShoreEntryLegInputs.Alpha, Hold);
+			LegInputs.Speed01 = FMath::Lerp(Speed01, ShoreEntryLegInputs.Speed01, Hold);
+			LegInputs.TurnRate = FMath::Lerp(TurnRate, ShoreEntryLegInputs.TurnRate, Hold);
+			UE_LOG(LogScalebornShoreLegs, Verbose,
+				TEXT("Rise generation=%u progress=%.4f hold=%.4f speed=%.4f stock_speed=%.4f alpha=%.4f stock_alpha=%.4f"),
+				Generation, RiseProgress, Hold, LegInputs.Speed01, Speed01, LegInputs.Alpha, Alpha);
+		}
+		LastSurfaceSwimFrame = 0;
+		return;
+	}
+
+	ShoreLegGeneration = 0;
+	LastSurfaceSwimFrame = 0;
+	if (bPilot && !bAuthoredTransition && !Flight->IsUnderwater() && Alpha > 0.001f)
+	{
+		const ACharacter* Dragon = Cast<ACharacter>(Anim.GetOwningActor());
+		if (const UCharacterMovementComponent* Move = Dragon ? Dragon->GetCharacterMovement() : nullptr;
+			Move && Move->IsSwimming())
+		{
+			LastSurfaceSwimFrame = GFrameCounter;
+		}
+	}
 }
 
 void FScalebornDragonSwimAnimProxy::Update(float DeltaSeconds)
@@ -149,15 +216,22 @@ void FScalebornDragonSwimAnimProxy::Update(float DeltaSeconds)
 bool FScalebornDragonSwimAnimProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode)
 {
 	FScalebornDragonAnimProxy::Evaluate_WithRoot(Output, InRootNode);
-	if (InRootNode == GetRootNode() && !Output.ExpectsAdditivePose() && Alpha > 0.001f)
+	if (InRootNode == GetRootNode() && !Output.ExpectsAdditivePose() && (Alpha > 0.001f || LegInputs.Alpha > 0.001f))
 	{
-		ApplySwim(Output);
+		if (Alpha > 0.001f)
+		{
+			ApplySwimBody(Output);
+		}
+		if (LegInputs.Alpha > 0.001f)
+		{
+			ApplySwimLegs(Output, LegInputs);
+		}
 		Output.Pose.NormalizeRotations();
 	}
 	return true;
 }
 
-void FScalebornDragonSwimAnimProxy::ApplySwim(FPoseContext& Output) const
+void FScalebornDragonSwimAnimProxy::ApplySwimBody(FPoseContext& Output) const
 {
 	using namespace ScalebornSwim;
 	FCompactPose& Pose = Output.Pose;
@@ -232,6 +306,14 @@ void FScalebornDragonSwimAnimProxy::ApplySwim(FPoseContext& Output) const
 	// the neck takes the body's swing back out, so the head keeps looking ahead
 	Turn(Pose, Find(Pose, TEXT("DEF-neck_01")), Up, -0.55f * FrontTurn);
 	Turn(Pose, Find(Pose, TEXT("DEF-neck_02")), Up, -0.35f * FrontTurn);
+}
+
+void FScalebornDragonSwimAnimProxy::ApplySwimLegs(FPoseContext& Output, const FSwimLegInputs& Inputs) const
+{
+	using namespace ScalebornSwim;
+	FCompactPose& Pose = Output.Pose;
+	const FVector Side = FVector(1.f, 0.f, 0.f);
+	const float S = FMath::Clamp(Inputs.Speed01, 0.f, 1.f);
 
 	// --- legs: paddle slow and in turns, tucked back along the body at speed. Each segment is aimed at an angle in the
 	// body's own frame (down / forward / back), so it works whatever pose the swim clip has the body in.
@@ -255,7 +337,7 @@ void FScalebornDragonSwimAnimProxy::ApplySwim(FPoseContext& Output) const
 		const float R = FMath::DegreesToRadians(Deg);
 		return (Down * FMath::Cos(R) + Fwd * FMath::Sin(R) + Lat * Out).GetSafeNormal();
 	};
-	const float TurnShare = FMath::Clamp(FMath::Abs(TurnRate) / 120.f, 0.f, 0.8f);
+	const float TurnShare = FMath::Clamp(FMath::Abs(Inputs.TurnRate) / 120.f, 0.f, 0.8f);
 	const float TuckW = Smooth(Tuck.X, Tuck.Y, S) * (1.f - 0.75f * TurnShare);
 	struct FLeg { const TCHAR* Upper; const TCHAR* Mid; const TCHAR* End; float Phase; bool bFront; float LatSign; };
 	static const FLeg Legs[] = {
@@ -288,7 +370,7 @@ void FScalebornDragonSwimAnimProxy::ApplySwim(FPoseContext& Output) const
 		const float MidDeg = FMath::Lerp(MidP, MidT, TuckW) * SwingSign;
 		const float Out = L.LatSign * FMath::Lerp(0.22f, 0.05f, TuckW);   // paddles splay out, tucked legs hug the body
 		const FCompactPoseBoneIndex U = Find(Pose, L.Upper), M = Find(Pose, L.Mid), E = Find(Pose, L.End);
-		Aim(Pose, U, M, Dir(UpperDeg, Out), Alpha);
-		Aim(Pose, M, E, Dir(MidDeg, Out * 0.5f), Alpha);
+		Aim(Pose, U, M, Dir(UpperDeg, Out), Inputs.Alpha);
+		Aim(Pose, M, E, Dir(MidDeg, Out * 0.5f), Inputs.Alpha);
 	}
 }

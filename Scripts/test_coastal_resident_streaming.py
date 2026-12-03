@@ -241,7 +241,7 @@ def visit_resident(world, regions, player, rider, movement, region_name, previou
 
 
 def validate_isolation():
-    assert PROFILE.drive.upper() == "C:" and PROFILE.parent == Path(os.environ["TEMP"]).resolve()
+    assert PROFILE.parent == Path(os.environ["TEMP"]).resolve()
     assert re.fullmatch(r"ScalebornNortheastPierBaseline-[a-f0-9]{8}", PROFILE.name)
     assert re.fullmatch(r"[a-f0-9]{8}", RUN_ID) and SAVED == PROFILE / "Saved" and not OUTPUT.exists()
     command_line = unreal.SystemLibrary.get_command_line()

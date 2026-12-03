@@ -14,9 +14,8 @@ $verification = Join-Path $projectRoot 'Saved/PlanVerification'
 $tempRoot = (Resolve-Path -LiteralPath $env:TEMP).Path
 $exe = (Resolve-Path -LiteralPath $EditorExe).Path
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'The configured Unreal Editor executable was not found' }
-if ([System.IO.Path]::GetPathRoot($tempRoot) -ne 'C:\') { throw 'Expected a C: fixture TEMP path' }
 if ($Mode -eq 'Read') {
-    if (!$FixtureRoot) { throw 'Read requires the isolated C: root from its passing Write' }
+    if (!$FixtureRoot) { throw 'Read requires the isolated fixture root from its passing Write' }
     $ownedRoot = (Resolve-Path -LiteralPath $FixtureRoot).Path
     if ((Get-Item -LiteralPath $ownedRoot).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
         throw 'Refusing a linked fixture directory'

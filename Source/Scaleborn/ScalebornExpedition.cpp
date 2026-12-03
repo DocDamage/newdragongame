@@ -538,6 +538,11 @@ AScalebornExpeditionSite::AScalebornExpeditionSite()
 	PrimaryActorTick.TickInterval = .25f;
 }
 
+ACharacter* AScalebornExpeditionSite::GetResidentActor() const
+{
+	return LocalResident.Get();
+}
+
 void AScalebornExpeditionSite::SetResidentActor(ACharacter& Resident)
 {
 	LocalResident = &Resident;
@@ -1146,7 +1151,7 @@ bool AScalebornExpeditionSite::Use(ACharacter& Rider)
 	{
 		const auto* Village = FindVillage(SiteId);
 		if (!Village) return false;
-		auto* Resident = Cast<AScalebornPopulationCharacter>(LocalResident.Get());
+		auto* Resident = Cast<AScalebornPopulationCharacter>(GetResidentActor());
 		if (Resident) Resident->Talk(Rider);
 		Discover(*Player);
 		Player->SetExpeditionSteps(SiteId, State | Started);

@@ -4,6 +4,8 @@
 #include "UObject/SoftObjectPath.h"
 
 class ACharacter;
+class UAnimMontage;
+class UAnimSequence;
 class UPrimitiveComponent;
 class USkeletalMeshComponent;
 struct FScalebornGroundClip;
@@ -22,7 +24,8 @@ struct FScalebornGroundFootLock
 	void RetainFor(const FScalebornGroundClip& From, const FScalebornGroundClip& To, double Until);
 	bool IsRetainedFor(const FSoftObjectPath& Sequence, double Now) const;
 	void Apply(ACharacter& Character, USkeletalMeshComponent& Mesh, const FScalebornGroundClip& Clip,
-		float MontagePosition, float MontageRate, TConstArrayView<FScalebornGroundLeg> Legs, bool bDragon,
+		const UAnimMontage& Montage, const UAnimSequence& SequenceAsset, float MontagePosition, float MontageRate,
+		TConstArrayView<FScalebornGroundLeg> Legs, bool bDragon,
 		float MontageWeight = 1.f, FName EarlySupportFoot = NAME_None);
 	static bool IsEnabled(bool bDragon);
 	static bool IsStalkEntryEnabled();

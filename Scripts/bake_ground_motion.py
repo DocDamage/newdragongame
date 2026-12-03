@@ -55,6 +55,10 @@ def entries():
     allowed = {
         "Fab/Paragon/SprintLoop": ("RiderSprint", 0),
         "Fab/Paragon/JogBack": ("RiderReverse", 4),
+        "Fab/Paragon/SneakForward": ("ParagonSneak", 0),
+        "Fab/Paragon/SneakBack": ("ParagonSneak", 4),
+        "Fab/Paragon/SneakLeft": ("ParagonSneak", 6),
+        "Fab/Paragon/SneakRight": ("ParagonSneak", 2),
         "Locomotion/RunLikeHell": ("RiderFastSprint", 0),
     }
     directions = ("Forward", "ForwardRight", "Right", "BackRight", "Back", "BackLeft", "Left", "ForwardLeft")

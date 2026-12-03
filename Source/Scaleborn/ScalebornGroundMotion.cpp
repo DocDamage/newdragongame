@@ -9,9 +9,14 @@
 #include "Animation/BlendSpace.h"
 #include "Animation/Skeleton.h"
 #include "AnimNodes/AnimNode_BlendSpacePlayer.h"
+#include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/IConsoleManager.h"
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#endif
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #endif
@@ -74,17 +79,25 @@ const FScalebornGroundClip* UScalebornGroundMotion::FindClip(const UAnimSequence
 {
 	LoadLibrary();
 	const FSoftObjectPath Path(&Sequence);
-	const int32* Index = ClipIndices.Find(Path);
-	if (!Index)
+	const FScalebornGroundClip* Found = nullptr;
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	Found = BladePreviewAliases.Find(Path);
+#endif
+	if (!Found)
 	{
-		if (!MissingClips.Contains(Path))
+		const int32* Index = ClipIndices.Find(Path);
+		if (!Index)
 		{
-			MissingClips.Add(Path);
-			UE_LOG(LogTemp, Verbose, TEXT("No ground motion metadata for %s. Using original playback."), *Path.ToString());
+			if (!MissingClips.Contains(Path))
+			{
+				MissingClips.Add(Path);
+				UE_LOG(LogTemp, Verbose, TEXT("No ground motion metadata for %s. Using original playback."), *Path.ToString());
+			}
+			return nullptr;
 		}
-		return nullptr;
+		Found = &Library->Clips[*Index];
 	}
-	const FScalebornGroundClip& Clip = Library->Clips[*Index];
+	const FScalebornGroundClip& Clip = *Found;
 	if (FSoftObjectPath(Sequence.GetSkeleton()) != Clip.Skeleton || Clip.Fingerprint.IsEmpty()
 		|| !FMath::IsNearlyEqual(Sequence.GetPlayLength(), Clip.Duration, 0.002f)
 		|| !FMath::IsFinite(Clip.AuthoredSpeed) || Clip.AuthoredSpeed < 10.f || Clip.Confidence < 0.50f
@@ -92,6 +105,69 @@ const FScalebornGroundClip* UScalebornGroundMotion::FindClip(const UAnimSequence
 		return nullptr;
 	return &Clip;
 }
+
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+bool UScalebornGroundMotion::RegisterBladePreviewAliases(TConstArrayView<UAnimSequence*> Originals,
+	TConstArrayView<UAnimSequence*> Previews, const FString& PreviewRoot)
+{
+	FString Slot, MetadataOptIn;
+	if (!IsInGameThread() || !GetWorld() || GetWorld()->WorldType != EWorldType::PIE || !GetWorld()->HasBegunPlay()
+		|| !FParse::Param(FCommandLine::Get(), TEXT("nop4"))
+		|| !FParse::Value(FCommandLine::Get(), TEXT("ScalebornFixtureSlot="), Slot)
+		|| !FParse::Value(FCommandLine::Get(), TEXT("ScalebornBladePreviewMetadata="), MetadataOptIn)
+		|| Slot != MetadataOptIn || !Slot.StartsWith(TEXT("PlanPilot_")) || Slot.Len() != 18
+		|| PreviewRoot != FString::Printf(TEXT("/Game/Scaleborn/Verification/BladeFootPreview_%s"), *Slot.Right(8))
+		|| Originals.Num() != 2 || Previews.Num() != 2 || !BladePreviewAliases.IsEmpty()) return false;
+	for (const TCHAR Character : Slot.Right(8))
+		if (!FChar::IsDigit(Character) && (Character < TEXT('a') || Character > TEXT('f'))) return false;
+	static const TCHAR* const Names[] = { TEXT("WalkF"), TEXT("WalkB") };
+	static const TCHAR* const ExpectedFingerprints[] = {
+		TEXT("60e7abe9378e39ad378216ef84962d5ccc9f54d5ce38de3bb8e077f6218d10ba"),
+		TEXT("e08df44fc23c75a01a42fa9e5f41f214b48a8b0eaffa9d3ea0c78651d98ddef9") };
+	LoadLibrary();
+	TArray<FScalebornGroundClip, TInlineAllocator<2>> Verified;
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		UAnimSequence* Original = Originals[Index];
+		UAnimSequence* Preview = Previews[Index];
+		const FString OriginalPath = FString::Printf(TEXT("/Game/Scaleborn/Rider/Retargeted/Sword/%s.%s"), Names[Index], Names[Index]);
+		const FString PreviewPath = FString::Printf(TEXT("%s/%s.%s"), *PreviewRoot, Names[Index], Names[Index]);
+		const float ExpectedRate = Index == 0 ? 1.f : -1.f;
+		if (!Original || !Preview || Original == Preview || Original->GetPathName() != OriginalPath
+			|| Preview->GetPathName() != PreviewPath || !FMath::IsNearlyEqual(Original->RateScale, ExpectedRate, .001f)
+			|| !FMath::IsNearlyEqual(Preview->RateScale, ExpectedRate, .001f)
+			|| Preview->GetSkeleton() != Original->GetSkeleton() || Preview->HasRootMotion() != Original->HasRootMotion()
+			|| !FMath::IsNearlyEqual(Preview->GetPlayLength(), Original->GetPlayLength(), .002f)
+			|| ClipIndices.Contains(FSoftObjectPath(Preview))) return false;
+		const FScalebornGroundClip* OriginalClip = FindClip(*Original);
+		if (!OriginalClip || !OriginalClip->Fingerprint.Equals(ExpectedFingerprints[Index], ESearchCase::IgnoreCase)
+			|| !FMath::IsFinite(OriginalClip->Confidence) || OriginalClip->Confidence < .5f
+			|| OriginalClip->Contacts.Num() != 2) return false;
+		for (const FName Bone : { FName(TEXT("foot_l")), FName(TEXT("foot_r")) })
+		{
+			const FScalebornFootContactTrack* Track = OriginalClip->Contacts.FindByPredicate(
+				[Bone](const FScalebornFootContactTrack& Value) { return Value.Bone == Bone; });
+			if (!Track || Track->Samples.Num() < 2 || Track->PlantTimes.IsEmpty() || Track->PlantMarker.IsNone()
+				|| !Algo::AllOf(Track->Samples, [](float Value) { return FMath::IsFinite(Value) && Value >= 0.f && Value <= 1.f; })
+				|| !Algo::AllOf(Track->PlantTimes, [OriginalClip](float Value) { return FMath::IsFinite(Value) && Value >= 0.f && Value < OriginalClip->Duration; })) return false;
+		}
+		FScalebornGroundClip Copy = *OriginalClip;
+		Copy.Sequence = Preview; // Metadata is copied in memory; DA_GroundMotion is never edited.
+		Verified.Add(MoveTemp(Copy));
+	}
+	for (int32 Index = 0; Index < 2; ++Index) BladePreviewAliases.Add(FSoftObjectPath(Previews[Index]), MoveTemp(Verified[Index]));
+	if (BladePreviewAliases.Num() == 2) return true;
+	BladePreviewAliases.Reset();
+	return false;
+}
+
+bool UScalebornGroundMotion::ClearBladePreviewAliases()
+{
+	if (!IsInGameThread()) return false;
+	BladePreviewAliases.Reset();
+	return BladePreviewAliases.IsEmpty();
+}
+#endif
 
 bool UScalebornGroundMotion::IsRiderCorrectionEnabled() { return RiderCorrection.GetValueOnGameThread(); }
 bool UScalebornGroundMotion::IsDragonCorrectionEnabled() { return DragonCorrection.GetValueOnGameThread(); }

@@ -21,6 +21,12 @@
 #include "ScalebornRiderAnimationComponent.h"
 #include "UObject/Class.h"
 #include "CoreGlobals.h"
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#include "HAL/PlatformProcess.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogScalebornShoreMotion, Log, All);
 
@@ -141,6 +147,135 @@ namespace
 		Path = {Start, Raised, Target, Bank.GetComponent()};
 		return true;
 	}
+
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+// Read-only replay witness. Extra collision queries, no movement, animation or asset writes.
+static bool ShoreQueryWitnessAllowed(const ACharacter& Dragon)
+{
+    const UWorld* World=Dragon.GetWorld();
+    if (!IsInGameThread() || !World || World->WorldType!=EWorldType::PIE || !World->HasBegunPlay()
+        || World->GetNumPlayerControllers()!=1 || !FParse::Param(FCommandLine::Get(),TEXT("nop4"))) return false;
+    FString Slot,OptIn,Cadence,Profile;
+    if (!FParse::Value(FCommandLine::Get(),TEXT("ScalebornFixtureSlot="),Slot)
+        || !FParse::Value(FCommandLine::Get(),TEXT("ScalebornShoreQueryWitness="),OptIn)
+        || !FParse::Value(FCommandLine::Get(),TEXT("ScalebornShore60AfterMount="),Cadence)
+        || Slot!=OptIn || Slot!=Cadence || !Slot.StartsWith(TEXT("MasterRepairs_")) || Slot.Len()!=22
+        || !FParse::Value(FCommandLine::Get(),TEXT("UserDir="),Profile) || FPaths::IsRelative(Profile)) return false;
+    for (TCHAR Digit : Slot.Right(8)) if (!FChar::IsDigit(Digit) && (Digit<TEXT('a') || Digit>TEXT('f'))) return false;
+    FString Root=FPaths::Combine(FPlatformProcess::UserTempDir(),TEXT("ScalebornShoreProfiles"));
+    FString Effective=FPaths::ProjectUserDir(),Saved=FPaths::ProjectSavedDir();
+    FPaths::NormalizeDirectoryName(Profile);FPaths::NormalizeDirectoryName(Root);
+    FPaths::NormalizeDirectoryName(Effective);FPaths::NormalizeDirectoryName(Saved);
+    if (!FPaths::CollapseRelativeDirectories(Profile) || !FPaths::IsSamePath(Profile,Effective)
+        || !FPaths::IsSamePath(FPaths::GetPath(Profile),Root)
+        || !FPaths::IsSamePath(FPaths::Combine(Profile,TEXT("Saved")),Saved)
+        || !FPaths::GetCleanFilename(Profile).StartsWith(TEXT("ScalebornShoreMatrix-beach-headless-1-"))) return false;
+    const APlayerController* PC=World->GetFirstPlayerController();
+    return PC && PC->IsLocalController() && PC->GetPawn()==&Dragon;
+}
+
+static void ObserveShoreApproachReadOnly(ACharacter& Dragon, const UCharacterMovementComponent& Move, double WaterZ, double WadeDepth)
+{
+    // Caller already checked the exact opt-in, world, profile and possessed rider.
+    const UCapsuleComponent* Capsule=Dragon.GetCapsuleComponent();
+    if (!Capsule || Move.UpdatedComponent!=Capsule || !Move.GetGravityDirection().Equals(FVector::DownVector)) return;
+    const FVector Pending=Dragon.GetPendingMovementInputVector();
+    const FVector Direction=(Pending.IsNearlyZero()?Move.GetLastInputVector():Pending).GetSafeNormal2D();
+    const FVector Start=Capsule->GetComponentLocation();
+    if (Direction.IsNearlyZero()) return;
+    const double Radius=Capsule->GetScaledCapsuleRadius(),Half=Capsule->GetScaledCapsuleHalfHeight();
+    const double MaxBankHeight=FMath::Min(WadeDepth*.5,40.);
+    const FQuat Rotation=Capsule->GetComponentQuat();
+    const FCollisionShape Shape=Capsule->GetCollisionShape();
+    const ECollisionChannel Channel=Capsule->GetCollisionObjectType();
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(ShoreApproachWitness),false,&Dragon);
+    FCollisionResponseParams Response;Capsule->InitSweepCollisionParams(Query,Response);
+    TArray<AActor*> Attached;Dragon.GetAttachedActors(Attached);Query.AddIgnoredActors(Attached);
+    UWorld& World=*Dragon.GetWorld();
+    const double ExactDistance=FMath::Min(2.5*Radius,225.);
+    FHitResult Lip,ExtendedLip,Bank;
+    const bool bLip=World.SweepSingleByChannel(Lip,Start,Start+Direction*ExactDistance,Rotation,Channel,Shape,Query,Response);
+    // This additional diagnostic horizon has no authority over movement or input.
+    const bool bExtended=World.SweepSingleByChannel(ExtendedLip,Start,Start+Direction*300.,Rotation,Channel,Shape,Query,Response);
+    const FVector Landing=Start+Direction*ExactDistance;
+    const bool bBank=World.LineTraceSingleByChannel(Bank,FVector(Landing.X,Landing.Y,WaterZ+MaxBankHeight+Half),
+        FVector(Landing.X,Landing.Y,WaterZ-2.),Channel,Query,Response);
+    const bool bDepth=Start.Z>=WaterZ-WadeDepth && Start.Z<=WaterZ;
+    static const FName ReferenceTerrainTag(TEXT("ScalebornReferenceTerrain"));
+    const bool bLipReference=bLip && Lip.GetActor() && Lip.GetActor()->ActorHasTag(ReferenceTerrainTag);
+    const bool bSame=bLip&&bBank&&Lip.GetComponent()==Bank.GetComponent();
+    const bool bWalkable=bBank&&Move.IsWalkable(Bank);
+    const bool bBankInRange=bBank && Bank.ImpactPoint.Z<=WaterZ+MaxBankHeight && Bank.ImpactPoint.Z>=WaterZ;
+    const double Lift=bBank?Bank.ImpactPoint.Z+Half+2.15-Start.Z:0.;
+    const bool bLiftLegal=bBank&&Lift>0.&&Lift<=Half+WadeDepth+MaxBankHeight+2.15;
+    int32 RiseBlocked=-1,AdvanceBlocked=-1,TargetBlocked=-1;
+    if (bDepth&&bLipReference&&bSame&&bWalkable&&bBankInRange&&bLiftLegal)
+    {
+        const FVector Raised=Start+FVector::UpVector*Lift,Target=Raised+Direction*ExactDistance;
+        RiseBlocked=World.SweepTestByChannel(Start,Raised,Rotation,Channel,Shape,Query,Response)?1:0;
+        if (RiseBlocked==0)
+        {
+            AdvanceBlocked=World.SweepTestByChannel(Raised,Target,Rotation,Channel,Shape,Query,Response)?1:0;
+            if (AdvanceBlocked==0)
+                TargetBlocked=World.OverlapBlockingTestByChannel(Target,Rotation,Channel,Shape,Query,Response)?1:0;
+        }
+    }
+    // Mirrors FindShallowShorePath from these extra queries; it is not a committed movement result.
+    const bool bMirrored225=bDepth&&bLipReference&&bSame&&bWalkable&&bBankInRange&&bLiftLegal
+        && RiseBlocked==0&&AdvanceBlocked==0&&TargetBlocked==0;
+    // 480 is an experimental read-only horizon, not a movement setting. A second
+    // sweep is offset 20 cm toward the recorded limb-facing side; it is perception only.
+    constexpr double ExperimentalReach = 480.0;
+    constexpr double LimbFacingOffset = -20.0;
+    const FVector Side(-Direction.Y, Direction.X, 0.0);
+    const FVector OffsetStart = Start + Side * LimbFacingOffset;
+    FHitResult LongLip, OffsetLip, LongBank;
+    const bool bLongLip = World.SweepSingleByChannel(LongLip, Start, Start + Direction * ExperimentalReach,
+        Rotation, Channel, Shape, Query, Response);
+    const bool bOffsetLip = World.SweepSingleByChannel(OffsetLip, OffsetStart, OffsetStart + Direction * ExperimentalReach,
+        Rotation, Channel, Shape, Query, Response);
+    const FVector LongLanding = Start + Direction * ExperimentalReach;
+    const bool bLongBank = World.LineTraceSingleByChannel(LongBank,
+        FVector(LongLanding.X, LongLanding.Y, WaterZ + MaxBankHeight + Half),
+        FVector(LongLanding.X, LongLanding.Y, WaterZ - 2.0), Channel, Query, Response);
+    const bool bLongReference = bLongLip && LongLip.GetActor() && LongLip.GetActor()->ActorHasTag(ReferenceTerrainTag);
+    const bool bLongSame = bLongLip && bLongBank && LongLip.GetComponent() == LongBank.GetComponent();
+    const bool bLongStatic = bLongBank && LongBank.GetComponent() && LongBank.GetComponent()->IsRegistered()
+        && LongBank.GetComponent()->Mobility == EComponentMobility::Static;
+    const bool bLongWalkable = bLongBank && Move.IsWalkable(LongBank);
+    const bool bLongHeight = bLongBank && LongBank.ImpactPoint.Z >= WaterZ && LongBank.ImpactPoint.Z <= WaterZ + MaxBankHeight;
+    const double LongLift = bLongBank ? LongBank.ImpactPoint.Z + Half + 2.15 - Start.Z : 0.0;
+    const bool bLongLiftLegal = bLongBank && LongLift > 0.0 && LongLift <= Half + WadeDepth + MaxBankHeight + 2.15;
+    int32 LongRiseBlocked = -1, LongAdvanceBlocked = -1, LongTargetBlocked = -1;
+    if (bDepth && bLongReference && bLongSame && bLongStatic && bLongWalkable && bLongHeight && bLongLiftLegal
+        && !LongLip.bStartPenetrating && !LongBank.bStartPenetrating)
+    {
+        const FVector Raised = Start + FVector::UpVector * LongLift;
+        const FVector Target = Raised + Direction * ExperimentalReach;
+        LongRiseBlocked = World.SweepTestByChannel(Start, Raised, Rotation, Channel, Shape, Query, Response) ? 1 : 0;
+        if (LongRiseBlocked == 0)
+        {
+            LongAdvanceBlocked = World.SweepTestByChannel(Raised, Target, Rotation, Channel, Shape, Query, Response) ? 1 : 0;
+            if (LongAdvanceBlocked == 0)
+                LongTargetBlocked = World.OverlapBlockingTestByChannel(Target, Rotation, Channel, Shape, Query, Response) ? 1 : 0;
+        }
+    }
+    const bool bProspectiveClear = LongRiseBlocked == 0 && LongAdvanceBlocked == 0 && LongTargetBlocked == 0;
+    UE_LOG(LogScalebornShoreMotion, Display, TEXT("SHORE_EARLY480 frame=%llu center_lip=%s center_block=%d center_initial=%d center_time=%.6f offset_cm=%.2f offset_lip=%s offset_block=%d offset_initial=%d offset_time=%.6f landing=%s landing_block=%d landing_initial=%d landing_point=%s landing_normal=%s reference=%d same=%d static=%d walkable=%d height=%d lift=%.4f legal=%d rise_block=%d advance_block=%d target_block=%d prospective_clear=%d"),
+        static_cast<unsigned long long>(GFrameCounter), *GetPathNameSafe(LongLip.GetComponent()), bLongLip, LongLip.bStartPenetrating, LongLip.Time,
+        LimbFacingOffset, *GetPathNameSafe(OffsetLip.GetComponent()), bOffsetLip, OffsetLip.bStartPenetrating, OffsetLip.Time,
+        *GetPathNameSafe(LongBank.GetComponent()), bLongBank, LongBank.bStartPenetrating, *LongBank.ImpactPoint.ToCompactString(), *LongBank.ImpactNormal.ToCompactString(),
+        bLongReference, bLongSame, bLongStatic, bLongWalkable, bLongHeight, LongLift, bLongLiftLegal, LongRiseBlocked, LongAdvanceBlocked, LongTargetBlocked, bProspectiveClear);
+    UE_LOG(LogScalebornShoreMotion,Display,TEXT("SHORE_QUERY_V2 frame=%llu center=%s direction=%s water_z=%.5f wade_depth=%.5f radius=%.4f half=%.4f depth_ok=%d exact_distance=%.4f lip=%s lip_block=%d lip_initial=%d lip_reference=%d lip_point=%s extended_distance=300 extended_lip=%s extended_block=%d extended_initial=%d bank=%s bank_block=%d bank_initial=%d bank_point=%s bank_normal=%s same=%d walkable=%d bank_in_range=%d lift=%.4f legal=%d rise_block=%d advance_block=%d target_block=%d mirror_225=%d"),
+        static_cast<unsigned long long>(GFrameCounter),*Start.ToCompactString(),*Direction.ToCompactString(),WaterZ,WadeDepth,Radius,Half,bDepth,ExactDistance,
+        *GetPathNameSafe(Lip.GetComponent()),bLip,Lip.bStartPenetrating,bLipReference,*Lip.ImpactPoint.ToCompactString(),
+        *GetPathNameSafe(ExtendedLip.GetComponent()),bExtended,ExtendedLip.bStartPenetrating,*GetPathNameSafe(Bank.GetComponent()),bBank,Bank.bStartPenetrating,
+        *Bank.ImpactPoint.ToCompactString(),*Bank.ImpactNormal.ToCompactString(),bSame,bWalkable,bBankInRange,Lift,bLiftLegal,
+        RiseBlocked,AdvanceBlocked,TargetBlocked,bMirrored225);
+}
+#endif
+
+
 
 	bool TryClearShallowShore(ACharacter& Dragon, UCharacterMovementComponent& Move, double WaterZ, double WadeDepth)
 	{
@@ -272,6 +407,7 @@ bool UScalebornFlightAnimComponent::BeginIncrementalShore(ACharacter& Dragon, UC
 	Shore.SourceWater = Volume;
 	Shore.BankTransform = Bank->GetComponentTransform();
 	Shore.LastCenter = Path.Start;
+	Shore.StartZ = Path.Start.Z;
 	Shore.Raised = Path.Raised;
 	Shore.Target = Path.Target;
 	Shore.CapsuleRadius = Capsule->GetScaledCapsuleRadius();
@@ -288,6 +424,22 @@ bool UScalebornFlightAnimComponent::BeginIncrementalShore(ACharacter& Dragon, UC
 		TEXT("Incremental begin gen=%u start=%s raised=%s target=%s bank=%s"),
 		Generation, *Path.Start.ToCompactString(), *Path.Raised.ToCompactString(), *Path.Target.ToCompactString(), *Bank->GetPathName());
 	return true;
+}
+
+uint32 UScalebornFlightAnimComponent::GetIncrementalShoreRiseProgress(float& OutProgress) const
+{
+	const FIncrementalShore& Shore = IncrementalShore;
+	const UCharacterMovementComponent* Move = Shore.Movement.Get();
+	if (Shore.Generation == 0 || Shore.bRaised || !Move || !OwnsShoreMovement(*Move)
+		|| !CVarDragonShoreClearance.GetValueOnGameThread() || !CVarDragonShoreIncremental.GetValueOnGameThread())
+	{
+		return 0;
+	}
+
+	const double Rise = Shore.Raised.Z - Shore.StartZ;
+	if (Rise <= UE_SMALL_NUMBER) return 0;
+	OutProgress = static_cast<float>(FMath::Clamp((Shore.LastCenter.Z - Shore.StartZ) / Rise, 0.0, 1.0));
+	return Shore.Generation;
 }
 
 void UScalebornFlightAnimComponent::UpdateIncrementalWadeLead(ACharacter& Dragon, bool bFinal)
@@ -485,6 +637,18 @@ UScalebornFlightAnimComponent::EShoreAdvance UScalebornFlightAnimComponent::Adva
 bool UScalebornFlightAnimComponent::TickShoreTransition(UCharacterMovementComponent& Move, float DeltaTime)
 {
 	ACharacter* Dragon = CastChecked<ACharacter>(GetOwner());
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+    // Additional read-only observations; no ownership, animation or movement changes.
+    if (!IncrementalShore.Generation && Move.IsSwimming() && Phase == EPhase::None && !bSubmerged && !bDiving
+        && !ActionOwnsSlot() && !IsDiveInputHeld() && ShoreQueryWitnessAllowed(*Dragon))
+    {
+        float WitnessWaterZ = 0.f;
+        const bool bWitnessWater = WaterSurfaceBelow(Dragon->GetActorLocation(), WitnessWaterZ);
+        UE_LOG(LogScalebornShoreMotion, Display, TEXT("SHORE_QUERY_CONTEXT frame=%llu water=%d retry_ready=%d water_z=%.5f"),
+            static_cast<unsigned long long>(GFrameCounter), bWitnessWater, GetWorld()->GetTimeSeconds() >= ShoreRetryAt, WitnessWaterZ);
+        if (bWitnessWater) ObserveShoreApproachReadOnly(*Dragon, Move, WitnessWaterZ, WadeDepth);
+    }
+#endif
 	bool bClearedShore = false;
 	const bool bHadIncremental = IncrementalShore.Generation != 0;
 	if (bHadIncremental)

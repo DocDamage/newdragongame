@@ -15,7 +15,7 @@ class UScalebornReferenceCoast : public UWorldSubsystem
 public:
 	bool Install();
 	virtual void Deinitialize() override;
-	void DisableReplacedSurfaceCollision(ULevel& Level) const;
+	void DisableReplacedSurfaceCollision(ULevel& Level, FName Region) const;
 	void PrepareLevel(ULevel& Level, FName Region);
 	bool IsInstalled() const { return !Terrain.IsEmpty(); }
 	bool HasVolcanicGravel() const;

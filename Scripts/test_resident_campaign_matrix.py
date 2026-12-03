@@ -303,7 +303,7 @@ def read(world, player):
 
 
 def run():
-    assert SCOPE.drive.upper() == "C:" and SCOPE.parent == Path(os.environ["TEMP"]).resolve()
+    assert SCOPE.parent == Path(os.environ["TEMP"]).resolve()
     assert re.fullmatch(r"ScalebornResidentMatrix-[a-f0-9]{8}", SCOPE.name) and SAVED == SCOPE / "Saved"
     assert PHASE in ("Write", "Read") and f"-ScalebornFixtureSlot={SUFFIX}" in unreal.SystemLibrary.get_command_line()
     assert EXPECTED.is_file() == (PHASE == "Read")

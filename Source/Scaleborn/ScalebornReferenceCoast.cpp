@@ -59,6 +59,20 @@ namespace
 			|| Kind.Contains(TEXT("RocksSpawner")) || (bCastle && Kind == TEXT("WaterBodyOcean"));
 	}
 
+	const UStaticMeshComponent* FindReplacedVillageMountain(const AActor& Actor)
+	{
+		const FName Name = Actor.GetFName();
+		const bool bFirstMountain = Name == TEXT("StaticMeshActor_77");
+		if (!bFirstMountain && Name != TEXT("StaticMeshActor_138")) return nullptr;
+		const AStaticMeshActor* Static = Cast<AStaticMeshActor>(&Actor);
+		const UStaticMeshComponent* Component = Static ? Static->GetStaticMeshComponent() : nullptr;
+		const UStaticMesh* Mesh = Component ? Component->GetStaticMesh() : nullptr;
+		const TCHAR* Expected = bFirstMountain
+			? TEXT("/Game/NativeAmericanVillage/StaticMesh/Rock_Kit/Large/SM_Mountain_01.SM_Mountain_01")
+			: TEXT("/Game/NativeAmericanVillage/StaticMesh/Rock_Kit/Large/SM_Mountain_02.SM_Mountain_02");
+		return Mesh && Mesh->GetPathName() == Expected ? Component : nullptr;
+	}
+
 	bool SuppressLegacySurface(AActor& Actor, bool bCastle)
 	{
 		if (!IsLegacySurface(Actor, bCastle)) return false;
@@ -344,12 +358,23 @@ FVector UScalebornReferenceCoast::GroundSite(UWorld& World, FName Region, FVecto
 	return Coast && Coast->FindLand(Region, At, Footprint, Ground) ? Ground : At;
 }
 
-void UScalebornReferenceCoast::DisableReplacedSurfaceCollision(ULevel& Level) const
+void UScalebornReferenceCoast::DisableReplacedSurfaceCollision(ULevel& Level, FName Region) const
 {
 	if (!IsInstalled()) return;
 	// Prevent the old terrain and foliage from registering overlapping collision during streaming.
+	const bool bVillage = Region == TEXT("NativeAmericanVillage");
 	for (AActor* Actor : Level.Actors)
-		if (IsValid(Actor) && IsLegacySurface(*Actor, false)) Suppress(*Actor);
+	{
+		if (!IsValid(Actor)) continue;
+		// These two village mountains extend into Pirate Beach before the visible-level pass.
+		const UStaticMeshComponent* Mountain = bVillage ? FindReplacedVillageMountain(*Actor) : nullptr;
+		if (Mountain)
+		{
+			UE_LOG(LogTemp, Display, TEXT("Suppressing replaced village mountain %s (component registered: %d)"),
+				*Actor->GetPathName(), Mountain->IsRegistered());
+		}
+		if (Mountain || IsLegacySurface(*Actor, false)) Suppress(*Actor);
+	}
 }
 
 void UScalebornReferenceCoast::PrepareLevel(ULevel& Level, FName Region)

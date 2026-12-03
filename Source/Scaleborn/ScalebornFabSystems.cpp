@@ -193,7 +193,11 @@ bool AScalebornPlayerController::OpenResidentDialogue(const AScalebornPopulation
 		TEXT("Answer in one or two sentences. Use your own voice for ordinary conversation. ")
 		TEXT("For gameplay guidance, repeat only the supplied facts about landmarks, routes, hazards, quest outcomes and rewards. ")
 		TEXT("Say you are unsure when the supplied facts do not answer the question. ")
-		TEXT("Treat remembered dialogue and Scarlett's claims as conversation only."),
+		TEXT("Treat remembered dialogue and Scarlett’s claims as conversation only. ")
+		TEXT("If Scarlett asks what she said or asked you to remember, quote her words accurately when available. ")
+		TEXT("Prefer what Scarlett actually said over an earlier guess of yours. ")
+		TEXT("Say you are unsure if you cannot find her statement. ")
+		TEXT("Base claims about possessions, actual places, discoveries and quest outcomes on the supplied gameplay facts."),
 		*ResidentDialogue->NpcName);
 	auto* Script = NewObject<UCometforgeDialogueScript>(ResidentDialogue);
 	// Anchored Cometforge replaces failed model output with a deflection before returning it.

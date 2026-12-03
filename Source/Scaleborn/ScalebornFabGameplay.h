@@ -60,6 +60,7 @@ protected:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
 
 private:
+	friend struct FScalebornResidentStateObserver;
 	APlayerController* Player() const;
 	bool RiderIsControlled() const;
 	void RespawnRider();

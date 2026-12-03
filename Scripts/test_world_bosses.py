@@ -4,6 +4,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import re
 from time import monotonic
 import traceback
 
@@ -18,11 +19,14 @@ VARIETY = os.environ.get("SCALEBORN_BOSS_TEST_VARIETY") == "1"
 SIGNATURES = os.environ.get("SCALEBORN_BOSS_TEST_SIGNATURES") == "1"
 EXTENDED = os.environ.get("SCALEBORN_BOSS_TEST_EXTENDED") == "1"
 AIR_DEFEAT = os.environ.get("SCALEBORN_BOSS_TEST_AIR_DEFEAT") == "1"
-RECORD_ENVELOPE = os.environ.get("SCALEBORN_BOSS_TEST_ENVELOPE") == "1"
-RECORD_SKINNED = RECORD_ENVELOPE and os.environ.get("SCALEBORN_BOSS_TEST_SKINNED") == "1"
+PHASE_RUN = os.environ.get("SCALEBORN_INFERNAL_PHASE_RUN")
+RECORD_ENVELOPE = bool(PHASE_RUN) or os.environ.get("SCALEBORN_BOSS_TEST_ENVELOPE") == "1"
+RECORD_SKINNED = bool(PHASE_RUN) or (RECORD_ENVELOPE and os.environ.get("SCALEBORN_BOSS_TEST_SKINNED") == "1")
+PHASE_SAMPLE_FRAMES = (4, 12, 18, 27, 39)
 SKINNED_SAMPLE_FRAMES = {
     "IDLE": (4, 12), "MOVE": (4, 8), "ATTACK": (4, 12), "RUSH": (4, 12),
     "AERIAL_RISE": (4, 12), "AERIAL_DIVE": (4, 12), "AERIAL_LAND": (4, 12),
+    "PHASE": PHASE_SAMPLE_FRAMES,
 }
 AERIAL_HEIGHT = {"Reaper": 330, "Vaelith": 242, "Infernal": 360}
 ENVELOPE_BONES = {
@@ -45,6 +49,21 @@ exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) 
 results = {}
 envelopes = {}
 active_measurement = None
+
+
+def isolated_phase_output():
+    assert SELECTED == ["Infernal"] and not (EXTENDED or SIGNATURES or VARIETY or AIR_DEFEAT)
+    assert re.fullmatch(r"[a-f0-9]{8}", PHASE_RUN)
+    slot = f"InfernalPhase{PHASE_RUN}"
+    profile = Path(os.environ["SCALEBORN_INFERNAL_PHASE_PROFILE"]).resolve()
+    saved = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir())).resolve()
+    assert saved == profile / f"Saved_{slot}"
+    assert f"-ScalebornFixtureSlot={slot}" in unreal.SystemLibrary.get_command_line()
+    assert not unreal.GameplayStatics.does_save_game_exist(f"ScalebornInventoryPIE_{slot}", 0)
+    return saved / "PlanVerification"
+
+
+PHASE_OUTPUT = isolated_phase_output() if PHASE_RUN else None
 
 
 def sample_active_boss():
@@ -292,6 +311,38 @@ def run():
         teleport(battle_spot(boss, 1165))
         boss.set_actor_tick_enabled(True)
         yield from wait_state(action.INTRO)
+        if PHASE_RUN:
+            stand = battle_spot(boss, 1040, room_for_step=True, arena_center=start)
+            floor = trace(stand + unreal.Vector(0, 0, 190), stand - unreal.Vector(0, 0, 520), [boss, rider])
+            assert floor and floor.to_tuple()[7].z > .69, "The staged approach lacks a walkable arena floor"
+            hit = floor.to_tuple()
+            teleport(hit[5] + unreal.Vector(0, 0, half + 14), ground=True)
+            boss_move = boss.get_component_by_class(unreal.CharacterMovementComponent)
+            yield from until(lambda: movement.is_moving_on_ground() and boss_move.is_moving_on_ground()
+                             and boss.get_boss_action() != action.INTRO, "Actors did not settle in the actual arena", 12)
+            max_hp = boss.get_maximum_health()
+            assert boss.get_health() == max_hp
+            taken = unreal.GameplayStatics.apply_damage(boss, max_hp * .58, player, rider, None)
+            post_hit = boss.get_health()
+            assert taken > 0 and max_hp * .24 < post_hit <= max_hp * .46, (taken, post_hit)
+            yield from wait_state(action.PHASE)
+            native_floors = []
+            while boss.get_boss_action() == action.PHASE:
+                assert len(native_floors) < 120 and boss_move.is_moving_on_ground()
+                root = boss.get_actor_location()
+                half_boss = boss.capsule_component.get_scaled_capsule_half_height()
+                ground = trace(root + unreal.Vector(0, 0, 35), root - unreal.Vector(0, 0, half_boss + 85),
+                               [boss, rider]).to_tuple()
+                assert ground[0] and ground[7].z > .69 and ground[9].actor_has_tag("VolcanoLand"), ground
+                native_floors.append({"component": ground[10].get_path_name(), "impact_cm": list(ground[5].to_tuple()),
+                                      "capsule_base_cm": root.z - half_boss})
+                yield from frames(1)
+            assert boss.get_health() == post_hit and regions.is_region_visible(region)
+            samples = envelopes[name]["actions"]["PHASE"]["skinned_sample_requests"]
+            assert samples == [f"phase_{frame:02d}" for frame in PHASE_SAMPLE_FRAMES], samples
+            return {"phase_entered": True, "phase_clip": "A_Infernal_Phase", "damage_taken": taken,
+                    "maximum_hp": max_hp, "hp_at_phase": post_hit, "next_action": boss.get_boss_action().name,
+                    "arena_floors": native_floors, "skinned_sample_requests": samples}
         if EXTENDED:
             yield from wait_state(action.CHALLENGE)
             assert str(boss.get_encounter_line()).strip()
@@ -727,7 +778,9 @@ def step(_):
         suffix += "_signatures"
     elif VARIETY:
         suffix += "_variety"
-    output = PROJECT / "Saved"
+    elif PHASE_RUN:
+        suffix += "_phase_floor"
+    output = PHASE_OUTPUT.parent if PHASE_OUTPUT else PROJECT / "Saved"
     if RECORD_ENVELOPE:
         output /= "PlanVerification"
         output.mkdir(parents=True, exist_ok=True)

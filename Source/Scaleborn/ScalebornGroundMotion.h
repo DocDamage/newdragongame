@@ -113,6 +113,11 @@ class UScalebornGroundMotion : public UWorldSubsystem
 
 public:
 	const FScalebornGroundClip* FindClip(const UAnimSequence& Sequence);
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	bool RegisterBladePreviewAliases(TConstArrayView<UAnimSequence*> Originals, TConstArrayView<UAnimSequence*> Previews,
+		const FString& PreviewRoot);
+	bool ClearBladePreviewAliases();
+#endif
 	const FScalebornGroundStopCurve* FindGroundStop(const UAnimSequence& Sequence);
 	void SelectTemplateBlendSpace(UAnimInstance& Animation, bool bDragon, bool bGrounded);
 	static bool IsRiderCorrectionEnabled();
@@ -135,6 +140,9 @@ private:
 	bool bSearchedBlendSpace[2] = {};
 	bool bReportedBlendSpace[2] = {};
 	TMap<FSoftObjectPath, int32> ClipIndices;
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	TMap<FSoftObjectPath, FScalebornGroundClip> BladePreviewAliases;
+#endif
 	TSet<FSoftObjectPath> MissingClips;
 	bool bSearched = false;
 };

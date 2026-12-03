@@ -2,9 +2,20 @@
 
 #if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS
 #include "Components/StaticMeshComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "ContentStreaming.h"
+#include "RenderTimer.h"
+#include "DynamicRHI.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
+#include "ScalebornFabRegions.h"
+#include "UObject/UObjectGlobals.h"
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
@@ -24,7 +35,6 @@
 #include "FSLFootstepComponent.h"
 #include "FSLSoundSet.h"
 #include "GameFramework/Pawn.h"
-#include "GameFramework/PlayerController.h"
 #include "Sound/SoundBase.h"
 #endif
 
@@ -179,4 +189,251 @@ namespace
 		TEXT("Verify dry and wet contact on the installed coast with an isolated fixture profile."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunPackagedSurfaceProbe));
 }
+namespace
+{
+	// These are the latest published unit-stat counters, not synchronized route-frame measurements.
+	void RecordSurfacePerformanceUnits(const TSharedRef<FJsonObject>& Row)
+	{
+		const auto RecordCycles = [&Row](const TCHAR* Key, uint32 Cycles)
+		{
+			if (Cycles > 0) Row->SetNumberField(Key, FPlatformTime::ToMilliseconds(Cycles));
+		};
+		RecordCycles(TEXT("game_thread_unit_ms"), GGameThreadTime);
+		RecordCycles(TEXT("render_thread_unit_ms"), GRenderThreadTime);
+		RecordCycles(TEXT("rhi_thread_unit_ms"), GRHIThreadTime);
+		RecordCycles(TEXT("gpu0_unit_ms"), RHIGetGPUFrameCycles(0));
+	}
+
+	// Packaged, isolated, same-route surface benchmark. No gameplay or content settings persist.
+	struct FSurfacePerformanceRoute
+	{
+		FString Route;
+		FName Region;
+		FVector Hint, Direction, Destination;
+		int32 ExpectedSwitch;
+		TWeakObjectPtr<UWorld> World;
+		TWeakObjectPtr<ACharacter> Rider;
+		TWeakObjectPtr<AScalebornFabRegions> Regions;
+		TWeakObjectPtr<UPrimitiveComponent> Floor;
+		TSharedRef<FJsonObject> Report = MakeShared<FJsonObject>();
+		TArray<TSharedPtr<FJsonValue>> Samples;
+		TArray<TSharedPtr<FJsonValue>> ArrivalSamples;
+		TSharedRef<FJsonObject> ArrivalMilestones = MakeShared<FJsonObject>();
+		double LastArrivalSample = -1., PreviousArrivalTick = 0.;
+		bool bObservedBeginPlay = false, bObservedRequest = false, bObservedVisible = false;
+		bool bObservedAsyncPending = false, bObservedTexturePending = false;
+		double Started = FPlatformTime::Seconds(), ReadyAt = 0., Last = 0., WalkStart = 0.;
+		int32 Stage = 0;
+		FVector Start;
+
+		bool Finish(bool Passed, const TCHAR* Message)
+		{
+			if (Rider.IsValid()) Rider->GetCharacterMovement()->StopMovementImmediately();
+			Report->SetBoolField(TEXT("passed"), Passed);
+			Report->SetBoolField(TEXT("cooked"), FPlatformProperties::RequiresCookedData());
+			Report->SetStringField(TEXT("message"), Message);
+			Report->SetStringField(TEXT("route"), Route);
+			Report->SetNumberField(TEXT("requested_surface_pilot"), ExpectedSwitch);
+			Report->SetNumberField(TEXT("elapsed_real_seconds"), FPlatformTime::Seconds() - Started);
+			Report->SetArrayField(TEXT("samples"), Samples);
+			Report->SetObjectField(TEXT("arrival_milestones"), ArrivalMilestones);
+			Report->SetArrayField(TEXT("arrival_samples"), ArrivalSamples);
+			Report->SetStringField(TEXT("arrival_scope"), TEXT("From fixture command registration; observation timestamps are first seen on game ticker, not event times. Global async package count is not region-specific. No samples during game-thread stalls. Pirate Beach is persistent; its initial world/coast arrival precedes this observation."));
+			Report->SetStringField(TEXT("metric_limitations"), TEXT("Unit counters report most recently published values; render and GPU results may lag and are not synchronized to the current ticker frame. Zero cycles are omitted. Asset-arrival window, effects and instance counts unavailable."));
+			Report->SetStringField(TEXT("unit_time_source"), TEXT("FPlatformTime::ToMilliseconds of GGameThreadTime, GRenderThreadTime, GRHIThreadTime, RHIGetGPUFrameCycles(0)"));
+			FString Json;
+			FJsonSerializer::Serialize(Report, TJsonWriterFactory<>::Create(&Json));
+			const FString Path = FPaths::ProjectSavedDir() / TEXT("PlanVerification/SurfacePerformance/route.json");
+			IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+			Passed = FFileHelper::SaveStringToFile(Json, *Path) && Passed;
+			UE_LOG(LogTemp, Display, TEXT("SCALEBORN_SURFACE_PERFORMANCE %s %s"), Passed ? TEXT("PASS") : TEXT("FAIL"), Message);
+			FPlatformMisc::RequestExitWithStatus(false, Passed ? 0 : 1);
+			return false;
+		}
+
+		bool Trace(const FVector& Point, FHitResult& Hit) const
+		{
+			FCollisionQueryParams Query(SCENE_QUERY_STAT(SurfacePerfFloor), true, Rider.Get());
+			Query.bReturnPhysicalMaterial = true;
+			return World->LineTraceSingleByChannel(Hit, Point + FVector(0,0,1000), Point - FVector(0,0,1500), ECC_Visibility, Query)
+				&& Hit.GetActor() && Hit.GetActor()->ActorHasTag(TEXT("ScalebornReferenceTerrain"))
+				&& Hit.GetActor()->ActorHasTag(Region) && Hit.ImpactNormal.Z >= .9;
+		}
+
+		void ArrivalMark(const TCHAR* Name, double Now)
+		{
+			ArrivalMilestones->SetNumberField(Name, Now - Started);
+		}
+
+		void ObserveArrival(double Now)
+		{
+			if (Stage >= 2) return;
+			if (LastArrivalSample >= 0. && Now - LastArrivalSample < .25) return;
+			const auto Row = MakeShared<FJsonObject>();
+			Row->SetNumberField(TEXT("elapsed_seconds"), Now - Started);
+			Row->SetNumberField(TEXT("ticker_frame_counter"), double(GFrameCounter));
+			if (PreviousArrivalTick > 0.) Row->SetNumberField(TEXT("since_previous_arrival_sample_ms"), (Now - PreviousArrivalTick) * 1000.);
+			const int32 AsyncPackages = GetNumAsyncPackages();
+			Row->SetNumberField(TEXT("global_async_packages"), AsyncPackages);
+			if (AsyncPackages > 0 && !bObservedAsyncPending) { ArrivalMark(TEXT("global_async_pending_first_observed_s"), Now); bObservedAsyncPending = true; }
+			if (Regions.IsValid()) Row->SetStringField(TEXT("regional_stream"), Regions->GetStreamingStatus(Region));
+			const auto& Manager = IStreamingManager::Get();
+			if (Manager.IsTextureStreamingEnabled())
+			{
+				const auto& Textures = Manager.GetTextureStreamingManager();
+				const int32 Wanted = Textures.GetNumWantingResources();
+				Row->SetNumberField(TEXT("wanted_textures"), Wanted);
+				if (Wanted > 0 && !bObservedTexturePending) { ArrivalMark(TEXT("global_texture_pending_first_observed_s"), Now); bObservedTexturePending = true; }
+				Row->SetNumberField(TEXT("texture_over_budget_bytes"), double(Textures.GetMemoryOverBudget()));
+			}
+			RecordSurfacePerformanceUnits(Row);
+			ArrivalSamples.Add(MakeShared<FJsonValueObject>(Row));
+			if (LastArrivalSample < 0.) ArrivalMark(TEXT("first_arrival_sample_observed_s"), Now);
+			PreviousArrivalTick = LastArrivalSample = Now;
+		}
+
+		bool Tick()
+		{
+			const double Now = FPlatformTime::Seconds();
+			ObserveArrival(Now);
+			if ((!ReadyAt && Now - Started > 600.) || (ReadyAt && Now - ReadyAt > 180.)) return Finish(false, TEXT("Bounded startup or route timeout"));
+			if (!World.IsValid() && GEngine && GEngine->GameViewport) World = GEngine->GameViewport->GetWorld();
+			if (!World.IsValid() || !World->HasBegunPlay()) return true;
+			if (!bObservedBeginPlay) { ArrivalMark(TEXT("world_begun_first_observed_s"), Now); bObservedBeginPlay = true; }
+			APlayerController* Player = World->GetFirstPlayerController();
+			if (!Player) return true;
+			if (!Rider.IsValid()) Rider = Cast<ACharacter>(Player->GetPawn());
+			if (!Rider.IsValid()) return true;
+			if (Stage == 0)
+			{
+				if (!Rider->GetCharacterMovement()->IsMovingOnGround()) return true;
+				for (TActorIterator<AScalebornFabRegions> It(World.Get()); It; ++It) { Regions = *It; break; }
+				if (!Regions.IsValid()) return true;
+				const IConsoleVariable* Switch = IConsoleManager::Get().FindConsoleVariable(TEXT("scaleborn.ReferenceCoast.SurfacePilot"));
+				if (!Switch || Switch->GetInt() != ExpectedSwitch) return Finish(false, TEXT("Startup switch not applied"));
+				Report->SetNumberField(TEXT("effective_surface_pilot"), Switch->GetInt());
+				const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("r.EyeAdaptationQuality"));
+				IConsoleVariable* Clock = IConsoleManager::Get().FindConsoleVariable(TEXT("scaleborn.WorldHour"));
+				if (!Quality || Quality->GetInt() <= 0 || !Clock) return Finish(false, TEXT("Normal exposure or clock unavailable"));
+				Clock->Set(12.f, ECVF_SetByConsole);
+				Report->SetNumberField(TEXT("eye_adaptation_quality"), Quality->GetInt());
+				Report->SetNumberField(TEXT("world_hour_override"), Clock->GetFloat());
+				if (Player->PlayerCameraManager) Report->SetNumberField(TEXT("camera_fov"), Player->PlayerCameraManager->GetFOVAngle());
+				int32 SizeX=0, SizeY=0; Player->GetViewportSize(SizeX, SizeY);
+				Report->SetNumberField(TEXT("viewport_width"), SizeX); Report->SetNumberField(TEXT("viewport_height"), SizeY);
+				Rider->SetCanBeDamaged(false);
+				Rider->GetCharacterMovement()->StopMovementImmediately();
+				Rider->GetCharacterMovement()->SetMovementMode(MOVE_None);
+				FVector Staging = AScalebornFabRegions::GetRegionCenter(Region); Staging.Z = 60000.;
+				if (!Rider->SetActorLocation(Staging, false, nullptr, ETeleportType::TeleportPhysics)) return Finish(false, TEXT("Could not stage region stream"));
+				ArrivalMark(TEXT("stream_staging_teleport_s"), FPlatformTime::Seconds());
+				Stage = 1; return true;
+			}
+			if (!Regions.IsValid() || Player->GetPawn() != Rider.Get() || World->IsPaused()) return Finish(false, TEXT("Live rider or world lost"));
+			if (Stage == 1)
+			{
+				const FString StreamStatus = Regions->GetStreamingStatus(Region);
+				if (!bObservedRequest && StreamStatus.StartsWith(TEXT("requested")))
+				{
+					ArrivalMark(TEXT("region_requested_first_observed_s"), Now); bObservedRequest = true;
+				}
+				if (!Regions->IsRegionVisible(Region)) return true;
+				if (!bObservedVisible) { ArrivalMark(TEXT("region_visible_first_observed_s"), Now); bObservedVisible = true; }
+				FHitResult Hits[5];
+				for (int32 I=0; I<5; ++I)
+				{
+					if (!Trace(Hint + Direction * (100. * I), Hits[I])) return Finish(false, TEXT("Reference route floor missing or steep"));
+					if (I && (Hits[I].GetComponent() != Hits[0].GetComponent() || FMath::Abs(Hits[I].ImpactPoint.Z - Hits[I-1].ImpactPoint.Z) > Rider->GetCharacterMovement()->MaxStepHeight))
+						return Finish(false, TEXT("Reference route has differing floor or excessive step"));
+				}
+				const auto* Mesh = Cast<UStaticMeshComponent>(Hits[0].GetComponent());
+				const FString Path = Mesh && Mesh->GetStaticMesh() ? Mesh->GetStaticMesh()->GetPathName() : FString();
+				const FString Expected = FString::Printf(TEXT("/Game/Scaleborn/World/ReferenceCoast/%sSM_%s.SM_%s"), ExpectedSwitch ? TEXT("SurfacePilot/") : TEXT(""), *Region.ToString(), *Region.ToString());
+				if (Path != Expected) return Finish(false, TEXT("Installed terrain does not witness requested branch"));
+				Floor = Hits[0].GetComponent(); Start = Hits[0].ImpactPoint; Destination = Hits[4].ImpactPoint;
+				ArrivalMark(TEXT("owner_floor_branch_first_verified_s"), FPlatformTime::Seconds());
+				Report->SetStringField(TEXT("terrain_mesh"), Path);
+				Report->SetStringField(TEXT("terrain_actor"), Hits[0].GetActor()->GetPathName());
+				Report->SetStringField(TEXT("terrain_component"), Floor->GetPathName());
+				Report->SetStringField(TEXT("physical_material"), Hits[0].PhysMaterial.IsValid() ? Hits[0].PhysMaterial->GetPathName() : FString());
+				Report->SetStringField(TEXT("regional_stream"), Regions->GetStreamingStatus(Region));
+				Report->SetArrayField(TEXT("start_cm"), {MakeShared<FJsonValueNumber>(Start.X), MakeShared<FJsonValueNumber>(Start.Y), MakeShared<FJsonValueNumber>(Start.Z)});
+				Report->SetArrayField(TEXT("end_cm"), {MakeShared<FJsonValueNumber>(Destination.X), MakeShared<FJsonValueNumber>(Destination.Y), MakeShared<FJsonValueNumber>(Destination.Z)});
+				const FRotator Facing = Direction.Rotation();
+				if (!Rider->TeleportTo(Start + FVector(0,0,Rider->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+2.2), Facing)) return Finish(false, TEXT("Start capsule blocked"));
+				Rider->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+				Player->SetControlRotation(FRotator(-8., Facing.Yaw, 0.));
+				ReadyAt = FPlatformTime::Seconds();
+				if (ReadyAt - Started > 600.) return Finish(false, TEXT("Region readiness timed out"));
+				Stage = 2; return true;
+			}
+			if (!Regions->IsRegionVisible(Region)) return Finish(false, TEXT("Region unloaded"));
+			if (Stage == 2)
+			{
+				if (!Rider->GetCharacterMovement()->IsMovingOnGround()) return true;
+				if (Rider->GetCharacterMovement()->CurrentFloor.HitResult.GetComponent() != Floor.Get()) return Finish(false, TEXT("Start floor differs"));
+				if (Now - ReadyAt < 4.) return true;
+				WalkStart = Last = Now; Stage = 3; ArrivalMark(TEXT("settled_walk_first_sample_s"), Now);
+			}
+			if (!Rider->GetCharacterMovement()->IsMovingOnGround() || Rider->GetCharacterMovement()->CurrentFloor.HitResult.GetComponent() != Floor.Get()) return Finish(false, TEXT("Walk lost surveyed ground"));
+			if (Now - WalkStart > 20.) return Finish(false, TEXT("Walk timed out"));
+			const FVector Delta = Destination - Rider->GetActorLocation();
+			const auto Row = MakeShared<FJsonObject>();
+			Row->SetNumberField(TEXT("elapsed_seconds"), Now - WalkStart);
+			Row->SetNumberField(TEXT("tick_interval_ms"), (Now - Last) * 1000.);
+			Row->SetNumberField(TEXT("ticker_frame_counter"), double(GFrameCounter));
+			RecordSurfacePerformanceUnits(Row);
+			Row->SetNumberField(TEXT("remaining_cm"), Delta.Size2D());
+			Row->SetBoolField(TEXT("grounded"), true);
+			const auto& Streaming = IStreamingManager::Get();
+			if (Streaming.IsTextureStreamingEnabled())
+			{
+				const auto& Textures = Streaming.GetTextureStreamingManager();
+				Row->SetNumberField(TEXT("wanted_textures"), Textures.GetNumWantingResources());
+				Row->SetNumberField(TEXT("texture_over_budget_bytes"), double(Textures.GetMemoryOverBudget()));
+			}
+			Samples.Add(MakeShared<FJsonValueObject>(Row)); Last = Now;
+			if (Delta.Size2D() <= 55.) return Finish(true, TEXT("Grounded native reference route completed"));
+			Rider->AddMovementInput(Delta.GetSafeNormal2D(), .6f);
+			return true;
+		}
+	};
+
+	void RunSurfacePerformance(const TArray<FString>& Args, UWorld* World)
+	{
+		FString Root, UserDir;
+		const TCHAR* Cmd = FCommandLine::Get();
+		if (Args.Num() != 2 || (Args[0] != TEXT("Beach") && Args[0] != TEXT("Volcano")) || (Args[1] != TEXT("0") && Args[1] != TEXT("1"))
+			|| !FParse::Value(Cmd, TEXT("ScalebornFixtureRoot="), Root) || !FParse::Value(Cmd, TEXT("UserDir="), UserDir)
+			|| !FPlatformProperties::RequiresCookedData() || FParse::Param(Cmd, TEXT("nullrhi"))) return;
+		// Windows drive-relative paths such as F:foo pass FPaths::IsRelative, so require a drive root.
+		const auto IsDriveAbsolute = [](const FString& Path)
+		{
+			return Path.Len() >= 3 && FChar::IsAlpha(Path[0]) && Path[1] == TEXT(':')
+				&& (Path[2] == TEXT('/') || Path[2] == TEXT('\\'));
+		};
+		if (!IsDriveAbsolute(Root) || !IsDriveAbsolute(UserDir)) return;
+		Root = FPaths::ConvertRelativePathToFull(Root);
+		UserDir = FPaths::ConvertRelativePathToFull(UserDir);
+		FString Saved = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir());
+		FPaths::NormalizeDirectoryName(Root); FPaths::NormalizeDirectoryName(UserDir); FPaths::NormalizeDirectoryName(Saved);
+		if (!IsDriveAbsolute(Saved) || !FPaths::GetCleanFilename(Root).StartsWith(TEXT("ScalebornSurfacePerformance-"))
+			|| !FPaths::IsSamePath(Root, UserDir) || !FPaths::IsSamePath(Saved, Root / TEXT("Saved"))) return;
+		// A duplicate console invocation must not install competing tickers or share output.
+		static bool bSurfacePerformanceStarted = false;
+		if (bSurfacePerformanceStarted) return;
+		bSurfacePerformanceStarted = true;
+		const auto Probe = MakeShared<FSurfacePerformanceRoute>();
+		Probe->Route=Args[0]; Probe->ExpectedSwitch=Args[1] == TEXT("1") ? 1 : 0; Probe->World=World;
+		const bool Beach = Args[0] == TEXT("Beach");
+		Probe->Region=Beach ? FName(TEXT("PirateBeach")) : FName(TEXT("VolcanoLand"));
+		Probe->Hint=Beach ? FVector(26518.25,-10006.38,249.91) : FVector(240606.48,256119.87,6450.);
+		Probe->Direction=Beach ? FVector(0,-1,0) : FVector(-1,0,0);
+		FTSTicker::GetCoreTicker().AddTicker(TEXT("ScalebornSurfacePerformance"), 0.f, [Probe](float) { return Probe->Tick(); });
+	}
+	FAutoConsoleCommandWithWorldAndArgs SurfacePerformanceCommand(TEXT("scaleborn.TestPackagedSurfacePerformance"),
+		TEXT("Observe a bounded reference-terrain route with startup SurfacePilot 0 or 1."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunSurfacePerformance));
+}
+
 #endif

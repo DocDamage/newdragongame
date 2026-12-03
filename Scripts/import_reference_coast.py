@@ -2,8 +2,10 @@
 
 Run the Unreal Python commandlet with -AllowCommandletRendering so it can compile materials.
 Set SCALEBORN_COAST_MATERIALS_ONLY=1 to update textures on the existing terrain meshes.
+Set SCALEBORN_COAST_IMPORT_FJORDSTEAD=1 and SCALEBORN_COAST_DIR to import only a screened Fjordstead seabed.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -198,23 +200,43 @@ def import_mesh(name, material):
     asset.set_material(0, material)
     assert ASSETS.save_loaded_asset(asset, False)
     unreal.log(f'REFERENCE_COAST {name} imported {asset.get_num_triangles(0)} triangles')
+    return asset
 
 
-materials_only = os.getenv('SCALEBORN_COAST_MATERIALS_ONLY') == '1'
-atlas = unreal.load_asset(f'{FOLDER}/T_CoastSurface') if materials_only else import_atlas()
-assert atlas, 'Could not load the shoreline surface'
-material = build_material(atlas)
-if materials_only:
-    for island in SURFACES:
-        mesh = unreal.load_asset(f'{FOLDER}/SM_{island}')
-        assert mesh, island
-        mesh.set_material(0, build_island_material(island, material))
-        assert ASSETS.save_loaded_asset(mesh, False)
-    unreal.log(f'REFERENCE_COAST updated textures on {len(SURFACES)} terrain meshes')
+def import_fjordstead_seabed():
+    name = 'FjordsteadNearshoreBed'
+    evidence = json.loads((STAGE / 'seabed_fit.json').read_text(encoding='utf-8'))
+    buffers = (STAGE / f'{name}.json').read_bytes()
+    if (hashlib.sha256(buffers).hexdigest() != evidence['mesh_sha256']
+            or evidence['candidate'] != 'least_horizontal_move'
+            or evidence['maximum_seam_error_cm'] > .01):
+        raise RuntimeError('Fjordstead needs the matching validated seabed buffers')
+    coast = unreal.load_asset(f'{FOLDER}/MI_Coast_NortheastReach')
+    if not coast:
+        raise RuntimeError('Install the Northeast Reach coast material before importing the seabed')
+    asset = import_mesh(name, coast)
+    if asset.get_num_triangles(0) != evidence['triangles']:
+        raise RuntimeError('Fjordstead seabed triangle count changed during import')
+
+
+if os.getenv('SCALEBORN_COAST_IMPORT_FJORDSTEAD') == '1':
+    import_fjordstead_seabed()
 else:
-    manifest = json.loads((STAGE / 'capture.json').read_text(encoding='utf-8'))['coastline']
-    for island in manifest:
-        import_mesh(island, build_island_material(island, material))
-    data_dir = PROJECT / 'Content' / 'Scaleborn' / 'World' / 'ReferenceCoast'
-    shutil.copyfile(STAGE / 'Shoreline.bin', data_dir / 'Shoreline.bin')
-    unreal.log(f'REFERENCE_COAST imported {len(manifest)} terrain meshes')
+    materials_only = os.getenv('SCALEBORN_COAST_MATERIALS_ONLY') == '1'
+    atlas = unreal.load_asset(f'{FOLDER}/T_CoastSurface') if materials_only else import_atlas()
+    assert atlas, 'Could not load the shoreline surface'
+    material = build_material(atlas)
+    if materials_only:
+        for island in SURFACES:
+            mesh = unreal.load_asset(f'{FOLDER}/SM_{island}')
+            assert mesh, island
+            mesh.set_material(0, build_island_material(island, material))
+            assert ASSETS.save_loaded_asset(mesh, False)
+        unreal.log(f'REFERENCE_COAST updated textures on {len(SURFACES)} terrain meshes')
+    else:
+        manifest = json.loads((STAGE / 'capture.json').read_text(encoding='utf-8'))['coastline']
+        for island in manifest:
+            import_mesh(island, build_island_material(island, material))
+        data_dir = PROJECT / 'Content' / 'Scaleborn' / 'World' / 'ReferenceCoast'
+        shutil.copyfile(STAGE / 'Shoreline.bin', data_dir / 'Shoreline.bin')
+        unreal.log(f'REFERENCE_COAST imported {len(manifest)} terrain meshes')

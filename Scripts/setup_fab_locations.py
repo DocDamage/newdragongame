@@ -3,7 +3,7 @@
 import os
 import traceback
 from pathlib import Path
-from math import cos, radians, sin
+from math import atan2, cos, degrees, hypot, radians, sin
 
 import unreal
 
@@ -12,6 +12,7 @@ HOUSE = "/Game/Alchemy_Hut"
 ROMAN = "/Game/Volcanic_temple"
 LOCATIONS = "/Game/Scaleborn/World/Locations"
 GENERATED = unreal.Name("ScalebornGeneratedLocation")
+HOME_THRESHOLD = unreal.Name("ScalebornHomeThreshold")
 ACTORS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 LEVELS = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 PROJECT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
@@ -75,6 +76,69 @@ def light(label, at, color, intensity, radius):
     return actor
 
 
+def home_threshold_ramp(cube):
+    # Preserve the exposed wood and bridge the measured 24.4 cm return step.
+    assert cube and (cube.get_bounding_box().max - cube.get_bounding_box().min - vec((100., 100., 100.))).length() < .05
+    low_x, high_x, center_y = 247., 310., -282.
+    low_z, high_z, width, thickness = -221., -196.75, 100., 4.
+    run, rise = high_x - low_x, high_z - low_z
+    radians_up = atan2(rise, run)
+    pitch = degrees(radians_up)
+    scale = (hypot(run, rise) / 100., width / 100., thickness / 100.)
+    # Offset the center down from the specified top plane.
+    at = vec(((low_x + high_x + thickness * sin(radians_up)) * .5, center_y,
+              (low_z + high_z - thickness * cos(radians_up)) * .5))
+    pawn = unreal.CollisionChannel.ECC_PAWN
+    visibility = unreal.CollisionChannel.ECC_VISIBILITY
+    candidates = [actor for actor in ACTORS.get_all_level_actors() if HOME_THRESHOLD in actor.tags]
+    assert len(candidates) <= 1, "Duplicate Scarlett home threshold support"
+    if candidates:
+        actor = candidates[0]
+    else:
+        actor = mesh_actor(cube, "Scarlett home doorway threshold support", at, unreal.Rotator(pitch=pitch),
+                           scale, tags=(HOME_THRESHOLD,))
+        component = actor.static_mesh_component
+        # Read the reflected response values from the standard engine profiles.
+        component.set_collision_profile_name("NoCollision")
+        ignore_response = component.get_collision_response_to_channel(visibility)
+        component.set_collision_profile_name("BlockAll")
+        block_response = component.get_collision_response_to_channel(pawn)
+        assert ignore_response.value == 0 and block_response.value == 2
+        component.set_collision_enabled(unreal.CollisionEnabled.QUERY_ONLY)
+        component.set_collision_response_to_all_channels(ignore_response)
+        component.set_collision_response_to_channel(pawn, block_response)
+        component.set_editor_property("generate_overlap_events", False)
+        actor.set_actor_hidden_in_game(True)
+
+    component = actor.static_mesh_component
+    angular = actor.get_actor_rotation()
+    assert component.get_editor_property("static_mesh") == cube and actor.get_editor_property("hidden")
+    assert (actor.get_actor_location() - at).length() < .05
+    assert (actor.get_actor_transform().scale3d - vec(scale)).length() < .001
+    assert abs(angular.pitch - pitch) < .01 and abs(angular.yaw) < .01 and abs(angular.roll) < .01
+    assert component.get_collision_enabled() == unreal.CollisionEnabled.QUERY_ONLY
+    assert component.get_collision_object_type() == unreal.CollisionChannel.ECC_WORLD_STATIC
+    assert component.get_collision_response_to_channel(pawn).value == 2
+    assert component.get_collision_response_to_channel(visibility).value == 0
+    assert not component.get_editor_property("generate_overlap_events")
+    unreal.log(f"HOME THRESHOLD {actor.get_name()} top ({low_x}, {low_z}) to ({high_x}, {high_z}) pitch {pitch:.3f}")
+
+
+def patch_home_threshold():
+    # Apply the same generated piece without replacing any existing Home actors.
+    assert LEVELS.load_level(f"{LOCATIONS}/LV_ScarlettHome")
+    actors = ACTORS.get_all_level_actors()
+    for tag, expected in (("ScalebornLocationArrival", (404, -288, -197)), ("ScalebornLocationExit", (389, -334, -197))):
+        markers = [actor for actor in actors if unreal.Name(tag) in actor.tags]
+        assert len(markers) == 1 and (markers[0].get_actor_location() - vec(expected)).length() < .05, tag
+    platform = [actor for actor in actors if actor.get_name() == "StaticMeshActor_368"]
+    assert len(platform) == 1 and isinstance(platform[0], unreal.StaticMeshActor), "Expected surveyed Home platform"
+    mesh = platform[0].static_mesh_component.get_editor_property("static_mesh")
+    assert mesh and mesh.get_path_name() == f"{HOUSE}/Meshes/SM_WoodenPlatform_01.SM_WoodenPlatform_01"
+    home_threshold_ramp(unreal.load_asset("/Engine/BasicShapes/Cube"))
+    assert LEVELS.save_current_level(), "Scarlett's home threshold fit"
+
+
 def home():
     assert LEVELS.load_level(f"{HOUSE}/Levels/L_Alchemy_Hut")
     furnishings = []
@@ -112,6 +176,7 @@ def home():
             ("West yard boundary", (15, -712, 50), (23.4, .22, 6))):
         actor = mesh_actor(cube, label, vec(at), unreal.Rotator(), scale)
         actor.set_actor_hidden_in_game(True)
+    home_threshold_ramp(cube)
     marker("House porch arrival", "ScalebornLocationArrival", (404, -288, -197), 180)
     marker("House porch return", "ScalebornLocationExit", (389, -334, -197))
     hearth = spawn(unreal.ScalebornRiderInteractable, "Scarlett's hearth", vec((145, -53, -196)),
@@ -211,7 +276,9 @@ if __name__ == "__main__":
     status = PROJECT / "Saved" / "setup_fab_locations.txt"
     try:
         selection = os.environ.get("SCALEBORN_FAB_LOCATION", "both")
-        assert selection in {"home", "temple", "both"}, selection
+        assert selection in {"home", "home_threshold", "temple", "both"}, selection
+        if selection == "home_threshold":
+            patch_home_threshold()
         if selection in {"home", "both"}:
             home()
         if selection in {"temple", "both"}:

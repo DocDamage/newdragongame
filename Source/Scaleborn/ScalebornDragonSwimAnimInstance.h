@@ -4,6 +4,8 @@
 #include "ScalebornDragonAnimInstance.h"
 #include "ScalebornDragonSwimAnimInstance.generated.h"
 
+class UScalebornFlightAnimComponent;
+
 /**
  * Swimming on top of UScalebornDragonAnimInstance's layers (ABP_Dragon_Locomotion is reparented to this class by
  * Scripts/hook_dragon_swim_abp.py; everything the parent does still runs). While SwimAlpha > 0 it adds, procedurally:
@@ -72,12 +74,28 @@ struct SCALEBORN_API FScalebornDragonSwimAnimProxy : public FScalebornDragonAnim
 	explicit FScalebornDragonSwimAnimProxy(UAnimInstance* Instance) : FScalebornDragonAnimProxy(Instance) {}
 
 protected:
+	virtual void Initialize(UAnimInstance* InAnimInstance) override;
 	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
 	virtual void Update(float DeltaSeconds) override;
 	virtual bool Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode) override;
 
 private:
-	void ApplySwim(FPoseContext& Output) const;
+	struct FSwimLegInputs
+	{
+		float Alpha = 0.f;
+		float Speed01 = 0.f;
+		float TurnRate = 0.f;
+	};
+
+	void ApplySwimBody(FPoseContext& Output) const;
+	void ApplySwimLegs(FPoseContext& Output, const FSwimLegInputs& Inputs) const;
+	void UpdateShoreLegInputs(const UScalebornDragonSwimAnimInstance& Anim, const UScalebornFlightAnimComponent* Flight,
+		bool bAuthoredTransition);
+
+	FSwimLegInputs LegInputs;
+	FSwimLegInputs ShoreEntryLegInputs;
+	uint64 LastSurfaceSwimFrame = 0;
+	uint32 ShoreLegGeneration = 0;
 
 	TObjectPtr<UAnimSequence> FoldPose = nullptr;
 	float Alpha = 0.f;

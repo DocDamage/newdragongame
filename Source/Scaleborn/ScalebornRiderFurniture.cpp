@@ -18,7 +18,7 @@ namespace
 	constexpr double FurnitureInteractionReach = 185.0;
 	const TCHAR* SitDown = TEXT("Mixamo/Seated_And_Floor/Stand_To_Sit");
 	const TCHAR* SeatHold = TEXT("Mixamo/Seated_And_Floor/Seat_Hold");
-	const TCHAR* StandUp = TEXT("Mixamo/Seated_And_Floor/Seat_Stand");
+	const TCHAR* FurnitureStandUp = TEXT("Mixamo/Seated_And_Floor/Seat_Stand");
 
 	struct FFurnitureProfile
 	{
@@ -114,7 +114,7 @@ TOptional<UScalebornRiderActionComponent::FFurnitureSeat> UScalebornRiderActionC
 
 bool UScalebornRiderActionComponent::BeginFurnitureRest(const FFurnitureSeat& Seat)
 {
-	if (!Seat.Mesh.IsValid() || Animation->GetClipLength(SeatHold) <= 0.f || Animation->GetClipLength(StandUp) <= 0.f)
+	if (!Seat.Mesh.IsValid() || Animation->GetClipLength(SeatHold) <= 0.f || Animation->GetClipLength(FurnitureStandUp) <= 0.f)
 		return false;
 
 	const UCapsuleComponent* Capsule = Rider->GetCapsuleComponent();
@@ -178,7 +178,7 @@ void UScalebornRiderActionComponent::TickFurnitureRest(float Progress, bool bMov
 	}
 	else if (TechniqueStage == Holding && bFurnitureStandRequested)
 	{
-		NextTechniqueClip(StandUp, false, 1.65f);
+		NextTechniqueClip(FurnitureStandUp, false, 1.65f);
 	}
 	else if (TechniqueStage == Rising)
 	{

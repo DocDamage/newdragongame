@@ -22,7 +22,8 @@ from coast_surface_geometry import (
     ASH_HEIGHT, BLEND_UV_SCALE, COAST_DATUM, FIRM_SAND_HEIGHT, FOREST_HALF_WIDTH, FOREST_MARGIN,
     SURFACES, WET_FADE_HEIGHT, partition, volcanic_approach,
 )
-from import_surface_vault import import_firewood, import_maps, source_files
+from import_surface_vault import import_firewood, import_maps
+from surface_vault_inventory import source_files
 
 SOURCE = "/Game/Scaleborn/World/ReferenceCoast"
 DESTINATION = f"{SOURCE}/SurfacePilot"

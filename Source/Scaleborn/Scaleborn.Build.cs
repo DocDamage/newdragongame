@@ -18,6 +18,7 @@ public class Scaleborn : ModuleRules
 			if (Target.Configuration == UnrealTargetConfiguration.Development)
 			{
 				PrivateDependencyModuleNames.AddRange(new string[] { "GeometryCore", "GeometryFramework" });
+				PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "RHI" });
 			}
 		}
 	}

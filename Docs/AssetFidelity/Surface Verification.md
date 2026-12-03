@@ -177,6 +177,28 @@ The Editor41 pair ran serially on Windows using D3D12 SM6 and an RTX 3060 with d
 
 Both runs had two frame times above one second. The longest was 7.015 seconds in the original and 6.676 seconds with the pilot. Both recorded 42,056 median GPU scene instances. The two windows represent about 34.5 and 25.8 seconds of route game time, respectively. The long-frame percentiles and residency differences describe this pair. See `Saved/PlanVerification/tidemark_surface_profile_editor41.json` for the raw CSV locations and matching conditions. A project frame-time target is unresolved. Initial area streaming, active resident inference, volcanic dressing performance and packaged GPU timing require their own matched observations.
 
+## Packaged surface comparison
+
+The Win64 Development verifier ran the same grounded Pirate Beach segment four times with pilot states 0, 1, 1, and 0. Each run used a fresh F: profile, the same staged executable and a 960 × 540 DirectX 12 viewport at noon. The native reports confirmed the requested startup setting, the active original or pilot mesh, and matching start and end points. Every run recorded 35–38 grounded samples. [Native build log](../../Saved/PlanVerification/Win64SurfacePerformanceUnity.log) · [Stage receipt](F:/ScalebornWork/Temp/Win64SurfacePerformanceFixtureStage-fbb418f9.json) · [Matched Beach reports](F:/ScalebornWork/Temp/SurfacePerformancePair-4f5090583aee43d1a197cab292d4b151/pair.json)
+
+| Pilot state | Median settled tick intervals | Median GPU0 unit times |
+| --- | ---: | ---: |
+| Off, two runs | 30.741 / 32.057 ms | 9.259 / 9.509 ms |
+| On, two runs | 30.385 / 30.151 ms | 9.380 / 9.116 ms |
+
+The same executable and controls completed all four volcanic route runs with 28–33 grounded samples each. The endpoints matched within 0.001 cm. The original mesh returned `DefaultPhysicalMaterial`, and the pilot mesh returned `PM_SB_Gravel`. [Matched Volcano reports](F:/ScalebornWork/Temp/SurfacePerformancePair-95e5dda497cd43afb089f37d22c98778/pair.json)
+
+| Volcano state | Median settled tick intervals | Median GPU0 unit times |
+| --- | ---: | ---: |
+| Off, two runs | 34.503 / 38.636 ms | 9.906 / 10.682 ms |
+| On, two runs | 35.354 / 37.939 ms | 10.926 / 10.884 ms |
+
+The fixture first observed Volcano visibility 7.58–8.15 seconds after registering its ticker. Pirate Beach's initial persistent terrain load precedes registration. The separate arrival timeline records first observations and global queue counts. It leaves earlier startup and individual asset loading times unresolved. The short settled windows and repeat variation also leave the performance impact unresolved. CPU and GPU unit counters can lag their game tick. Longer camera-matched walks, shader and texture residency, and resident inference during traversal remain open.
+
+The first full Editor normal control reached the live DirectX 12 deferred render path. Its float readback returned three components of −0.577148, consistent with decoding a cleared GBuffer normal. It did not reach the DrySand identity check. Revisiting the test fixture found that the two triangles used the reverse of Unreal GeometryCore's front-facing winding. The corrected control uses the engine's winding, verifies the geometric normal on construction, and checks center-pixel depth before judging the signed normal. [Failed control receipt](F:/ScalebornWork/Temp/ScalebornSignedNormalRig-4e395c0a/Saved/PlanVerification/signed_normal_geometric_control.json)
+
+The corrected DirectX 12 deferred replay measured the signed geometric normal as (−0.447, −0.001, 0.895), close to the analytic (−0.447, 0.000, 0.894). The center pixel measured 503.75 cm depth against a 500 cm optical-axis prediction, establishing coverage of the rig. The same run traced the installed Pirate Beach pilot to collision face 1411, section 1 and slot 1, with the live DrySand material. The 85 pinned source assets retained their hashes. The geometric result establishes signed readback and live material identity. The tangent-space sign of the live texture still needs its own calibrated material comparison. [Passing geometric and live-material identity receipt](F:/ScalebornWork/Temp/ScalebornSignedNormalRig-95e96bc2/Saved/PlanVerification/signed_normal_geometric_control.json) · [Asset protection receipt](F:/ScalebornWork/Temp/ScalebornSignedNormalRig-95e96bc2/Saved/PlanVerification/signed_normal_host.json)
+
 ## Remaining acceptance checks
 
 - Review the supplied scan demo scene alongside the installed renders to judge near detail, scale, distance falloff and tile repetition.

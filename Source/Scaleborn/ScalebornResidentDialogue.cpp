@@ -10,6 +10,9 @@
 #include "ScalebornPlayerController.h"
 #include "ScalebornPopulationCharacter.h"
 #include "ScalebornResidentMemory.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "ScalebornResidentGrounding.h"
 
 #define LOCTEXT_NAMESPACE "ScalebornResidents"
 
@@ -89,6 +92,14 @@ void UScalebornResidentDialogue::SubmitResidentLine(const FString& Text)
 		return;
 	}
 
+	FString GroundedAnswer;
+	if (ScalebornResidentGrounding::TryGuidance(Line,*Resident,GetOwningPlayer<AScalebornPlayerController>(),GroundedAnswer))
+	{
+		Transcript += TEXT("\n\n") + Speaker + TEXT(": ") + Line + TEXT("\n") + NpcName + TEXT(": ") + GroundedAnswer;
+		if (PlayerInput) PlayerInput->SetText(FText::GetEmpty());
+		RefreshResidentTranscript(); OnPlayerSaid.Broadcast(Line); OnNpcReplied.Broadcast(GroundedAnswer); return;
+	}
+
 	auto* Memory = UScalebornResidentMemory::Find(GetWorld());
 	if (!Memory || !Memory->CanConverse())
 	{
@@ -100,6 +111,19 @@ void UScalebornResidentDialogue::SubmitResidentLine(const FString& Text)
 		RefreshResidentTranscript(LOCTEXT("Busy", "A resident is still answering. Try again shortly."));
 		return;
 	}
+    FString AttributedRecall;
+#if UE_BUILD_DEVELOPMENT && !WITH_EDITOR
+    if (FParse::Param(FCommandLine::Get(), TEXT("ScalebornAttributedRecall")) &&
+        Memory->TryAttributedRecall(NpcId, Speaker, Line, AttributedRecall))
+    {
+#if UE_BUILD_DEVELOPMENT && !WITH_EDITOR
+        Memory->ObserveAttributedResponse();
+#endif
+        Transcript += TEXT("\n\n") + Speaker + TEXT(": ") + Line + TEXT("\n") + NpcName + TEXT(": ") + AttributedRecall;
+        if (PlayerInput) PlayerInput->SetText(FText::GetEmpty());
+        RefreshResidentTranscript(); OnPlayerSaid.Broadcast(Line); OnNpcReplied.Broadcast(AttributedRecall); return;
+    }
+#endif
 	if (DialogueScript)
 	{
 		DialogueScript->AlwaysCanon.Reset();

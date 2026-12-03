@@ -246,6 +246,8 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	// Gives the development-only resident fixture read access; no public gameplay API.
+	friend struct FScalebornResidentStateObserver;
 	friend class UScalebornPauseMenu;
 	friend class UScalebornFabWeaponWheel;
 	void ClosePauseMenu();
