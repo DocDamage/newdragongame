@@ -539,7 +539,8 @@ void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshCompone
 		}
 		const FVector Anchor = Contact.Base.IsValid()
 			? Contact.Base->GetComponentTransform().TransformPosition(Contact.Anchor) : Contact.Anchor;
-		if (Contact.Base.IsStale() || FVector::DistSquared(StrideFoot, Anchor) > FMath::Square(Reach))
+		const double AnchorDistanceSq = FVector::DistSquared(StrideFoot, Anchor);
+		if (Contact.Base.IsStale() || AnchorDistanceSq > FMath::Square(Reach))
 		{
 			Contact.Weight = 0.f;
 			if (Contact.bLocked) Contact.bWaitUntilSwing = true;
@@ -555,14 +556,16 @@ void FScalebornGroundFootLock::Apply(ACharacter& Character, USkeletalMeshCompone
 		if (bBladeWitness) BladeWitness[I].LockWeight = Contact.Weight;
         if (bDragonWitness) DragonWitness[I].LockWeight = Contact.Weight;
 #endif
-		if (Contact.Weight <= .01f && StrideFoot.Equals(UncorrectedFoot, .10)) continue;
-
 		const float EntryWeight = bEntry ? FMath::Lerp(.35f, 1.f, MontageWeight / .75f) : 1.f;
-		const float LockWeight = Contact.Weight * EntryWeight;
+		// Ease the dragon paw back toward its animated path before a fast stride runs out of reach.
+		const float ReachWeight = bDragon && !bEntry
+			? static_cast<float>(1.0 - FMath::SmoothStep(Reach * .4, Reach, FMath::Sqrt(AnchorDistanceSq))) : 1.f;
+		const float LockWeight = Contact.Weight * EntryWeight * ReachWeight;
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 		if (bBladeWitness) BladeWitness[I].LockWeight = LockWeight;
         if (bDragonWitness) DragonWitness[I].LockWeight = LockWeight;
 #endif
+		if (Contact.Weight <= .01f && StrideFoot.Equals(UncorrectedFoot, .10)) continue;
 		const FVector Goal = MeshToWorld.InverseTransformPosition(FMath::Lerp(StrideFoot, Anchor, LockWeight));
 		const FVector Normal = Contact.Base.IsValid()
 			? Contact.Base->GetComponentTransform().TransformVectorNoScale(Contact.GroundNormal) : Contact.GroundNormal;

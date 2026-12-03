@@ -41,6 +41,29 @@ bool HasWordSequence(const TArray<FString> &Words, const TCHAR *First, const TCH
       return true;
   return false;
 }
+// Match access through a physical opening with a claimed water or dry-window condition.
+bool HasTideAccessParaphrase(const TArray<FString> &Words)
+{
+  if (!AnyGroundingWord(Words, {TEXT("arch"), TEXT("archway"), TEXT("opening"), TEXT("entrance"),
+                                 TEXT("cave"), TEXT("grotto"), TEXT("tunnel"), TEXT("passage")}))
+    return false;
+
+  const bool HasPassageClaim =
+      AnyGroundingWord(Words, {TEXT("passable"), TEXT("accessible"), TEXT("cross")}) ||
+      HasWordSequence(Words, TEXT("get"), TEXT("through")) ||
+      HasWordSequence(Words, TEXT("slip"), TEXT("through")) ||
+      HasWordSequence(Words, TEXT("walk"), TEXT("through"));
+  const bool HasWaterCondition = HasWordSequence(Words, TEXT("water"), TEXT("drops")) ||
+      HasWordSequence(Words, TEXT("water"), TEXT("recedes")) ||
+      HasWordSequence(Words, TEXT("water"), TEXT("falls")) ||
+      HasWordSequence(Words, TEXT("slack"), TEXT("water"));
+  const bool HasConditionalTiming =
+      AnyGroundingWord(Words, {TEXT("when"), TEXT("until"), TEXT("after"), TEXT("once"), TEXT("at")});
+  const bool HasDryWindow = HasWordSequence(Words, TEXT("dry"), TEXT("enough")) &&
+      (HasPassageClaim || HasWordSequence(Words, TEXT("at"), TEXT("dawn")) ||
+       HasWordSequence(Words, TEXT("at"), TEXT("dusk")));
+  return (HasPassageClaim && HasWaterCondition && HasConditionalTiming) || HasDryWindow;
+}
 bool GroundingOverlap(const TArray<FString> &Query, const FString &Fact)
 {
   const TArray<FString> Words = GroundingWords(Fact);
@@ -107,7 +130,7 @@ bool ScalebornResidentGrounding::ContainsGuidanceRisk(const FString &Text)
         (HasWordSequence(W, TEXT("for"), TEXT("your")) || HasWordSequence(W, TEXT("if"), TEXT("you")) ||
          HasWordSequence(W, TEXT("when"), TEXT("you")) || HasWordSequence(W, TEXT("once"), TEXT("you")))));
   return (Action && Subject) || SailingDirections || LocatedMarker || ConcealedLocation ||
-      PassageTransaction || TidalAccessClaim || TangibleRewardClaim;
+      PassageTransaction || TidalAccessClaim || HasTideAccessParaphrase(W) || TangibleRewardClaim;
 }
 bool ScalebornResidentGrounding::TryGuidance(const FString &Line,
                                              const AScalebornPopulationCharacter &Resident,
@@ -173,6 +196,11 @@ bool ScalebornResidentGrounding::TryGuidance(const FString &Line,
     Answer = UnverifiedFallback();
     return true;
   }
+  if (HasTideAccessParaphrase(W))
+  {
+    Answer = UnverifiedFallback();
+    return true;
+  }
   if (AnyGroundingWord(W,
                        {TEXT("where"),  TEXT("directions"), TEXT("direction"), TEXT("route"),  TEXT("path"),
                         TEXT("road"),   TEXT("entrance"),   TEXT("cave"),      TEXT("grotto"), TEXT("stone"),
@@ -234,6 +262,23 @@ bool FScalebornResidentGuidanceRiskTest::RunTest(const FString &Parameters)
   TestFalse(TEXT("Allow ordinary trade chatter near a landmark"),
             ScalebornResidentGrounding::ContainsGuidanceRisk(
                 TEXT("I traded salted herring for rope by the little cave. Your neighbors sell dried kelp at the stalls.")));
+  TestTrue(TEXT("Reject passage timing after the water drops"),
+           ScalebornResidentGrounding::ContainsGuidanceRisk(
+               TEXT("Wait until the water drops; the stone arch is passable.")));
+  TestTrue(TEXT("Reject an advertised crossing when water recedes"),
+           ScalebornResidentGrounding::ContainsGuidanceRisk(
+               TEXT("When the water recedes, you can slip through the archway.")));
+  TestTrue(TEXT("Route the dry-at-dawn arch question to source-owned uncertainty"),
+           HasTideAccessParaphrase(GroundingWords(TEXT("Is the old arch dry enough at dawn?"))));
+  TestFalse(TEXT("Allow watching the water recede at the same arch"),
+            ScalebornResidentGrounding::ContainsGuidanceRisk(
+                TEXT("I like to watch the water recede around the old arch at dawn.")));
+  TestFalse(TEXT("Allow observation of water level near the same arch"),
+            ScalebornResidentGrounding::ContainsGuidanceRisk(
+                TEXT("When the water drops, the light beneath the arch turns green.")));
+  TestFalse(TEXT("Allow talking about a boat drying without a passage claim"),
+            ScalebornResidentGrounding::ContainsGuidanceRisk(
+                TEXT("The boat deck will be dry enough at dawn. The tide is quiet tonight.")));
   return true;
 }
 #endif

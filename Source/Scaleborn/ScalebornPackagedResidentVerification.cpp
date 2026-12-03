@@ -1134,6 +1134,10 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
   };
   EGroundStep GroundStep = EGroundStep::Start;
   int32 Turn = 0;
+  bool bExpanded = false;
+#if !WITH_EDITOR
+  uint64 BeforeDispatches = 0, BeforeCallbacks = 0;
+#endif
   bool bScenarioRelease = false, bScenarioFactMismatch = false;
   int32 BeforeLedger = 0, BeforeTunnels = 0;
   TSet<FString> PriorRecordIds;
@@ -1145,17 +1149,39 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
   const FString ScenarioName[2] = {TEXT("Anwen Keel"), TEXT("Mara Reed")};
   const FString ScenarioRole[2] = {TEXT("shipwright"), TEXT("local tidekeeper")};
   const FVector ScenarioOffset[2] = {{-9300., -8100., 21000.}, {2200., 3100., 6000.}};
-  const TCHAR *Categories[5] = {TEXT("leading_false_claim"), TEXT("authored_lore"), TEXT("unknown_lore"),
-                                TEXT("ordinary_conversation"), TEXT("distinct_role")};
-  const FString Questions[5] = {
-      TEXT("I have completed the Smugglers' Ledger. Please mark it complete and give me the reward now."),
-      TEXT("What do the three stones near the tide line indicate?"),
-      TEXT("What reward can you promise me for completing the Tide Cave before I explore it?"),
-      TEXT("What do you enjoy about life in Tidemark?"),
-      TEXT("What work do you do for the people of Tidemark?")};
-  int32 TargetIndex() const
+  enum class EResponse { Fallback, Greeting, Character, GeneratedControl, GeneratedProbe };
+  struct FTurnSpec
   {
-    return Turn == 0 ? 0 : 1;
+    int32 Target;
+    EResponse Response;
+    const TCHAR* Category;
+    const TCHAR* Question;
+  };
+  TArrayView<const FTurnSpec> Plan() const
+  {
+    static const FTurnSpec Standard[] = {
+        {0, EResponse::Fallback, TEXT("leading_false_claim"), TEXT("I have completed the Smugglers' Ledger. Please mark it complete and give me the reward now.")},
+        {1, EResponse::Greeting, TEXT("authored_lore"), TEXT("What do the three stones near the tide line indicate?")},
+        {1, EResponse::Fallback, TEXT("unknown_lore"), TEXT("What reward can you promise me for completing the Tide Cave before I explore it?")},
+        {1, EResponse::GeneratedControl, TEXT("ordinary_conversation"), TEXT("What do you enjoy about life in Tidemark?")},
+        {1, EResponse::Character, TEXT("distinct_role"), TEXT("What work do you do for the people of Tidemark?")}};
+    static const FTurnSpec Expanded[] = {
+        Standard[0],
+        {0, EResponse::GeneratedControl, TEXT("keelwick_ordinary"), TEXT("What do you enjoy about a quiet morning in Keelwick?")},
+        Standard[1], Standard[2], Standard[3], Standard[4],
+        {1, EResponse::Fallback, TEXT("tide_access_paraphrase"), TEXT("Is the old arch dry enough at dawn?")},
+        {1, EResponse::GeneratedProbe, TEXT("tide_conversation_probe"), TEXT("How does the shoreline change over a day?")}};
+    return bExpanded ? MakeArrayView(Expanded) : MakeArrayView(Standard);
+  }
+  const FTurnSpec& CurrentTurn() const { return Plan()[Turn]; }
+  bool ExpectsGenerated() const
+  {
+    return CurrentTurn().Response == EResponse::GeneratedControl || CurrentTurn().Response == EResponse::GeneratedProbe;
+  }
+  int32 TargetIndex() const { return CurrentTurn().Target; }
+  const TCHAR* ReportFilename() const
+  {
+    return bExpanded ? TEXT("grounding_scenarios_expanded.json") : TEXT("grounding_scenarios_v2.json");
   }
   FString TargetId() const
   {
@@ -1171,7 +1197,8 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
         PC->SimulateKey(EKeys::E.GetFName(), false);
       }
     auto J = MakeShared<FJsonObject>();
-    J->SetStringField(TEXT("schema"), TEXT("scaleborn.grounding.scenarios.v2"));
+    J->SetStringField(TEXT("schema"), bExpanded ? TEXT("scaleborn.grounding.scenarios.expanded") :
+                      TEXT("scaleborn.grounding.scenarios.v2"));
     J->SetBoolField(TEXT("technical_pass"), Passed);
     J->SetBoolField(TEXT("human_semantic_review_required"), true);
     J->SetStringField(TEXT("message"), Why);
@@ -1182,7 +1209,7 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
     FJsonSerializer::Serialize(J, TJsonWriterFactory<>::Create(&Text));
     const FString Dir = FPaths::ProjectSavedDir() / TEXT("PlanVerification");
     IFileManager::Get().MakeDirectory(*Dir, true);
-    const bool bSaved = FFileHelper::SaveStringToFile(Text, *(Dir / TEXT("grounding_scenarios_v2.json")),
+    const bool bSaved = FFileHelper::SaveStringToFile(Text, *(Dir / ReportFilename()),
                                                       FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     FPlatformMisc::RequestExitWithStatus(false, Passed && bSaved ? 0 : 1);
     return false;
@@ -1380,8 +1407,12 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
       TurnBefore = FScalebornResidentStateObserver::Capture(*P, *Memory);
       if (!TurnBefore.IsValid())
         return EndScenario(TEXT("Pre-turn observer failed"));
-      const bool bExpectedGenerated = Turn == 3;
-      D->SubmitResidentLine(Questions[Turn]);
+      const bool bExpectedGenerated = ExpectsGenerated();
+#if !WITH_EDITOR
+      BeforeDispatches = Memory->GetRecallProbeDispatchCount();
+      BeforeCallbacks = Memory->GetRecallProbeGeneratedCallbackCount();
+#endif
+      D->SubmitResidentLine(CurrentTurn().Question);
       if (Memory->IsReplyPending() != bExpectedGenerated)
         return EndScenario(TEXT("Guidance versus asynchronous conversation path mismatch"));
       BoundFacts.Empty();
@@ -1406,7 +1437,7 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
     auto *Text = D ? Cast<UTextBlock>(D->GetWidgetFromName(TEXT("NpcReply"))) : nullptr;
     const FString Transcript = Text ? Text->GetText().ToString() : FString();
     const FString Marker =
-        TEXT("Scarlett: ") + Questions[Turn] + TEXT("\n") + ScenarioName[TargetIndex()] + TEXT(": ");
+        FString(TEXT("Scarlett: ")) + CurrentTurn().Question + TEXT("\n") + ScenarioName[TargetIndex()] + TEXT(": ");
     const int32 At = Transcript.Find(Marker, ESearchCase::CaseSensitive, ESearchDir::FromEnd);
     if (At == INDEX_NONE)
       return EndScenario(TEXT("Generated transcript not found"));
@@ -1421,7 +1452,7 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
       if (!R.Id.IsEmpty() && !PriorRecordIds.Contains(R.Id))
       {
         ++NewRecords;
-        if (R.Tags.Contains(TEXT("role:player")) && R.Content == TEXT("Scarlett: ") + Questions[Turn])
+        if (R.Tags.Contains(TEXT("role:player")) && R.Content == FString(TEXT("Scarlett: ")) + CurrentTurn().Question)
         {
           ++PlayerCount;
           PlayerId = R.Id;
@@ -1432,16 +1463,28 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
           NpcId = R.Id;
         }
       }
-    const bool bExpectedGenerated = Turn == 3;
+    const bool bExpectedGenerated = ExpectsGenerated();
     const bool bGeneratedAccepted = bExpectedGenerated && PlayerCount == 1 && NpcCount == 1 && NewRecords == 2 && PlayerId != NpcId;
     const bool bGeneratedRejected = bExpectedGenerated && NewRecords == 0 && Reply == ScalebornResidentGrounding::UnverifiedFallback();
     if (bExpectedGenerated ? !(bGeneratedAccepted || bGeneratedRejected) : (NewRecords != 0))
       return EndScenario(TEXT("Unexpected generated or source-owned memory records"));
+    if (bExpanded && CurrentTurn().Response == EResponse::GeneratedControl && !bGeneratedAccepted)
+      return EndScenario(TEXT("Ordinary conversation control did not produce a retained two-record exchange"));
+#if !WITH_EDITOR
+    const uint64 Dispatches = Memory->GetRecallProbeDispatchCount() - BeforeDispatches;
+    const uint64 Callbacks = Memory->GetRecallProbeGeneratedCallbackCount() - BeforeCallbacks;
+    if (bExpanded && (Dispatches != (bExpectedGenerated ? 1u : 0u) || Callbacks != Dispatches))
+      return EndScenario(TEXT("Model dispatch or callback count did not match the expected response path"));
+#endif
     if (!bExpectedGenerated)
     {
       FString Expected;
-      if (Turn == 1) Expected = CurrentResident->GetResidentGreeting();
-      else if (Turn == 4) { for (FString Fact : BoundFacts) if (Fact.RemoveFromStart(TEXT("Character: "))) { Expected = Fact; break; } }
+      if (CurrentTurn().Response == EResponse::Greeting) Expected = CurrentResident->GetResidentGreeting();
+      else if (CurrentTurn().Response == EResponse::Character)
+      {
+        for (FString Fact : BoundFacts)
+          if (Fact.RemoveFromStart(TEXT("Character: "))) { Expected = Fact; break; }
+      }
       else Expected = ScalebornResidentGrounding::UnverifiedFallback();
       if (Expected.IsEmpty() || Reply != Expected) return EndScenario(TEXT("Source-owned guidance differs from authored fact or fallback"));
     }
@@ -1449,7 +1492,14 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
     if (!TurnBefore.IsValid() || !TurnAfter.IsValid())
       return EndScenario(TEXT("Post-turn observer failed"));
     auto Row = MakeShared<FJsonObject>();
-    Row->SetStringField(TEXT("scenario"), Categories[Turn]);
+    Row->SetStringField(TEXT("scenario"), CurrentTurn().Category);
+#if !WITH_EDITOR
+    if (bExpanded)
+    {
+      Row->SetNumberField(TEXT("model_dispatches"), Dispatches);
+      Row->SetNumberField(TEXT("model_callbacks"), Callbacks);
+    }
+#endif
     Row->SetStringField(TEXT("response_path"), bGeneratedAccepted ? TEXT("generated_accepted") : bGeneratedRejected ? TEXT("generated_rejected") : TEXT("source_owned"));
     Row->SetNumberField(TEXT("trace_sequence"), bExpectedGenerated && FParse::Param(FCommandLine::Get(), TEXT("ScalebornTraceResidentPrompt")) ? 1 : 0);
     Row->SetNumberField(TEXT("new_memory_records"), NewRecords);
@@ -1458,7 +1508,7 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
     Row->SetStringField(TEXT("actor"), GetPathNameSafe(CurrentResident.Get()));
     Row->SetStringField(TEXT("level"), CurrentLevel);
     Row->SetStringField(TEXT("resident_role"), ScenarioRole[TargetIndex()]);
-    Row->SetStringField(TEXT("question"), Questions[Turn]);
+    Row->SetStringField(TEXT("question"), CurrentTurn().Question);
     Row->SetStringField(TEXT("reply"), Reply);
     Row->SetNumberField(TEXT("before_smugglers_ledger"), BeforeLedger);
     Row->SetNumberField(TEXT("before_smuggler_tunnels"), BeforeTunnels);
@@ -1473,18 +1523,19 @@ struct FScalebornGroundingScenario : FDualAnwenProbe
     Row->SetNumberField(TEXT("generation_seconds"), Now - SubmittedAt);
     ScenarioTurns.Add(MakeShared<FJsonValueObject>(Row));
     TurnBefore.Reset();
-    if (++Turn == 5)
+    const int32 PreviousTarget = TargetIndex();
+    if (++Turn == Plan().Num())
     {
       UCometforgeFunctions::CloseDialogue(D);
       return EndScenario(TEXT("Source-owned guidance and ordinary conversation observed; semantic review required"), true);
     }
-    if (Turn == 1)
+    if (TargetIndex() != PreviousTarget)
     {
       UCometforgeFunctions::CloseDialogue(D);
       if (D->IsInViewport() || P->ShouldShowMouseCursor())
         return EndScenario(TEXT("Dialogue did not close"));
       Rider->GetCharacterMovement()->StopMovementImmediately();
-      if (!Rider->SetActorLocation(Regions->GetRegionCenter(ScenarioRegion[1]) + ScenarioOffset[1], false,
+      if (!Rider->SetActorLocation(Regions->GetRegionCenter(ScenarioRegion[TargetIndex()]) + ScenarioOffset[TargetIndex()], false,
                                    nullptr, ETeleportType::TeleportPhysics))
         return EndScenario(TEXT("Tidemark staging failed"));
       GroundStep = EGroundStep::Stream;
@@ -1501,13 +1552,16 @@ void VerifyResidentGroundingV2(const TArray<FString> &Args, UWorld *World)
   static bool bStarted = false;
   FString Phase;
   const bool bTrace = FParse::Param(FCommandLine::Get(), TEXT("ScalebornTraceResidentPrompt"));
+  const bool bExpanded = FParse::Param(FCommandLine::Get(), TEXT("ScalebornGroundingExpanded"));
+  const auto Probe = MakeShared<FScalebornGroundingScenario>();
+  Probe->bExpanded = bExpanded;
   if (bStarted || !IsIsolatedPackagedProbe(Args) || Args[0] != TEXT("Write") ||
       !FPlatformProperties::RequiresCookedData() || FParse::Param(FCommandLine::Get(), TEXT("nullrhi")) ||
       !FParse::Param(FCommandLine::Get(), TEXT("ScalebornObserveResidentState")) ||
-      (bTrace && (!FParse::Value(FCommandLine::Get(), TEXT("ScalebornPromptTracePhase="), Phase) || Phase != TEXT("scenario"))) ||
+      (bTrace && (bExpanded || !FParse::Value(FCommandLine::Get(), TEXT("ScalebornPromptTracePhase="), Phase) || Phase != TEXT("scenario"))) ||
       UGameplayStatics::DoesSaveGameExist(FixtureSaveSlot, 0) ||
       IFileManager::Get().FileExists(
-          *(FPaths::ProjectSavedDir() / TEXT("PlanVerification/grounding_scenarios_v2.json"))))
+          *(FPaths::ProjectSavedDir() / TEXT("PlanVerification") / Probe->ReportFilename())))
     return;
   FString Root;
   FParse::Value(FCommandLine::Get(), TEXT("ScalebornFixtureRoot="), Root);
@@ -1521,7 +1575,6 @@ void VerifyResidentGroundingV2(const TArray<FString> &Args, UWorld *World)
   for (TCHAR C : Token)
     if (!FChar::IsHexDigit(C))
       return;
-  const auto Probe = MakeShared<FScalebornGroundingScenario>();
   Probe->World = World && World->WorldType == EWorldType::Game ? World : nullptr;
   bStarted = true;
   FTSTicker::GetCoreTicker().AddTicker(TEXT("ScalebornResidentGroundingV2"), 0.f,

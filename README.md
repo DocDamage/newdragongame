@@ -4,7 +4,7 @@
 
 Explore an island world on foot, in the saddle, in the air, and under the sea. Climb cliffs, swing on ropes, slide down dunes and snowfields, and take to the sky on dragonback. Fight with blades, bows, firearms, chains, and magic. Hunt down seven world bosses to restore a broken sword, or slow down at home to fish, farm, and build.
 
-![The whole Scaleborn world, rendered from above](Docs/Media/world_map.jpg)
+![North-up Scaleborn world map showing Pirate Beach and the surrounding islands after the coastline update](Docs/Media/world_map.jpg)
 
 [The game](#the-game) · [The world](#the-world) · [Features](#features) · [Play as Scarlett](#play-as-scarlett) · [Ride the dragon](#ride-the-dragon) · [Getting started](#getting-started) · [Where to get the assets](#where-to-get-the-assets) · [Development status](Docs/Development%20Status.md)
 

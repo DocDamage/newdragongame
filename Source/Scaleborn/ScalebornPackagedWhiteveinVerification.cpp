@@ -1,6 +1,7 @@
 #include "CoreMinimal.h"
 
 #if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Containers/Ticker.h"
@@ -18,6 +19,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProperties.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
@@ -25,8 +27,11 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "ScalebornFabRegions.h"
 #include "ScalebornGroundSurface.h"
+#include "ScalebornPlayerController.h"
+#include "ScalebornSandSlide.h"
 #include "ScalebornSnow.h"
 #include "Serialization/JsonSerializer.h"
+#include "UObject/UnrealType.h"
 
 namespace
 {
@@ -35,6 +40,10 @@ namespace
 	const FVector StartOffset(-10233., 114896., 557.755515);
 	const FVector EndOffset(-11233., 116396., 503.119493);
 	constexpr int32 VillageLevelCount = 5;
+	const FVector MineStart(-179135.68, -384985.38, 18522.77);
+	const FVector MineWaypoints[] = {FVector(-176459.10, -385360.64, 18043.74),
+		FVector(-175679.31, -384810.68, 17956.70), FVector(-174465.64, -385184.72, 17956.70),
+		FVector(-174368.11, -385738.89, 17956.70), FVector(-174874.60, -385582.79, 17956.70)};
 
 	TArray<TSharedPtr<FJsonValue>> Coordinates(const FVector& Point)
 	{
@@ -42,7 +51,9 @@ namespace
 			MakeShared<FJsonValueNumber>(Point.Z)};
 	}
 
-	enum class EBoundaryStage { Startup, Load, Settle, Walk, CaptureWait, Unload };
+	enum class EBoundaryStage { Startup, Load, Settle, Walk, CaptureWait, Unload,
+		MineWait, MineGround, MineWalk, MineFrame, SnowSurvey, SnowGround, SnowRun, SnowStop };
+	enum class EWhiteveinExtra { None, Mine, SnowSlide };
 
 	struct FWhiteveinBoundaryProbe
 	{
@@ -68,6 +79,34 @@ namespace
 		bool bBare = false;
 		bool bCovered = false;
 		bool bTransitionCaptured = false;
+		EWhiteveinExtra Extra = EWhiteveinExtra::None;
+		TWeakObjectPtr<UStaticMeshComponent> Mine;
+		TWeakObjectPtr<UPrimitiveComponent> MineTread;
+		int32 MineLeg = 0;
+		TWeakObjectPtr<AScalebornPlayerController> SnowPlayer;
+		TWeakObjectPtr<UScalebornSandSlideComponent> Slide;
+		TWeakObjectPtr<UScalebornSnowTracksComponent> Tracks;
+		int32 SlopeGridIndex = 0;
+		int32 SlopeGrid = 0;
+		double SlopeScore = TNumericLimits<double>::Max();
+		FVector SlopeStart = FVector::ZeroVector;
+		FVector SlopeDirection = FVector::ZeroVector;
+		FVector SlideFirstPosition = FVector::ZeroVector;
+		double SlideRunStart = 0.;
+		double SlideSequenceStart = -1.;
+		double BestSlideSequence = 0.;
+		double PeakSlideSpeed = 0.;
+		float NormalWalkableAngle = 0.f;
+		int32 PreviousTrackCount = 0;
+		int32 TrackIncreaseDuringSlide = 0;
+		bool bSnowForward = false;
+
+		void SetSnowForward(bool bHeld)
+		{
+			if (bSnowForward == bHeld) return;
+			if (SnowPlayer.IsValid()) SnowPlayer->SimulateKey(TEXT("W"), bHeld);
+			bSnowForward = bHeld;
+		}
 
 		void Advance(EBoundaryStage Next, const TCHAR* Name)
 		{
@@ -80,6 +119,8 @@ namespace
 
 		bool Finish(bool bPassed, const TCHAR* Message)
 		{
+			if (bSnowForward && SnowPlayer.IsValid()) SnowPlayer->SimulateKey(TEXT("W"), false);
+			if (Extra == EWhiteveinExtra::SnowSlide) SetSnowForward(false);
 			Crossing->SetArrayField(TEXT("samples"), Samples);
 			Report->SetArrayField(TEXT("crossings"), Crossings);
 			if (!bPassed && (Crossings.IsEmpty() || Crossings.Last()->AsObject().Get() != &Crossing.Get()))
@@ -171,6 +212,347 @@ namespace
 			FScreenshotRequest::RequestScreenshot(Filename, false, false, false, FIntRect(), true);
 		}
 
+		bool IsSouthwestFloor(const UPrimitiveComponent* Part) const
+		{
+			const auto* Mesh = Cast<UStaticMeshComponent>(Part);
+			const AActor* Owner = Mesh ? Mesh->GetOwner() : nullptr;
+			return Mesh && Mesh->GetStaticMesh() && Mesh->GetStaticMesh()->GetFName() == TEXT("SM_SouthwestIsland")
+				&& Owner && Owner->GetLevel() == World->PersistentLevel && Owner->ActorHasTag(Southwest)
+				&& Owner->ActorHasTag(TEXT("ScalebornReferenceTerrain"));
+		}
+
+		void RecordCamera(const TCHAR* Label, const APlayerController& Player)
+		{
+			if (!Player.PlayerCameraManager) return;
+			const auto& Camera = *Player.PlayerCameraManager;
+			const auto Row = MakeShared<FJsonObject>();
+			Row->SetArrayField(TEXT("eye_cm"), Coordinates(Camera.GetCameraLocation()));
+			Row->SetArrayField(TEXT("rider_cm"), Coordinates(Rider->GetActorLocation()));
+			Row->SetStringField(TEXT("rotation"), Camera.GetCameraRotation().ToString());
+			Row->SetNumberField(TEXT("fov_degrees"), Camera.GetFOVAngle());
+			Crossing->SetObjectField(Label, Row);
+		}
+
+		bool BeginMine(APlayerController& Player)
+		{
+			const auto* Streams = Regions->FindTrackedRegionStreams(Southwest);
+			if (!Streams) return true;
+			AActor* Site = nullptr;
+			int32 MatchingOpenings = 0;
+			TArray<TSharedPtr<FJsonValue>> Candidates;
+			for (TActorIterator<AActor> It(World.Get()); It; ++It)
+			{
+				if (!It->ActorHasTag(TEXT("Whitevein"))) continue;
+				const bool bOwnedByVillage = Streams->ContainsByPredicate([&It](const auto& Stream)
+				{
+					return Stream.IsValid() && Stream->GetLoadedLevel() == It->GetLevel();
+				});
+				TInlineComponentArray<UStaticMeshComponent*> Parts(*It);
+				for (UStaticMeshComponent* Part : Parts)
+				{
+					if (!Part->GetStaticMesh() || Part->GetStaticMesh()->GetFName() != TEXT("SM_Mine_Construction_Site")) continue;
+					const FVector Opening = Part->GetComponentTransform().TransformPosition(FVector(-285., 78., 0.));
+					const auto Candidate = MakeShared<FJsonObject>();
+					Candidate->SetStringField(TEXT("component"), Part->GetPathName());
+					Candidate->SetArrayField(TEXT("opening_cm"), Coordinates(Opening));
+					const bool bPawnFloor = Part->IsQueryCollisionEnabled() && Part->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block;
+					Candidate->SetBoolField(TEXT("tracked_region"), bOwnedByVillage);
+					Candidate->SetBoolField(TEXT("pawn_floor_collision"), bPawnFloor);
+					Candidates.Add(MakeShared<FJsonValueObject>(Candidate));
+					// The snow layer shares the mesh and transform. Only the constructed floor blocks the rider.
+					if (!bOwnedByVillage || !bPawnFloor || !Opening.Equals(MineWaypoints[UE_ARRAY_COUNT(MineWaypoints) - 1], 25.)) continue;
+					++MatchingOpenings;
+					Site = *It;
+					Mine = Part;
+					Destination = Opening;
+				}
+			}
+			Crossing->SetArrayField(TEXT("mine_candidates"), Candidates);
+			if (MatchingOpenings > 1)
+				return Finish(false, TEXT("More than one mine matched the surveyed Whitevein opening"));
+			if (!Site) return true;
+			TInlineComponentArray<UStaticMeshComponent*> Parts(Site);
+			for (UStaticMeshComponent* Part : Parts)
+				if (Part->ComponentHasTag(TEXT("ScalebornArchitectureApproach")))
+				{
+					if (MineTread.IsValid()) return Finish(false, TEXT("Expected one constructed approach tread"));
+					MineTread = Part;
+				}
+			if (!MineTread.IsValid()) return Finish(false, TEXT("Expected the authored mine approach tread"));
+
+			FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornWhiteveinMine), false, Rider.Get());
+			Query.AddIgnoredActor(Site);
+			FHitResult Floor;
+			const FVector Sweep(0., 0., 1100.);
+			if (!World->LineTraceSingleByObjectType(Floor, MineStart + Sweep, MineStart - Sweep,
+					FCollisionObjectQueryParams(ECC_WorldStatic), Query)
+				|| !IsSouthwestFloor(Floor.GetComponent()) || Floor.ImpactNormal.Z < .72)
+				return Finish(false, TEXT("Mine plaza start did not hit walkable Southwest terrain"));
+			Terrain = Floor.GetComponent();
+			Crossing->SetStringField(TEXT("mine"), Mine->GetPathName());
+			Crossing->SetStringField(TEXT("mine_asset"), Mine->GetStaticMesh()->GetPathName());
+			Crossing->SetStringField(TEXT("approach_tread"), MineTread->GetPathName());
+			Crossing->SetStringField(TEXT("terrain_component"), Terrain->GetPathName());
+			Crossing->SetArrayField(TEXT("target_cm"), Coordinates(Destination));
+			const FVector Drop = Floor.ImpactPoint + FVector(0., 0., Rider->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 5.);
+			if (!Rider->SetActorLocation(Drop, false, nullptr, ETeleportType::TeleportPhysics))
+				return Finish(false, TEXT("Could not place rider at the surveyed mine plaza"));
+			Rider->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+			Player.SetControlRotation(FRotator(-8., (MineWaypoints[0] - Drop).Rotation().Yaw, 0.));
+			Advance(EBoundaryStage::MineGround, TEXT("grounding at the Whitevein plaza"));
+			return true;
+		}
+
+		bool TickMine(APlayerController& Player)
+		{
+			if (Stage == EBoundaryStage::MineWait) return BeginMine(Player);
+			if (!Mine.IsValid() || !MineTread.IsValid() || !Terrain.IsValid())
+				return Finish(false, TEXT("Live Whitevein mine, tread or terrain was lost"));
+			auto* Move = Rider->GetCharacterMovement();
+			const FHitResult& Hit = Move->CurrentFloor.HitResult;
+			const auto* Part = Hit.GetComponent();
+			if (Stage == EBoundaryStage::MineGround)
+			{
+				if (!Move->IsMovingOnGround()) return true;
+				if (Part != Terrain.Get()) return Finish(false, TEXT("Rider grounded on an unexpected plaza support"));
+				if (++SettledFrames < 32) return true;
+				RecordCamera(TEXT("plaza_camera"), Player);
+				Capture(TEXT("mine-plaza"));
+				Advance(EBoundaryStage::MineWalk, TEXT("walking the surveyed mine approach"));
+				return true;
+			}
+			if (Stage == EBoundaryStage::MineFrame)
+			{
+				if (!Move->IsMovingOnGround() || Part != Mine.Get())
+					return Finish(false, TEXT("Mine camera station lost its grounded constructed floor"));
+				if (++SettledFrames < 32) return true;
+				RecordCamera(TEXT("entrance_camera"), Player);
+				Capture(TEXT("mine-entrance"));
+				Advance(EBoundaryStage::CaptureWait, TEXT("finalizing mine evidence"));
+				return true;
+			}
+			const double Now = World->GetTimeSeconds();
+			if (Now == LastSampleTime) return true;
+			LastSampleTime = Now;
+			const FVector At = Rider->GetActorLocation();
+			const double Remaining = FVector::Dist2D(At, Destination);
+			const auto Row = MakeShared<FJsonObject>();
+			Row->SetNumberField(TEXT("world_seconds"), Now);
+			Row->SetNumberField(TEXT("frame"), double(GFrameCounter));
+			Row->SetNumberField(TEXT("waypoint"), MineLeg);
+			Row->SetNumberField(TEXT("remaining_cm"), Remaining);
+			Row->SetArrayField(TEXT("rider_cm"), Coordinates(At));
+			Row->SetArrayField(TEXT("floor_cm"), Coordinates(Hit.ImpactPoint));
+			Row->SetBoolField(TEXT("grounded"), Move->IsMovingOnGround());
+			Row->SetStringField(TEXT("floor"), GetPathNameSafe(Part));
+			const AActor* Support = Part ? Part->GetOwner() : nullptr;
+			const auto* StaticFloor = Cast<UStaticMeshComponent>(Part);
+			Row->SetStringField(TEXT("floor_asset"), StaticFloor ? GetPathNameSafe(StaticFloor->GetStaticMesh()) : FString());
+			const bool bWhiteveinConstruction = Support && Support->ActorHasTag(TEXT("Whitevein"))
+				&& Support->GetLevel() == Mine->GetOwner()->GetLevel();
+			Row->SetBoolField(TEXT("whitevein_construction"), bWhiteveinConstruction);
+			Samples.Add(MakeShared<FJsonValueObject>(Row));
+			if (!Move->IsMovingOnGround() || !Part || !Move->IsWalkable(Hit)
+				|| (Part != Terrain.Get() && !bWhiteveinConstruction))
+				return Finish(false, TEXT("Mine route lost an expected grounded support"));
+			constexpr int32 LastLeg = UE_ARRAY_COUNT(MineWaypoints) - 1;
+			if (MineLeg < LastLeg && FVector::Dist2D(At, MineWaypoints[MineLeg]) <= 80.) ++MineLeg;
+			if (MineLeg == LastLeg && Remaining <= 46.)
+			{
+				if (Part != Mine.Get()) return Finish(false, TEXT("Rider reached range without standing on the mine floor"));
+				Rider->ConsumeMovementInputVector();
+				Move->StopMovementImmediately();
+				Player.SetControlRotation(FRotator(-8., 166.35112, 0.));
+				Advance(EBoundaryStage::MineFrame, TEXT("settling the matched grounded mine entrance camera"));
+				return true;
+			}
+			const FVector Delta = (MineLeg == LastLeg ? Destination : MineWaypoints[MineLeg]) - At;
+			Player.SetControlRotation(FRotator(-8., Delta.Rotation().Yaw, 0.));
+			Rider->AddMovementInput(Delta.GetSafeNormal2D(), .6f, false);
+			return true;
+		}
+
+		bool SnowFloorAt(const FVector& Hint, double Extent, float MinimumSnow, FHitResult& Hit) const
+		{
+			const FVector Lift(0., 0., Extent);
+			return ScalebornGroundSurface::Trace(*World.Get(), Hint + Lift, Hint - Lift, Rider.Get(), Hit)
+				&& IsSouthwestFloor(Hit.GetComponent()) && Hit.ImpactPoint.Z > 85.
+				&& Hit.PhysMaterial.IsValid() && Hit.PhysMaterial->GetFName() == TEXT("PM_SB_Snow")
+				&& UScalebornSnowLibrary::GetSnowAmount(World.Get(), Hit.ImpactPoint) >= MinimumSnow;
+		}
+
+		bool SurveySnowSlide(APlayerController& Player)
+		{
+			// Search the mine vicinity first. The broader fallback is still confined to the same island mesh.
+			const double Pitch = SlopeGrid == 0 ? 800. : 2200.;
+			FVector Origin = SlopeGrid == 0 ? MineStart : AScalebornFabRegions::GetRegionCenter(Southwest);
+			Origin.Z = 18000.;
+			constexpr int32 Side = 41;
+			constexpr int32 Batch = 96;
+			const int32 BatchEnd = FMath::Min(SlopeGridIndex + Batch, Side * Side);
+			for (; SlopeGridIndex < BatchEnd; ++SlopeGridIndex)
+			{
+				const FVector Hint = Origin + FVector((SlopeGridIndex / Side - Side / 2) * Pitch,
+					(SlopeGridIndex % Side - Side / 2) * Pitch, 0.);
+				FHitResult StartHit;
+				if (!SnowFloorAt(Hint, 17900., .95f, StartHit)) continue;
+				const double Angle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(StartHit.ImpactNormal.Z, 0., 1.)));
+				if (Angle < 20. || Angle > 36. || FMath::Abs(Angle - 28.) >= SlopeScore) continue;
+				const FVector Down = StartHit.ImpactNormal.GetSafeNormal2D();
+				FHitResult Landing;
+				if (!SnowFloorAt(StartHit.ImpactPoint - Down * 150., 260., .90f, Landing)
+					|| Landing.GetComponent() != StartHit.GetComponent()) continue;
+				FVector Previous = StartHit.ImpactPoint;
+				TArray<TSharedPtr<FJsonValue>> Line;
+				Line.Add(MakeShared<FJsonValueArray>(Coordinates(Landing.ImpactPoint)));
+				Line.Add(MakeShared<FJsonValueArray>(Coordinates(Previous)));
+				for (int32 Step = 1; Step <= 5; ++Step)
+				{
+					const FVector HintStep = FVector(StartHit.ImpactPoint.X, StartHit.ImpactPoint.Y, Previous.Z) + Down * (300. * Step);
+					FHitResult Next;
+					if (!SnowFloorAt(HintStep, 400., .6f, Next) || Next.GetComponent() != StartHit.GetComponent()
+						|| Previous.Z - Next.ImpactPoint.Z < 18. || Previous.Z - Next.ImpactPoint.Z > 255.) break;
+					Previous = Next.ImpactPoint;
+					Line.Add(MakeShared<FJsonValueArray>(Coordinates(Previous)));
+				}
+				if (Line.Num() < 6) continue;
+				SlopeScore = FMath::Abs(Angle - 28.);
+				SlopeDirection = Down;
+				SlopeStart = Landing.ImpactPoint;
+				Terrain = Landing.GetComponent();
+				Crossing->SetNumberField(TEXT("start_slope_degrees"), Angle);
+				Crossing->SetArrayField(TEXT("slope_survey_cm"), Line);
+			}
+			if (SlopeGridIndex < Side * Side) return true;
+			if (!Terrain.IsValid())
+			{
+				if (SlopeGrid != 0) return Finish(false, TEXT("No surveyed snow slide slope on the Southwest reference terrain"));
+				++SlopeGrid;
+				SlopeGridIndex = 0;
+				return true;
+			}
+			SnowPlayer = Cast<AScalebornPlayerController>(&Player);
+			Slide = Rider->FindComponentByClass<UScalebornSandSlideComponent>();
+			Tracks = Rider->FindComponentByClass<UScalebornSnowTracksComponent>();
+			if (!SnowPlayer.IsValid() || !Slide.IsValid() || !Slide->GetSlideLogic() || !Tracks.IsValid())
+				return Finish(false, TEXT("Native rider input, snow tracks or slide components were not installed"));
+			Crossing->SetStringField(TEXT("slide_logic"), Slide->GetSlideLogic()->GetClass()->GetPathName());
+			Crossing->SetStringField(TEXT("terrain"), Terrain->GetPathName());
+			Crossing->SetArrayField(TEXT("downhill"), Coordinates(SlopeDirection));
+			const FVector Drop = SlopeStart + FVector(0., 0., Rider->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 5.);
+			const FRotator Facing = SlopeDirection.Rotation();
+			if (!Rider->SetActorLocationAndRotation(Drop, Facing, false, nullptr, ETeleportType::TeleportPhysics))
+				return Finish(false, TEXT("Could not place rider on surveyed snow slope"));
+			Rider->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+			Player.SetControlRotation(FRotator(-15., Facing.Yaw, 0.));
+			Advance(EBoundaryStage::SnowGround, TEXT("grounding upslope before native input"));
+			return true;
+		}
+
+		bool HasSnowSpray() const
+		{
+			const UActorComponent* Logic = Slide->GetSlideLogic();
+			const auto* Property = Logic ? FindFProperty<FObjectPropertyBase>(Logic->GetClass(), TEXT("ParticleComp")) : nullptr;
+			const auto* Particles = Property ? Cast<UPrimitiveComponent>(Property->GetObjectPropertyValue_InContainer(Logic)) : nullptr;
+			if (!Particles) return false;
+			for (int32 Index = 0; Index < Particles->GetNumMaterials(); ++Index)
+			{
+				const auto* Material = Particles->GetMaterial(Index);
+				if (Material && Material->GetFName() == TEXT("M_SB_SnowSpray")) return true;
+			}
+			return false;
+		}
+
+		bool TickSnowSlide(APlayerController& Player)
+		{
+			if (Stage == EBoundaryStage::SnowSurvey) return SurveySnowSlide(Player);
+			if (!SnowPlayer.IsValid() || !Slide.IsValid() || !Tracks.IsValid() || !Terrain.IsValid())
+				return Finish(false, TEXT("Live snow slide components were lost"));
+			auto* Move = Rider->GetCharacterMovement();
+			const double Now = World->GetTimeSeconds();
+			if (Now == LastSampleTime) return true;
+			LastSampleTime = Now;
+			const FHitResult& Floor = Move->CurrentFloor.HitResult;
+			if (Stage == EBoundaryStage::SnowGround)
+			{
+				if (!Move->IsMovingOnGround()) return true;
+				if (Floor.GetComponent() != Terrain.Get() || Slide->IsSliding())
+					return Finish(false, TEXT("Snow start must ground without an active slide"));
+				if (++SettledFrames < 15) return true;
+				NormalWalkableAngle = Move->GetWalkableFloorAngle();
+				PreviousTrackCount = Tracks->GetTrackCount();
+				SlideRunStart = Now;
+				SnowPlayer->SimulateKey(TEXT("W"), true);
+				bSnowForward = true;
+				Advance(EBoundaryStage::SnowRun, TEXT("giving ordinary downhill input"));
+				return true;
+			}
+			if (Stage == EBoundaryStage::SnowStop)
+			{
+				if (!Slide->IsSliding() && Move->IsMovingOnGround()
+					&& Floor.GetComponent() == Terrain.Get() && FMath::IsNearlyEqual(Move->GetWalkableFloorAngle(), NormalWalkableAngle))
+				{
+					Crossing->SetBoolField(TEXT("normal_walk_restored"), true);
+					Crossing->SetNumberField(TEXT("contiguous_slide_seconds"), BestSlideSequence);
+					Crossing->SetNumberField(TEXT("peak_downhill_speed_cm_s"), PeakSlideSpeed);
+					Crossing->SetNumberField(TEXT("tracks_added_during_slide"), TrackIncreaseDuringSlide);
+					Advance(EBoundaryStage::CaptureWait, TEXT("finalizing snow slide evidence"));
+				}
+				return true;
+			}
+			FHitResult Ground;
+			const bool bSliding = Slide->IsSliding();
+			const bool bTraced = UScalebornGroundSurfaceLibrary::TraceCharacterGround(Rider.Get(), Ground);
+			const auto Surface = UScalebornGroundSurfaceLibrary::ClassifyGroundHit(World.Get(), Ground);
+			const double DownhillSpeed = FVector::DotProduct(SlopeDirection, Rider->GetVelocity());
+			const double Snow = UScalebornSnowLibrary::GetSnowAmount(World.Get(), Floor.ImpactPoint);
+			const bool bSnowSpray = bSliding && HasSnowSpray();
+			const int32 TrackCount = Tracks->GetTrackCount();
+			const auto Row = MakeShared<FJsonObject>();
+			Row->SetNumberField(TEXT("world_seconds"), Now);
+			Row->SetNumberField(TEXT("frame"), double(GFrameCounter));
+			Row->SetBoolField(TEXT("native_sliding"), bSliding);
+			Row->SetBoolField(TEXT("grounded"), Move->IsMovingOnGround());
+			Row->SetNumberField(TEXT("snow"), Snow);
+			Row->SetNumberField(TEXT("downhill_speed_cm_s"), DownhillSpeed);
+			Row->SetNumberField(TEXT("track_count"), TrackCount);
+			Row->SetBoolField(TEXT("snow_spray_material"), bSnowSpray);
+			Row->SetStringField(TEXT("surface"), StaticEnum<EScalebornGroundSurface>()->GetNameStringByValue(int64(Surface)));
+			Row->SetStringField(TEXT("physical_material"), GetPathNameSafe(Ground.PhysMaterial.Get()));
+			Row->SetStringField(TEXT("floor"), GetPathNameSafe(Floor.GetComponent()));
+			Row->SetStringField(TEXT("trace_component"), GetPathNameSafe(Ground.GetComponent()));
+			Row->SetArrayField(TEXT("rider_cm"), Coordinates(Rider->GetActorLocation()));
+			Samples.Add(MakeShared<FJsonValueObject>(Row));
+			if (bSliding && Move->IsMovingOnGround() && Floor.GetComponent() == Terrain.Get()
+				&& bTraced && Ground.GetComponent() == Terrain.Get() && Surface == EScalebornGroundSurface::Snow
+				&& Snow > .5 && DownhillSpeed > 100.)
+			{
+				if (SlideSequenceStart < 0.)
+				{
+					SlideSequenceStart = Now;
+					SlideFirstPosition = Rider->GetActorLocation();
+				}
+				BestSlideSequence = FMath::Max(BestSlideSequence, Now - SlideSequenceStart);
+				PeakSlideSpeed = FMath::Max(PeakSlideSpeed, DownhillSpeed);
+				TrackIncreaseDuringSlide += FMath::Max(0, TrackCount - PreviousTrackCount);
+				const double Travel = FVector::DotProduct(SlopeDirection, Rider->GetActorLocation() - SlideFirstPosition);
+				if (Now - SlideSequenceStart >= .5 && Travel >= 150. && bSnowSpray && TrackIncreaseDuringSlide > 0)
+				{
+					Crossing->SetNumberField(TEXT("qualified_downhill_travel_cm"), Travel);
+					RecordCamera(TEXT("slide_camera"), Player);
+					Capture(TEXT("snow-slide"));
+					SnowPlayer->SimulateKey(TEXT("W"), false);
+					bSnowForward = false;
+					Advance(EBoundaryStage::SnowStop, TEXT("verifying return from the native snow slide"));
+					return true;
+				}
+			}
+			else SlideSequenceStart = -1.;
+			PreviousTrackCount = TrackCount;
+			if (Now - SlideRunStart > 12.) return Finish(false, TEXT("No qualifying native snow slide with spray and grooves"));
+			return true;
+		}
+
 		bool ObserveWalk()
 		{
 			const double Now = World->GetTimeSeconds();
@@ -227,7 +609,8 @@ namespace
 			const double Elapsed = FPlatformTime::Seconds() - StageStarted;
 			const bool bSlowStage = Stage == EBoundaryStage::Startup || Stage == EBoundaryStage::Load
 				|| Stage == EBoundaryStage::Unload;
-			if (Elapsed > (bSlowStage ? 180. : 30.)) return Finish(false, TEXT("Fixture stage timed out"));
+			const double Timeout = bSlowStage ? 180. : Stage == EBoundaryStage::MineWalk ? 90. : 30.;
+			if (Elapsed > Timeout) return Finish(false, TEXT("Fixture stage timed out"));
 			if (!World.IsValid() && Stage == EBoundaryStage::Startup && GEngine)
 			{
 				for (const FWorldContext& Context : GEngine->GetWorldContexts())
@@ -321,9 +704,21 @@ namespace
 				}
 				Crossing->SetArrayField(TEXT("visible_village_levels"), Names);
 				Crossing->SetStringField(TEXT("stream_status"), Regions->GetStreamingStatus(Southwest));
+				if (Extra == EWhiteveinExtra::Mine)
+				{
+					Advance(EBoundaryStage::MineWait, TEXT("waiting for streamed Whitevein mine"));
+					return true;
+				}
+				if (Extra == EWhiteveinExtra::SnowSlide)
+				{
+					Advance(EBoundaryStage::SnowSurvey, TEXT("surveying live snowy Southwest slopes"));
+					return true;
+				}
 				return SurveyAndDrop(*Player);
 			}
 			if (!Regions->IsRegionVisible(Southwest)) return Finish(false, TEXT("Village stream unloaded during the walk"));
+			if (Stage != EBoundaryStage::CaptureWait && Extra == EWhiteveinExtra::Mine) return TickMine(*Player);
+			if (Stage != EBoundaryStage::CaptureWait && Extra == EWhiteveinExtra::SnowSlide) return TickSnowSlide(*Player);
 			if (Stage == EBoundaryStage::Settle)
 			{
 				const auto* Move = Rider->GetCharacterMovement();
@@ -346,6 +741,10 @@ namespace
 			Crossing->SetArrayField(TEXT("screenshots"), Images);
 			Crossing->SetArrayField(TEXT("samples"), Samples);
 			Crossings.Add(MakeShared<FJsonValueObject>(Crossing));
+			if (Extra == EWhiteveinExtra::Mine)
+				return Finish(true, TEXT("Grounded Whitevein mine approach completed"));
+			if (Extra == EWhiteveinExtra::SnowSlide)
+				return Finish(true, TEXT("Native Whitevein snow slide and grounded recovery completed"));
 			if (!bReStream || Crossings.Num() == 2)
 				return Finish(true, TEXT("Grounded snow boundary traversal completed"));
 			if (!StageRider(TEXT("NortheastReach"))) return Finish(false, TEXT("Could not stage the village unload"));
@@ -359,7 +758,7 @@ namespace
 		FString Root, UserDir;
 		const TCHAR* Command = FCommandLine::Get();
 		if (!FPlatformProperties::RequiresCookedData() || Args.IsEmpty() || Args.Num() > 2
-			|| (Args[0] != TEXT("Walk") && Args[0] != TEXT("ReStream"))
+			|| (Args[0] != TEXT("Walk") && Args[0] != TEXT("ReStream") && Args[0] != TEXT("Mine") && Args[0] != TEXT("SnowSlide"))
 			|| (Args.Num() == 2 && Args[1] != TEXT("Capture"))
 			|| (Args.Num() == 2 && FParse::Param(Command, TEXT("nullrhi")))
 			|| !FParse::Value(Command, TEXT("ScalebornFixtureRoot="), Root)
@@ -397,6 +796,8 @@ namespace
 		const auto Probe = MakeShared<FWhiteveinBoundaryProbe>();
 		Probe->Output = Output;
 		Probe->bReStream = Args[0] == TEXT("ReStream");
+		if (Args[0] == TEXT("Mine")) Probe->Extra = EWhiteveinExtra::Mine;
+		if (Args[0] == TEXT("SnowSlide")) Probe->Extra = EWhiteveinExtra::SnowSlide;
 		Probe->bCapture = Args.Num() == 2;
 		Probe->Report->SetStringField(TEXT("mode"), Args[0]);
 		Probe->Report->SetBoolField(TEXT("capture_requested"), Probe->bCapture);
@@ -406,7 +807,7 @@ namespace
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs WhiteveinBoundaryCommand(TEXT("scaleborn.TestPackagedWhiteveinBoundary"),
-		TEXT("Walk the Whitevein snow boundary on an isolated installed profile: Walk|ReStream [Capture]."),
+		TEXT("Replay the installed Whitevein boundary, mine, or snow slide: Walk|ReStream|Mine|SnowSlide [Capture]."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunWhiteveinBoundary));
 }
 #endif
