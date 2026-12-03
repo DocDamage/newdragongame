@@ -1,5 +1,7 @@
 #include "ScalebornResidentMemory.h"
 
+#include "Async/Async.h"
+#include "CometforgeDialogueScript.h"
 #include "CometforgeSettings.h"
 #include "CometforgeSubsystem.h"
 #include "Containers/StringConv.h"
@@ -147,6 +149,25 @@ bool UScalebornResidentMemory::RequestReply(UScalebornResidentDialogue& Dialogue
 	PendingPlayerText = Dialogue.Speaker + TEXT(": ") + PlayerLine;
 	ReplyDialogue = &Dialogue;
 	bReplyPending = true;
+	const bool bRememberStatement = !PlayerLine.Contains(TEXT("?")) &&
+		(PlayerLine.StartsWith(TEXT("Please remember "), ESearchCase::IgnoreCase) ||
+		 PlayerLine.StartsWith(TEXT("Remember "), ESearchCase::IgnoreCase));
+	if (bRememberStatement)
+	{
+		// Use the vendor's scripted conversation path so the original player statement and its
+		// acknowledgement receive ordinary memory records without adding invented context.
+		auto* Acknowledgement = NewObject<UCometforgeDialogueScript>(this);
+		Acknowledgement->DeflectionLines.Add(TEXT("I'll remember what you said."));
+		Brain->RegisterDialogue(Key, Acknowledgement, ECometTightness::ScriptedOnly, Dialogue.Persona);
+		bool bWasScripted = false;
+		FString Reply = Brain->Converse(Key, Dialogue.Speaker, PlayerLine, bWasScripted);
+		Brain->RegisterDialogue(Key, Dialogue.DialogueScript, Dialogue.Tightness, Dialogue.Persona);
+		AsyncTask(ENamedThreads::GameThread, [WeakThis = TWeakObjectPtr<UScalebornResidentMemory>(this), Reply = MoveTemp(Reply)]()
+		{
+			if (auto* Memory = WeakThis.Get()) Memory->CompleteReply(Reply);
+		});
+		return true;
+	}
 	Brain->RegisterDialogue(Key, Dialogue.DialogueScript, Dialogue.Tightness, Dialogue.Persona);
 	FCometforgeReplyDelegate ReplyCallback;
 	ReplyCallback.BindDynamic(this, &UScalebornResidentMemory::ReceiveReply);
@@ -164,6 +185,13 @@ void UScalebornResidentMemory::ReceiveReply(const FString& Reply)
 #if UE_BUILD_DEVELOPMENT && !WITH_EDITOR
     ++RecallProbeGeneratedCallbackCount;
 #endif
+	CompleteReply(Reply);
+}
+
+void UScalebornResidentMemory::CompleteReply(const FString& Reply)
+{
+	check(IsInGameThread());
+	if (!bReplyPending) return;
 	const TWeakObjectPtr<UScalebornResidentDialogue> Dialogue = ReplyDialogue;
 	ReplyDialogue.Reset();
 	const bool bSucceeded = !Reply.IsEmpty() && !Reply.StartsWith(TEXT("[Cometforge]"));

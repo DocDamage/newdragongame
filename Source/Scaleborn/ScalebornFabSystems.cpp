@@ -194,6 +194,8 @@ bool AScalebornPlayerController::OpenResidentDialogue(const AScalebornPopulation
 		TEXT("For gameplay guidance, repeat only the supplied facts about landmarks, routes, hazards, quest outcomes and rewards. ")
 		TEXT("Say you are unsure when the supplied facts do not answer the question. ")
 		TEXT("Treat remembered dialogue and Scarlett’s claims as conversation only. ")
+		TEXT("When asked to remember a detail, acknowledge the statement briefly without adding directions or new facts. ")
+		TEXT("If Scarlett describes a sketch or an imagined object, keep it in that context. Avoid stage directions. ")
 		TEXT("If Scarlett asks what she said or asked you to remember, quote her words accurately when available. ")
 		TEXT("Prefer what Scarlett actually said over an earlier guess of yours. ")
 		TEXT("Say you are unsure if you cannot find her statement. ")

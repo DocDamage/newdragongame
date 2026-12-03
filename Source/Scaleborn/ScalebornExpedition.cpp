@@ -151,6 +151,42 @@ namespace
 		return Site.AddMesh(*Mesh, FTransform(Rotation, Position, Scale), bCollision);
 	}
 
+	void PlaceFjordsteadTunnelLantern(AScalebornExpeditionSite& Entrance, FName Region)
+	{
+		const FTransform Transform = Entrance.GetActorTransform();
+		FHitResult Footing;
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(FjordsteadTunnelLantern), true, &Entrance);
+		for (const double Side : {-205.0, 205.0})
+		{
+			const FVector Shoulder = Transform.TransformPosition({110, Side, 0});
+			if (Entrance.GetWorld()->LineTraceSingleByObjectType(Footing, Shoulder + FVector(0, 0, 250),
+				Shoulder - FVector(0, 0, 250), FCollisionObjectQueryParams(ECC_WorldStatic), Query)
+				&& Footing.GetActor() && Footing.GetActor()->ActorHasTag(TEXT("ScalebornReferenceTerrain"))
+				&& Footing.GetActor()->ActorHasTag(Region) && Footing.ImpactNormal.Z >= .72) break;
+			Footing = FHitResult();
+		}
+		if (!Footing.bBlockingHit) return;
+
+		const TCHAR* PostPath = TEXT("/Game/Viking_Village/Meshes/ModularBuildings/ModularSet/SM_WoodPillar_01a");
+		const TCHAR* LanternPath = TEXT("/Game/CastleTown/Static_Mesh/Props/Lanterns/SM_Lantern");
+		const UStaticMesh* PostMesh = ExpeditionAsset(PostPath);
+		if (!PostMesh || !ExpeditionAsset(LanternPath)) return;
+		const double PostHeight = PostMesh->GetBoundingBox().GetSize().Z;
+		if (PostHeight < 1.0) return;
+
+		const FVector LocalGround = Transform.InverseTransformPosition(Footing.ImpactPoint);
+		const FVector Inland = ScalebornWorldLayout::RegionCenter(Region) - Footing.ImpactPoint;
+		const double Yaw = Transform.InverseTransformVectorNoScale(Inland).Rotation().Yaw;
+		constexpr double LanternHeight = 140.0;
+		GroundMesh(Entrance, PostPath, LocalGround, Yaw, FVector(.62, .62, LanternHeight / PostHeight), false);
+		const FVector LanternFoot = LocalGround + FVector(0, 0, LanternHeight);
+		if (UStaticMeshComponent* Lantern = GroundMesh(Entrance, LanternPath, LanternFoot, Yaw, FVector(.8), false))
+		{
+			Lantern->ComponentTags.Add(TEXT("ScalebornFjordsteadTunnelLantern"));
+			Entrance.AddLight(LanternFoot + FVector(0, 0, 18), FColor(255, 183, 95), 3400.f, 510.f);
+		}
+	}
+
 	AScalebornPopulationCharacter* SpawnExpeditionResident(UWorld& World, ULevel& Level, FName Id, FName Region,
 		FVector Feet, FRotator Facing, const TCHAR* Name, const TCHAR* Greeting)
 	{
@@ -507,6 +543,7 @@ namespace
 					GroundMesh(*Entrance, TEXT("/Game/Cave/Asset/Arch/A/SM_Arch_A"), {-100,0,0}, 90, FVector(.78), false);
 					GroundMesh(*Entrance, TEXT("/Game/Cave/Asset/Boulder/B/SM_Boulder_B"), {-132,-190,0}, 32, FVector(.59));
 					GroundMesh(*Entrance, TEXT("/Game/Cave/Asset/Boulder/C/SM_Boulder_C"), {-150,190,0}, 128, FVector(.51));
+					if (FName(Cave->Id) == TEXT("SmugglerTunnels")) PlaceFjordsteadTunnelLantern(*Entrance, Region);
 					if (IsRequired(*Cave))
 					{
 						Entrance->AddSign(Cave->Name, {-90,0,276});

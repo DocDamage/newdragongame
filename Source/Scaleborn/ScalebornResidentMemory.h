@@ -41,6 +41,7 @@ private:
 
 	UFUNCTION()
 	void ReceiveReply(const FString& Reply);
+	void CompleteReply(const FString& Reply);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCometforgeSubsystem> Brain;

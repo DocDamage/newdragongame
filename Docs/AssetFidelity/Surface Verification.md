@@ -199,6 +199,12 @@ The first full Editor normal control reached the live DirectX 12 deferred render
 
 The corrected DirectX 12 deferred replay measured the signed geometric normal as (−0.447, −0.001, 0.895), close to the analytic (−0.447, 0.000, 0.894). The center pixel measured 503.75 cm depth against a 500 cm optical-axis prediction, establishing coverage of the rig. The same run traced the installed Pirate Beach pilot to collision face 1411, section 1 and slot 1, with the live DrySand material. The 85 pinned source assets retained their hashes. The geometric result establishes signed readback and live material identity. The tangent-space sign of the live texture still needs its own calibrated material comparison. [Passing geometric and live-material identity receipt](F:/ScalebornWork/Temp/ScalebornSignedNormalRig-95e96bc2/Saved/PlanVerification/signed_normal_geometric_control.json) · [Asset protection receipt](F:/ScalebornWork/Temp/ScalebornSignedNormalRig-95e96bc2/Saved/PlanVerification/signed_normal_host.json)
 
+## Whitevein mine approach
+
+A rendered DirectX 12 replay stayed grounded and reached the mine within 27.1 cm. All 209 sampled points had snow amount 1.0. On the reference terrain, simple and complex probes each matched the exact movement-floor component and returned `PM_SB_Snow` for 206 samples. Three samples at the constructed approach were outside the component or point tolerance. Two of those traces hit the same mine mesh but returned the default physical material. The tread trace passed through to the terrain beneath it. The walk did not cross the snow boundary. [Route and floor report](F:/ScalebornWork/Temp/ScalebornWhiteveinSnow-a1990cf376fe463fae60db1d0e59ca9e/Route/walk.json) · [Physical-material counts](F:/ScalebornWork/Temp/ScalebornWhiteveinSnow-a1990cf376fe463fae60db1d0e59ca9e/floor-trace-summary.json)
+
+The early gameplay-camera frames show continuous snow cover and readable surface relief. The last walk frame shows Scarlett partially hidden behind broad angular surfaces around the mine entrance. The walk passes grounding while the final frames fail visual review. [Plaza frame](F:/ScalebornWork/Temp/ScalebornWhiteveinSnow-a1990cf376fe463fae60db1d0e59ca9e/Route/walk_0000.png) · [Last walk frame](F:/ScalebornWork/Temp/ScalebornWhiteveinSnow-a1990cf376fe463fae60db1d0e59ca9e/Route/walk_0008.png)
+
 ## Remaining acceptance checks
 
 - Review the supplied scan demo scene alongside the installed renders to judge near detail, scale, distance falloff and tile repetition.

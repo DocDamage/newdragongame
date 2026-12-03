@@ -9,6 +9,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "StaticMeshResources.h"
+#include "Rendering/NaniteResources.h"
 #include "PrimitiveSceneProxy.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
@@ -42,7 +43,10 @@ inline TSharedRef<FJsonObject> CaptureRenderEvidence(UWorld *World, const FVecto
 
       TEXT("r.Nanite"), TEXT("r.Nanite.ProxyRenderMode"),
 
-      TEXT("r.StaticMeshLODDistanceScale"), TEXT("r.ViewDistanceScale"), TEXT("r.ForceLOD")
+      TEXT("r.StaticMeshLODDistanceScale"), TEXT("r.ViewDistanceScale"), TEXT("r.ForceLOD"),
+      TEXT("r.Nanite.MaxPixelsPerEdge"), TEXT("r.Nanite.Tessellation"),
+      TEXT("r.Nanite.Streaming.StreamingPoolSize"), TEXT("r.MaterialQualityLevel"),
+      TEXT("r.ScreenPercentage"), TEXT("sg.ViewDistanceQuality")
 
   };
 
@@ -134,6 +138,21 @@ inline TSharedRef<FJsonObject> CaptureRenderEvidence(UWorld *World, const FVecto
       Item->SetBoolField(TEXT("mesh_nanite_data_valid"), Mesh->HasValidNaniteData());
 
       Item->SetBoolField(TEXT("component_nanite_data_valid"), Component->HasValidNaniteData());
+
+      if (const FStaticMeshRenderData* RenderData = Mesh->GetRenderData())
+      {
+        if (const Nanite::FResources* Resources = RenderData->NaniteResourcesPtr.Get();
+            Resources && Mesh->HasValidNaniteData())
+        {
+          const TSharedRef<FJsonObject> NaniteData = MakeShared<FJsonObject>();
+          NaniteData->SetNumberField(TEXT("input_triangles"), Resources->NumInputTriangles);
+          NaniteData->SetNumberField(TEXT("clusters"), Resources->NumClusters);
+          NaniteData->SetNumberField(TEXT("root_pages"), Resources->NumRootPages);
+          NaniteData->SetNumberField(TEXT("streaming_state_pages"), Resources->PageStreamingStates.Num());
+          NaniteData->SetBoolField(TEXT("streamable_bulk_exists"), Resources->StreamablePages.DoesExist());
+          Item->SetObjectField(TEXT("nanite_resources"), NaniteData);
+        }
+      }
 
       Item->SetBoolField(TEXT("disallow_nanite"), Component->IsDisallowNanite());
 

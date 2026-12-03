@@ -700,6 +700,7 @@ struct FDualAnwenProbe
 #if !WITH_EDITOR
  FScalebornAttributedRecallTurn PairTurn;
  TArray<TSharedPtr<FJsonValue>> PairTurns;
+ uint64 WriteDispatchesBefore = 0, WriteCallbacksBefore = 0;
 #endif
  int32 Visit = 0;
  double Began = FPlatformTime::Seconds(), StageAt = Began, SubmittedAt = 0.;
@@ -960,7 +961,11 @@ struct FDualAnwenProbe
    const auto Before=Memory->CaptureCheckpoint(); const auto* Previous=Before.Npcs.Find(Id(Which())); BeforeIds.Empty();
    if (Previous) for(const FCometMemoryRecordData& Record:Previous->Records) { if(Record.Id.IsEmpty() || BeforeIds.Contains(Record.Id)) return Finish(TEXT("Invalid pre-turn record identity")); BeforeIds.Add(Record.Id); }
    if(bObserveGrounding) { GroundingBefore=FScalebornResidentStateObserver::Capture(*P,*Memory); if(!GroundingBefore.IsValid()) return Finish(TEXT("Pre-turn state observer failed")); }
-   D->SubmitResidentLine(AnwenQuestion); if(!Memory->IsReplyPending()) return Finish(TEXT("Generated async turn not started"));
+#if !WITH_EDITOR
+   WriteDispatchesBefore = Memory->GetRecallProbeDispatchCount();
+   WriteCallbacksBefore = Memory->GetRecallProbeGeneratedCallbackCount();
+#endif
+   D->SubmitResidentLine(AnwenQuestion); if(!Memory->IsReplyPending()) return Finish(TEXT("Resident turn not started"));
    SubmittedAt=Now; Step=EStep::Reply; return true;
   }
 #if !WITH_EDITOR
@@ -1012,7 +1017,7 @@ struct FDualAnwenProbe
    else if (!Saved || !Saved->Records.ContainsByPredicate([this](const FCometMemoryRecordData& R){return R.Id==FreshPlayerId && R.Tags.Contains(TEXT("role:player")) && R.Content==TEXT("Scarlett: ")+(bRead?ReadQuestion[Which()]:WriteQuestion[Which()]);})
       || !Saved->Records.ContainsByPredicate([this](const FCometMemoryRecordData& R){return R.Id==FreshNpcId && R.Tags.Contains(TEXT("role:npc")) && R.Content==Id(Which())+TEXT(": ")+FreshReply;}))
     return Finish(TEXT("Acknowledged primary checkpoint lacks the new turn"));
-   if(++Visit==3) return Finish(TEXT("Generated turns, checkpoint separation and route observed; semantic review required"),true);
+   if(++Visit==3) return Finish(TEXT("Resident turns, checkpoint separation and route observed"),true);
    PreviousLevel=CurrentResident.IsValid()?CurrentResident->GetLevel():nullptr; PreviousLevelPath=CurrentLevel; bDepartedPrevious=false;
    Rider->GetCharacterMovement()->StopMovementImmediately();
    if (!Rider->SetActorLocation(Regions->GetRegionCenter(Region[Which()])+Offset[Which()],false,nullptr,ETeleportType::TeleportPhysics)) return Finish(TEXT("Region staging teleport failed"));
@@ -1028,7 +1033,13 @@ struct FDualAnwenProbe
   if(Position==INDEX_NONE || !After || HasQuestion(Snapshot,0,WriteQuestion[1]) || HasQuestion(Snapshot,1,WriteQuestion[0]))
    return Finish(TEXT("Current transcript or identity separation missing"));
   const FString Reply=Transcript.Mid(Position+Marker.Len()).TrimStartAndEnd();
-  if(Reply.IsEmpty() || Reply.Contains(TEXT("[Cometforge]"))) return Finish(TEXT("No generated reply"));
+  if(Reply.IsEmpty() || Reply.Contains(TEXT("[Cometforge]"))) return Finish(TEXT("No resident reply"));
+#if !WITH_EDITOR
+  if (bAttributedPair && !bRead && (Reply != TEXT("I'll remember what you said.") ||
+      Memory->GetRecallProbeDispatchCount() != WriteDispatchesBefore ||
+      Memory->GetRecallProbeGeneratedCallbackCount() != WriteCallbacksBefore))
+   return Finish(TEXT("Memory request did not use the authored acknowledgement"));
+#endif
   int32 PlayerMatches=0, NpcMatches=0; FreshPlayerId.Reset(); FreshNpcId.Reset();
   for (const FCometMemoryRecordData& R:After->Records) {
    if (R.Id.IsEmpty() || BeforeIds.Contains(R.Id)) continue;
@@ -1043,6 +1054,7 @@ struct FDualAnwenProbe
   Row->SetStringField(TEXT("previous_level"),PreviousLevelPath);
   Row->SetStringField(TEXT("player_record_id"),FreshPlayerId); Row->SetStringField(TEXT("npc_record_id"),FreshNpcId);
   Row->SetStringField(TEXT("reply"),Reply); Row->SetNumberField(TEXT("generation_seconds"),Now-SubmittedAt);
+  if (bAttributedPair && !bRead) Row->SetStringField(TEXT("reply_path"),TEXT("authored_acknowledgement"));
   if(bObserveGrounding)
   {
    const auto GroundingAfter=FScalebornResidentStateObserver::Capture(*P,*Memory);

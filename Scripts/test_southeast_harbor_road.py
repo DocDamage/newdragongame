@@ -264,6 +264,12 @@ def capture_grounded_views(world, rider, player, movement, terrain, origin, grou
         current_floor = movement.get_editor_property("current_floor").get_editor_property("hit_result")
         floor = floor_row(current_floor, terrain)
         assert movement.is_moving_on_ground() and floor and floor["expected_floor"], (name, floor)
+        if name == "harbor_cobblestones" and os.getenv("SCALEBORN_ARENA_RENDER_SURVEY") == "1":
+            survey = Path(os.environ["TEMP"]) / f"ScalebornArenaMatchedSurvey-{RUN}" / "harbor.json"
+            survey.parent.mkdir()
+            unreal.SystemLibrary.execute_console_command(world, f'scaleborn.ArenaEditorRenderSurvey "{survey.as_posix()}"', player)
+            assert survey.is_file(), "The harbor render survey did not produce a receipt"
+            RESULT["harbor_render_survey"] = str(survey)
         out = folder / f"{name}.png"
         resolution = "960x540" if os.getenv("SCALEBORN_ARENA_COMPACT_RENDER") == "1" else "1280x720"
         unreal.SystemLibrary.execute_console_command(world, f'HighResShot {resolution} filename="{out.as_posix()}"', player)
@@ -271,7 +277,8 @@ def capture_grounded_views(world, rider, player, movement, terrain, origin, grou
         view = camera.get_camera_rotation()
         RESULT["rendered_views"].append({"image": str(out), "rider_position_cm": fit.xyz(rider.get_actor_location()),
                                          "reference_floor": floor, "camera_position_cm": fit.xyz(camera.get_camera_location()),
-                                         "camera_rotation_deg": [view.pitch, view.yaw, view.roll]})
+                                         "camera_rotation_deg": [view.pitch, view.yaw, view.roll],
+                                         "camera_fov_deg": camera.get_fov_angle()})
         checkpoint("captured_grounded_road_view")
 
 

@@ -35,6 +35,9 @@ if HOUR is not None:
 SURFACE = os.getenv("SCALEBORN_ROUTE_SURFACE_PILOT")
 if SURFACE not in (None, "0", "1"):
     raise ValueError("SCALEBORN_ROUTE_SURFACE_PILOT must be 0 or 1")
+WHITEVEIN_OCCLUSION = os.getenv("SCALEBORN_WHITEVEIN_OCCLUSION") == "1"
+if WHITEVEIN_OCCLUSION and (PILOT != "WhiteveinPlaza" or not RENDER):
+    raise ValueError("The Whitevein occlusion comparison requires a rendered WhiteveinPlaza route")
 LEVELS = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 EDITOR = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
 ACTORS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
@@ -61,6 +64,9 @@ if SURFACE is not None:
     DIRECTORY /= "SurfaceOn" if SURFACE == "1" else "SurfaceOff"
 if HOUR is not None:
     DIRECTORY /= f"Hour{HOUR:g}"
+if WHITEVEIN_OCCLUSION:
+    saved = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()))
+    DIRECTORY = saved / "PlanVerification" / f"WhiteveinOcclusion-{uuid4().hex[:8]}"
 DIRECTORY.mkdir(parents=True, exist_ok=True)
 REPORT = {"map": MAP, "pilot": PILOT, "engine": unreal.SystemLibrary.get_engine_version(), "samples": [],
           "walk_passed": False, "capture_hz": 12, "rendered": RENDER, "region_grade": GRADE, "surface_pilot": SURFACE}
@@ -421,6 +427,39 @@ def run():
                                    "lower_bound_above_eye_cm": round(underside, 1),
                                    "world_bounds_center": position(center), "extent": position(extent)})
         REPORT["overhead_mesh_bounds"] = sorted(candidates, key=lambda item: item["lower_bound_above_eye_cm"])[:20]
+    if WHITEVEIN_OCCLUSION and REPORT["walk_passed"]:
+        move.stop_movement_immediately()
+        camera_manager = pc.player_camera_manager
+        eye = camera_manager.get_camera_location()
+        rotation = camera_manager.get_camera_rotation()
+        fov = camera_manager.get_fov_angle()
+        capture_actor.set_actor_location_and_rotation(eye, rotation, False, True)
+        capture.set_editor_property("fov_angle", fov)
+        snow = [
+            component
+            for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor)
+            for component in actor.get_components_by_class(unreal.StaticMeshComponent)
+            if component.component_has_tag("ScalebornSnowLayer") and component.is_visible()
+        ]
+        assert snow, "No visible snow-layer components to compare"
+        REPORT["occlusion"] = {
+            "eye_cm": position(eye), "camera_rotation_degrees": [rotation.pitch, rotation.yaw, rotation.roll],
+            "fov_degrees": fov, "captures": [],
+        }
+        for name, hidden in (("baseline", []), ("snow_hidden", snow), ("mine_hidden", [mesh])):
+            try:
+                for component in hidden:
+                    capture.hide_component(component)
+                capture.capture_scene()
+                yield from frames(2)
+                filename = f"occlusion_{name}.png"
+                unreal.RenderingLibrary.export_render_target(world, texture, str(DIRECTORY), filename)
+                assert (DIRECTORY / filename).stat().st_size, f"Empty capture {filename}"
+                REPORT["occlusion"]["captures"].append({
+                    "file": filename, "hidden_components": [component.get_path_name() for component in hidden],
+                })
+            finally:
+                capture.clear_hidden_components()
     if RENDER:
         yield from view("ground", at + forward * 300 + unreal.Vector(0, 0, 145))
 
