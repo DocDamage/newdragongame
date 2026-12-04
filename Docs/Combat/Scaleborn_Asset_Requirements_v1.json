@@ -1,0 +1,1870 @@
+{
+  "title": "Scaleborn combat and narrative asset audit",
+  "audit_commit": "03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca",
+  "audit_date": "2026-12-04",
+  "scope": "Read-only repository/source/ZIP inventory for enemy catalog, abilities, economy/UI, Tidemark first route, three settlement scene packets and finale. No Unreal import, asset conversion, source edit or storefront search performed.",
+  "confidence_policy": "High means directly observed source or ZIP metadata. Workstation availability and license holdings remain unverified unless the cited repository document explicitly records its inspection. Authoring quantities are minima or proposals, not claimed delivered assets.",
+  "status_definitions": {
+    "accessible_here": "Already readable in this workspace or tracked repository data; materialization/runtime readiness stated separately.",
+    "source_referenced_expected_on_workstation": "Referenced by source and expected from the existing UE project/cache/backup; absence here does not establish lack of ownership.",
+    "confirmed_missing_per_repository_documentation": "Repository documentation explicitly records a missing delivery/choreography; current workstation may since have changed.",
+    "new_authoring_required": "A defined new creative/integration task, which may reuse existing source and does not necessarily require a purchase.",
+    "optional_polish": "Optional fidelity/identity/audio work; not a first-loop blocker.",
+    "code_only_no_purchase": "Implementation/configuration/data work; no external art purchase required."
+  },
+  "priority_definitions": {
+    "P0": "Restore/build/start map and the two principal actors",
+    "P1": "First playable combat/quest loop and functional feedback",
+    "P2": "Full catalog, advanced executions and later finale",
+    "P3": "Optional polish or alternate-creature exploration"
+  },
+  "inventory": {
+    "tracked_content_count": 7,
+    "tracked_content": [
+      {
+        "path": "Content/Scaleborn/Rider/Weapons/DA_ScarlettWeaponAnimations.uasset",
+        "materialized_in_worktree": false
+      },
+      {
+        "path": "Content/Scaleborn/World/Farm/SM_DairyCow.uasset",
+        "materialized_in_worktree": false
+      },
+      {
+        "path": "Content/Scaleborn/World/Farm/SM_DairyCow/Materials/Coat.uasset",
+        "materialized_in_worktree": false
+      },
+      {
+        "path": "Content/Scaleborn/World/Farm/SM_DairyCow/Materials/CreamCoat.uasset",
+        "materialized_in_worktree": false
+      },
+      {
+        "path": "Content/Scaleborn/World/Farm/SM_DairyCow/Materials/Hoof.uasset",
+        "materialized_in_worktree": false
+      },
+      {
+        "path": "Content/Scaleborn/World/Farm/SM_DairyCow/Materials/Muzzle.uasset",
+        "materialized_in_worktree": false
+      },
+      {
+        "path": "Content/Scaleborn/World/Farm/SM_DairyCow/Materials/Udder.uasset",
+        "materialized_in_worktree": false
+      }
+    ],
+    "tracked_plugin_descriptors": [
+      "Plugins/KawaiiPhysics/KawaiiPhysics.uplugin",
+      "Plugins/ScalebornTools/ScalebornTools.uplugin"
+    ],
+    "required_external_plugin_count": 11,
+    "required_external_plugins": [
+      "CMC_PLUS",
+      "EasyDisplayCustomNotificationWidget",
+      "AdvancedInteractionSystem",
+      "SolidCompassSystem",
+      "RadialWeaponWheel",
+      "DynamicRope",
+      "AdvancedInventorySystem",
+      "CometforgeNPC",
+      "VolumetricSuperStorm",
+      "FootstepKitLite",
+      "GmSimpleFishMovementTemplate"
+    ],
+    "optional_external_plugins": [
+      "ClothSetupKit"
+    ]
+  },
+  "confirmed_gap_counts": {
+    "katana_moves": 6,
+    "katana_source_halves": 12,
+    "royal_dress_maps": 4,
+    "new_unique_npc_meshes_required_for_first_loop": 0
+  },
+  "zip_audit": {
+    "filename": "01-Voxel-Dragons-Pack-Upload.zip",
+    "sha256": "846c640bc8abe21ad68a6a748210b598cc0dd1893e2b1dfa2f8eeab0f4a05549",
+    "archive_bytes": 28469560,
+    "variants": [
+      {
+        "name": "Chinese Dragon",
+        "file": "GLTF/Chinese Dragon.gltf",
+        "generator": "VoxEdit Beta 8774764a",
+        "mesh_count": 39,
+        "node_count": 194,
+        "skin_count": 0,
+        "animation_count": 21,
+        "animation_names": [
+          "lalal",
+          "Death Pose 01",
+          "Eat 01",
+          "Flying 01",
+          "Idle 01",
+          "Run 01",
+          "Take off 01",
+          "Detection 01",
+          "Chase 01",
+          "Death 01",
+          "Combo Attack 03",
+          "Combo Attack 02",
+          "Falling 01",
+          "Combo Attack 01",
+          "Get Hit (Air) 01",
+          "Attack 01",
+          "Idle Float 01",
+          "Landing 01",
+          "T Pose",
+          "Get Hit 01",
+          "Walk 01"
+        ],
+        "image_count": 78,
+        "external_buffer_count": 0,
+        "external_image_count": 0,
+        "animation_target_properties": [
+          "rotation",
+          "scale",
+          "translation"
+        ]
+      },
+      {
+        "name": "Dark Dragon",
+        "file": "GLTF/Dark Dragon.gltf",
+        "generator": "VoxEdit Beta 8774764a",
+        "mesh_count": 33,
+        "node_count": 194,
+        "skin_count": 0,
+        "animation_count": 20,
+        "animation_names": [
+          "Idle 01",
+          "Death Pose 01",
+          "Eat 01",
+          "Flying 01",
+          "Run 01",
+          "Take off 01",
+          "Detection 01",
+          "Chase 01",
+          "Death 01",
+          "Combo Attack 03",
+          "Combo Attack 02",
+          "Falling 01",
+          "Combo Attack 01",
+          "Get Hit (Air) 01",
+          "Attack 01",
+          "Idle Float 01",
+          "Landing 01",
+          "T Pose",
+          "Get Hit 01",
+          "Walk 01"
+        ],
+        "image_count": 66,
+        "external_buffer_count": 0,
+        "external_image_count": 0,
+        "animation_target_properties": [
+          "rotation",
+          "scale",
+          "translation"
+        ]
+      },
+      {
+        "name": "Green Dragon",
+        "file": "GLTF/Green Dragon.gltf",
+        "generator": "VoxEdit Beta 8774764a",
+        "mesh_count": 44,
+        "node_count": 194,
+        "skin_count": 0,
+        "animation_count": 20,
+        "animation_names": [
+          "Idle 01",
+          "Death Pose 01",
+          "Eat 01",
+          "Flying 01",
+          "Run 01",
+          "Take off 01",
+          "Detection 01",
+          "Chase 01",
+          "Death 01",
+          "Combo Attack 03",
+          "Combo Attack 02",
+          "Falling 01",
+          "Combo Attack 01",
+          "Get Hit (Air) 01",
+          "Attack 01",
+          "Idle Float 01",
+          "Landing 01",
+          "T Pose",
+          "Get Hit 01",
+          "Walk 01"
+        ],
+        "image_count": 88,
+        "external_buffer_count": 0,
+        "external_image_count": 0,
+        "animation_target_properties": [
+          "rotation",
+          "scale",
+          "translation"
+        ]
+      },
+      {
+        "name": "Lava Dragon",
+        "file": "GLTF/Lava Dragon.gltf",
+        "generator": "VoxEdit Beta 8774764a",
+        "mesh_count": 35,
+        "node_count": 194,
+        "skin_count": 0,
+        "animation_count": 20,
+        "animation_names": [
+          "Idle 01",
+          "Death Pose 01",
+          "Eat 01",
+          "Flying 01",
+          "Run 01",
+          "Take off 01",
+          "Detection 01",
+          "Chase 01",
+          "Death 01",
+          "Combo Attack 03",
+          "Combo Attack 02",
+          "Falling 01",
+          "Combo Attack 01",
+          "Get Hit (Air) 01",
+          "Attack 01",
+          "Idle Float 01",
+          "Landing 01",
+          "T Pose",
+          "Get Hit 01",
+          "Walk 01"
+        ],
+        "image_count": 70,
+        "external_buffer_count": 0,
+        "external_image_count": 0,
+        "animation_target_properties": [
+          "rotation",
+          "scale",
+          "translation"
+        ]
+      },
+      {
+        "name": "Mecha Dragon",
+        "file": "GLTF/Mecha Dragon.gltf",
+        "generator": "VoxEdit Beta 8774764a",
+        "mesh_count": 35,
+        "node_count": 194,
+        "skin_count": 0,
+        "animation_count": 20,
+        "animation_names": [
+          "Idle 01",
+          "Death Pose 01",
+          "Eat 01",
+          "Flying 01",
+          "Run 01",
+          "Take off 01",
+          "Detection 01",
+          "Chase 01",
+          "Death 01",
+          "Combo Attack 03",
+          "Combo Attack 02",
+          "Falling 01",
+          "Combo Attack 01",
+          "Get Hit (Air) 01",
+          "Attack 01",
+          "Idle Float 01",
+          "Landing 01",
+          "T Pose",
+          "Get Hit 01",
+          "Walk 01"
+        ],
+        "image_count": 70,
+        "external_buffer_count": 0,
+        "external_image_count": 0,
+        "animation_target_properties": [
+          "rotation",
+          "scale",
+          "translation"
+        ]
+      },
+      {
+        "name": "Skull Dragon",
+        "file": "GLTF/Skull Dragon.gltf",
+        "generator": "VoxEdit Beta 8774764a",
+        "mesh_count": 39,
+        "node_count": 194,
+        "skin_count": 0,
+        "animation_count": 20,
+        "animation_names": [
+          "Idle 01",
+          "Death Pose 01",
+          "Eat 01",
+          "Flying 01",
+          "Run 01",
+          "Take off 01",
+          "Detection 01",
+          "Chase 01",
+          "Death 01",
+          "Combo Attack 03",
+          "Combo Attack 02",
+          "Falling 01",
+          "Combo Attack 01",
+          "Get Hit (Air) 01",
+          "Attack 01",
+          "Idle Float 01",
+          "Landing 01",
+          "T Pose",
+          "Get Hit 01",
+          "Walk 01"
+        ],
+        "image_count": 78,
+        "external_buffer_count": 0,
+        "external_image_count": 0,
+        "animation_target_properties": [
+          "rotation",
+          "scale",
+          "translation"
+        ]
+      },
+      {
+        "name": "Steampunk Dragon",
+        "file": "GLTF/Steampunk Dragon.gltf",
+        "generator": "VoxEdit Beta 8774764a",
+        "mesh_count": 35,
+        "node_count": 194,
+        "skin_count": 0,
+        "animation_count": 20,
+        "animation_names": [
+          "Idle 01",
+          "Death Pose 01",
+          "Eat 01",
+          "Flying 01",
+          "Run 01",
+          "Take off 01",
+          "Detection 01",
+          "Chase 01",
+          "Death 01",
+          "Combo Attack 03",
+          "Combo Attack 02",
+          "Falling 01",
+          "Combo Attack 01",
+          "Get Hit (Air) 01",
+          "Attack 01",
+          "Idle Float 01",
+          "Landing 01",
+          "T Pose",
+          "Get Hit 01",
+          "Walk 01"
+        ],
+        "image_count": 70,
+        "external_buffer_count": 0,
+        "external_image_count": 0,
+        "animation_target_properties": [
+          "rotation",
+          "scale",
+          "translation"
+        ]
+      },
+      {
+        "name": "White Dragon",
+        "file": "GLTF/White Dragon.gltf",
+        "generator": "VoxEdit Beta 8774764a",
+        "mesh_count": 37,
+        "node_count": 194,
+        "skin_count": 0,
+        "animation_count": 20,
+        "animation_names": [
+          "Idle 01",
+          "Death Pose 01",
+          "Flying 01",
+          "Eat 01",
+          "Run 01",
+          "Take off 01",
+          "Detection 01",
+          "Chase 01",
+          "Death 01",
+          "Combo Attack 03",
+          "Combo Attack 02",
+          "Falling 01",
+          "Combo Attack 01",
+          "Get Hit (Air) 01",
+          "Attack 01",
+          "Idle Float 01",
+          "Landing 01",
+          "T Pose",
+          "Get Hit 01",
+          "Walk 01"
+        ],
+        "image_count": 74,
+        "external_buffer_count": 0,
+        "external_image_count": 0,
+        "animation_target_properties": [
+          "rotation",
+          "scale",
+          "translation"
+        ]
+      },
+      {
+        "name": "Wooden Dragon",
+        "file": "GLTF/Wooden Dragon.gltf",
+        "generator": "VoxEdit Beta 8774764a",
+        "mesh_count": 35,
+        "node_count": 194,
+        "skin_count": 0,
+        "animation_count": 20,
+        "animation_names": [
+          "Idle 01",
+          "Death Pose 01",
+          "Eat 01",
+          "Flying 01",
+          "Run 01",
+          "Take off 01",
+          "Detection 01",
+          "Chase 01",
+          "Death 01",
+          "Combo Attack 03",
+          "Combo Attack 02",
+          "Falling 01",
+          "Combo Attack 01",
+          "Get Hit (Air) 01",
+          "Attack 01",
+          "Idle Float 01",
+          "Landing 01",
+          "T Pose",
+          "Get Hit 01",
+          "Walk 01"
+        ],
+        "image_count": 70,
+        "external_buffer_count": 0,
+        "external_image_count": 0,
+        "animation_target_properties": [
+          "rotation",
+          "scale",
+          "translation"
+        ]
+      },
+      {
+        "name": "Zombie Dragon",
+        "file": "GLTF/Zombie Dragon.gltf",
+        "generator": "VoxEdit Beta 8774764a",
+        "mesh_count": 35,
+        "node_count": 194,
+        "skin_count": 0,
+        "animation_count": 20,
+        "animation_names": [
+          "Idle 01",
+          "Death Pose 01",
+          "Eat 01",
+          "Flying 01",
+          "Run 01",
+          "Take off 01",
+          "Detection 01",
+          "Chase 01",
+          "Death 01",
+          "Combo Attack 03",
+          "Combo Attack 02",
+          "Falling 01",
+          "Combo Attack 01",
+          "Get Hit (Air) 01",
+          "Attack 01",
+          "Idle Float 01",
+          "Landing 01",
+          "T Pose",
+          "Get Hit 01",
+          "Walk 01"
+        ],
+        "image_count": 70,
+        "external_buffer_count": 0,
+        "external_image_count": 0,
+        "animation_target_properties": [
+          "rotation",
+          "scale",
+          "translation"
+        ]
+      }
+    ],
+    "evidence": [
+      "E29"
+    ],
+    "file_count": 689,
+    "uncompressed_bytes": 273681337,
+    "extensions": {
+      ".dae": 10,
+      ".png": 658,
+      ".gltf": 10,
+      ".vox": 10,
+      ".unitypackage": 1
+    },
+    "unsafe_member_paths": [],
+    "unitypackage": {
+      "filename": "VoxelDragonsPack-2025-14-12--22-52-46.unitypackage",
+      "asset_path_count": 46,
+      "extensions": {
+        ".anim": 19,
+        ".prefab": 10,
+        "": 5,
+        ".unity": 1,
+        ".gltf": 10,
+        ".png": 1
+      },
+      "animation_paths": [
+        "Assets/Voxel Dragons Pack/Animations/Idle Float 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Take off 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Walk 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Get Hit (Air) 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Death 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Idle 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Combo Attack 03.anim",
+        "Assets/Voxel Dragons Pack/Animations/Run 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Attack 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Death Pose 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Chase 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Flying 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Detection 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Landing 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Combo Attack 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Combo Attack 02.anim",
+        "Assets/Voxel Dragons Pack/Animations/Eat 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Get Hit 01.anim",
+        "Assets/Voxel Dragons Pack/Animations/Falling 01.anim"
+      ],
+      "license_or_readme_paths": []
+    },
+    "native_unreal_package_count": 0,
+    "fbx_count": 0,
+    "png_breakdown": {
+      "diffuse": 329,
+      "emissive": 329
+    },
+    "compatibility_conclusion": "Source animations are present, but all GLTF variants have zero skins and animate node transforms. Conversion/rig binding and Unreal animation setup are required; the ZIP is not a drop-in replacement for the canonical Content/Dragon actor, rig, saddle or gameplay bindings.",
+    "license_conclusion": "No license/readme document was found in the outer archive or Unity pathname listing. Uploaded access does not establish the license terms; retain the source/listing/license note already held by the user. No purchase is recommended by this audit."
+  },
+  "requirements": [
+    {
+      "id": "A01",
+      "title": "First handoff: workstation asset and dependency inventory",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P0",
+      "scope": "Build and first playable route",
+      "minimum_quantity": "1 asset-registry export + 1 dependency manifest + 1 plugin inventory; then one dependency-complete target-content snapshot",
+      "user_action": "Export inventory from the existing UE 5.9 project first. Restore or upload already-held content only for the target packages and their dependency closure; a full local content backup is an alternative, not the minimum first upload.",
+      "exact_paths_or_examples": [
+        "Handoff/asset_registry.csv",
+        "Handoff/asset_dependencies.json",
+        "Handoff/plugin_inventory.json",
+        "/Game/Maps/PirateBeach/LV_PirateBeach"
+      ],
+      "delivery_requirements": "Registry fields: package/object path, asset class, skeleton, source import filename, dependencies, engine/plugin versions and optional SHA-256. Include plugin-mounted dependencies and external actor/object folders when used. An uncooked Unreal migration/snapshot preserves package names; screenshots and cooked-only files cannot replace editable source.",
+      "acceptance_check": "Target map loads on the recorded engine version with no missing-package errors; registry resolves each requested mesh, material, animation, Blueprint and plugin reference.",
+      "evidence_refs": [
+        "E01",
+        "E02",
+        "E03",
+        "E09"
+      ],
+      "confidence": "High",
+      "notes": "This is the first user request. Source references prove expected paths, not that a package is absent from the user workstation or that it must be purchased."
+    },
+    {
+      "id": "A02",
+      "title": "Engine and build environment",
+      "status": "code_only_no_purchase",
+      "priority": "P0",
+      "scope": "Build",
+      "minimum_quantity": "0 art assets; existing UE 5.9 + VS 2022 C++ toolchain and build receipt",
+      "user_action": "Provide the engine/plugin version inventory and existing build log if available; install or repair the recorded local toolchain only where necessary.",
+      "exact_paths_or_examples": [
+        "Scaleborn.uproject",
+        "Scripts/patch_cmc_plus.py",
+        "ScalebornEditor Win64 Development"
+      ],
+      "delivery_requirements": "Preserve the project engine association. The recorded pilot used UE 5.9.0 CL 60351404, MSVC 14.44.35227 and SDK 10.0.26100.0; revalidation is needed for a different version.",
+      "acceptance_check": "ScalebornEditor compiles with its local modules/plugins; importing art is not a substitute for missing code dependencies.",
+      "evidence_refs": [
+        "E01",
+        "E02",
+        "E03",
+        "E11"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A03",
+      "title": "Enabled external vendor plugin code",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P0",
+      "scope": "Build",
+      "minimum_quantity": "11 required external plugin descriptors; 1 separately optional descriptor",
+      "user_action": "Restore the already-used plugin source/content from the existing project or licensed local cache. Do not re-buy a plugin merely because it is outside this repository.",
+      "exact_paths_or_examples": [
+        "Plugins/CMC_PLUS/CMC_PLUS.uplugin",
+        "Plugins/EasyDisplayCustomNotificationWidget/EasyDisplayCustomNotificationWidget.uplugin",
+        "Plugins/AdvancedInteractionSystem/AdvancedInteractionSystem.uplugin",
+        "Plugins/SolidCompassSystem/SolidCompassSystem.uplugin",
+        "Plugins/RadialWeaponWheel/RadialWeaponWheel.uplugin",
+        "Plugins/DynamicRope/DynamicRope.uplugin",
+        "Plugins/AdvancedInventorySystem/AdvancedInventorySystem.uplugin",
+        "Plugins/CometforgeNPC/CometforgeNPC.uplugin",
+        "Plugins/VolumetricSuperStorm/VolumetricSuperStorm.uplugin",
+        "Plugins/FootstepKitLite/FootstepKitLite.uplugin",
+        "Plugins/GmSimpleFishMovementTemplate/GmSimpleFishMovementTemplate.uplugin",
+        "Plugins/ClothSetupKit/ClothSetupKit.uplugin"
+      ],
+      "delivery_requirements": "Required descriptors: CMC_PLUS, EasyDisplayCustomNotificationWidget, AdvancedInteractionSystem, SolidCompassSystem, RadialWeaponWheel, DynamicRope, AdvancedInventorySystem, CometforgeNPC, VolumetricSuperStorm, FootstepKitLite, GmSimpleFishMovementTemplate. ClothSetupKit is Optional in the project descriptor. Include Source, Resources, Config and needed Content; regenerate Binaries/Intermediate for the target engine. Preserve Cometforge third-party runtime libraries, which are source dependencies rather than disposable generated binaries.",
+      "acceptance_check": "All required descriptors load, linked modules compile, and plugin content mounted paths resolve.",
+      "evidence_refs": [
+        "E01",
+        "E02",
+        "E03"
+      ],
+      "confidence": "High",
+      "notes": "KawaiiPhysics is excluded from this upload count because its source is tracked. Engine plugins such as Mutable, ControlRig and CommonUI are not extra art purchases."
+    },
+    {
+      "id": "A04",
+      "title": "Tracked plugin source and sparse Content exceptions",
+      "status": "accessible_here",
+      "priority": "P0",
+      "scope": "Build and inventory",
+      "minimum_quantity": "2 tracked plugin source trees + 7 tracked Content packages",
+      "user_action": "No new upload or purchase is required for these tracked files; materialize them from this repository when assembling the workstation checkout.",
+      "exact_paths_or_examples": [
+        "Plugins/KawaiiPhysics",
+        "Plugins/ScalebornTools",
+        "Source/ScalebornFootstepBridge",
+        "Content/Scaleborn/Rider/Weapons/DA_ScarlettWeaponAnimations.uasset",
+        "Content/Scaleborn/World/Farm/SM_DairyCow.uasset",
+        "Content/Scaleborn/World/Farm/SM_DairyCow/Materials/Coat.uasset",
+        "Content/Scaleborn/World/Farm/SM_DairyCow/Materials/CreamCoat.uasset",
+        "Content/Scaleborn/World/Farm/SM_DairyCow/Materials/Hoof.uasset",
+        "Content/Scaleborn/World/Farm/SM_DairyCow/Materials/Muzzle.uasset",
+        "Content/Scaleborn/World/Farm/SM_DairyCow/Materials/Udder.uasset"
+      ],
+      "delivery_requirements": "The seven Content packages are one rider weapon-animation data asset, a cow mesh and five cow material packages. None is present as a working-tree file in this audit checkout. A tracked DataAsset can still reference many untracked animation dependencies.",
+      "acceptance_check": "Materialized files match the repository revision; missing dependencies are checked independently.",
+      "evidence_refs": [
+        "E04"
+      ],
+      "confidence": "High",
+      "notes": "README describes vendor Content as generally ignored; the tracked seven-file exception must not be mistaken for a complete game Content directory."
+    },
+    {
+      "id": "A05",
+      "title": "Dani’s current Scarlett-based playable character",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P0",
+      "scope": "First playable route",
+      "minimum_quantity": "1 complete existing character/driver bundle; preserve all currently used modular pieces",
+      "user_action": "Restore or migrate the existing Scarlett character, skeleton, player Blueprint, visible body/outfit parts, materials and morph data. Dani is the narrative name; do not request a replacement model just because source paths still say Scarlett.",
+      "exact_paths_or_examples": [
+        "/Game/Characters/Scarlett/Scarlett",
+        "/Game/Characters/Scarlett/BP_ScarlettPlayer",
+        "/Game/ThirdPerson/Blueprints/BP_ThirdPersonCharacter",
+        "SourceArt/Scarlett.fbx"
+      ],
+      "delivery_requirements": "Prefer native packages with dependency closure. An FBX recovery must preserve the driver skeleton and reference pose, UV/material slots, body/face morph names and hand/weapon sockets; do not update the shared skeleton reference pose casually.",
+      "acceptance_check": "Walking, combat, mounting, appearance preview and body morphs run on the same driver without missing visible parts or changed scale.",
+      "evidence_refs": [
+        "E09",
+        "E10",
+        "E21",
+        "E31"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A06",
+      "title": "Canonical Onyx dragon bundle",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P0",
+      "scope": "First playable route and finale",
+      "minimum_quantity": "1 existing Content/Dragon bundle; README records 62 source animations",
+      "user_action": "Restore Content/Dragon from the local project backup, including its Blueprint, skeletal mesh, skeleton, animations, animation Blueprints, control rig, physics and materials. Provide the existing saddle/mount-review dependencies too.",
+      "exact_paths_or_examples": [
+        "/Game/Dragon/Blueprints/BP_DragonCharacter",
+        "/Game/Dragon/Meshes/SK_Dragon",
+        "/Game/Dragon/Animations",
+        "/Game/Scaleborn/Dragon/Actions",
+        "/Game/Maps/Review/ScarlettMount/AS_Dragon_MountCrouch"
+      ],
+      "delivery_requirements": "Preserve DEF-pelvis, DEF-chest, DEF-hand_L/R and DEF-foot_L/R hierarchy and current saddle offsets/scale. Keep ABP_Dragon_Locomotion, ABP_Dragon_PostProcess and the control-rig dependencies. Match the current measured creature, not an assumed 8-foot export.",
+      "acceptance_check": "Ground gait, mount, takeoff, flight, landing, swim and rider attachment all operate on the existing actor before any visual substitution is considered.",
+      "evidence_refs": [
+        "E01",
+        "E09",
+        "E11",
+        "E26"
+      ],
+      "confidence": "High",
+      "notes": "The historical import_characters.py refers to Onyx 8 ft.fbx; the active playable path is Content/Dragon. The new voxel ZIP is a separate source option, not an authorized canonical replacement."
+    },
+    {
+      "id": "A07",
+      "title": "Pirate Beach starter map and base environment",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P0",
+      "scope": "Tidemark first route",
+      "minimum_quantity": "1 starter map with dependency closure; preserve its existing streamed-region setup",
+      "user_action": "Restore the assembled local starter map and referenced environment packages before rebuilding it from raw packs.",
+      "exact_paths_or_examples": [
+        "/Game/Maps/PirateBeach/LV_PirateBeach",
+        "/Game/PIrateIsland",
+        "/Game/Scaleborn/BP_ScalebornGameMode",
+        "/Game/Scaleborn/Water/MI_SB_Ocean_Clear"
+      ],
+      "delivery_requirements": "Include landscape layers, physical materials, collision, lighting/sky, water materials, spawn/game-mode Blueprints and any external actors. Preserve exact package spelling, including PIrateIsland.",
+      "acceptance_check": "Start, shoreline travel, cave approach and return to Tidemark remain navigable and correctly grounded; no placeholder voids or missing hard references.",
+      "evidence_refs": [
+        "E01",
+        "E09",
+        "E15"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A08",
+      "title": "Tidemark’s existing settlement/cave scenery",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P0",
+      "scope": "Tidemark first route",
+      "minimum_quantity": "Existing dependency closure for Viking settlement props and Cave kit; 0 newly bought scene packs required",
+      "user_action": "Supply these already-referenced asset packages from the project snapshot. Do not order a new beacon, boat, fish crate or cave kit before checking this content.",
+      "exact_paths_or_examples": [
+        "/Game/Viking_Village/Meshes/Props/VikingBoat/SM_VikingBoat_01a",
+        "/Game/Viking_Village/Meshes/Props/WoodTable/SM_WoodTable_01a",
+        "/Game/Viking_Village/Meshes/Props/FoodStorage/SM_FishWoodContainer_01a",
+        "/Game/Cave/Asset/FirePit/FirePit_B/SM_FirePit_B",
+        "/Game/Cave/VFX/Systems/NS_Braziers_Flame",
+        "/Game/CastleTown/Static_Mesh/Props/Lanterns/SM_Lantern",
+        "/Game/Cave/Asset/Sculpt/B/SM_Sculpt_B"
+      ],
+      "delivery_requirements": "Keep source materials and collision. Beacon flame/light and returned catch already have runtime construction. The lantern path is already used elsewhere and can be reused for a boat lantern scene; a dedicated moving boat/light rig is not yet established.",
+      "acceptance_check": "Unlit/lit beacon states, returned catch, cave reward and existing boats render; scene interactions can use these assets without changing quest ownership.",
+      "evidence_refs": [
+        "E14",
+        "E15"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A09",
+      "title": "Shared resident rigs for three settlement scene packets",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P1",
+      "scope": "Tidemark, Rimeharbor, Emberforge",
+      "minimum_quantity": "4 existing shared villager appearance packages; 9 named speaker identities reuse them",
+      "user_action": "Restore existing shared villager meshes and generated talk/idle/walk clips. No new hero mesh is needed for Bessa, Orven, Pellan, Jeren or Issen in the first implementation.",
+      "exact_paths_or_examples": [
+        "/Game/Scaleborn/World/Population/Villagers/Peasant_Woman_Rigged/SK_Model",
+        "/Game/Scaleborn/World/Population/Villagers/Shepherd_Rigged/SK_Model",
+        "/Game/Scaleborn/World/Population/Villagers/Village_Elder_Rigged/SK_Model",
+        "/Game/Scaleborn/World/Population/Villagers/Peasant_Man_Rigged/SK_Model",
+        "Fantasy_Villagers_And_NPCs_20_GLB.zip"
+      ],
+      "delivery_requirements": "Maintain stable Region/PopulationId identity independently of shared mesh. Existing named speakers are Mara, Eren, Inga and Branka; proposed additions are Bessa, Orven, Pellan, Jeren and Issen. Preserve Eren’s post-beacon return gate.",
+      "acceptance_check": "All nine speakers can be visually distinguished through existing garments/materials/staging and maintain separate dialogue/save identities.",
+      "evidence_refs": [
+        "E12",
+        "E14",
+        "E15",
+        "E22",
+        "E24"
+      ],
+      "confidence": "High",
+      "notes": "Five named additions, not seven. Nine speaker roles do not imply nine newly purchased models or nine different voice actors."
+    },
+    {
+      "id": "A10",
+      "title": "Wreckers’ salvage-yard first combat roster",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P1",
+      "scope": "Tidemark first combat loop",
+      "minimum_quantity": "3 existing camp model families + existing Manny sentry rig for cave guards",
+      "user_action": "Restore the current Black_Orc, Orc_Raider, Crouching_Goblin and sentry animation bundles before requesting new enemies.",
+      "exact_paths_or_examples": [
+        "/Game/Scaleborn/World/Population/Enemies/Black_Orc/SK_Model",
+        "/Game/Scaleborn/World/Population/Enemies/Orc_Raider/SK_Model",
+        "/Game/Scaleborn/World/Population/Enemies/Crouching_Goblin/SK_Model",
+        "/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple",
+        "/Game/Scaleborn/World/ArchiveArchitecture/Ruined_Cottage/SM_Ruined_Cottage"
+      ],
+      "delivery_requirements": "Preserve each rig’s skeleton, intended height and role clips. Do not use humanoid paired executions on a crouched or differently proportioned rig merely because it has a humanoid silhouette.",
+      "acceptance_check": "Quick/Heavy roles, telegraphs, hit reactions, death and camp-leader defeat behavior render on the first route; unsupported execution pairings stay disabled.",
+      "evidence_refs": [
+        "E12",
+        "E13",
+        "E15",
+        "E05"
+      ],
+      "confidence": "High",
+      "notes": "Exact cooked folder mapping for archive-imported models should be confirmed in the workstation registry; logical model IDs are source-confirmed."
+    },
+    {
+      "id": "A11",
+      "title": "Full regional enemy and resident source archives",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P2",
+      "scope": "Full enemy catalog",
+      "minimum_quantity": "3 referenced existing GLB archives: 20 villagers, 29 enemies, 14 monsters/characters",
+      "user_action": "Provide the already-held archives only if generated project content or authored source recovery is needed. These are existing source inventories, not a request to commission 63 new models.",
+      "exact_paths_or_examples": [
+        "Fantasy_Villagers_And_NPCs_20_GLB.zip",
+        "RPG_Enemies_Vol2_29_GLB.zip",
+        "RPG_Monsters_And_Characters_14_GLB.zip",
+        "Saved/WorldPopulationImport",
+        "Scripts/rig_population_enemies.py"
+      ],
+      "delivery_requirements": "Retain original archive structure, embedded textures and source transforms. Existing preparation can bind suitable static GLB characters and generate role clips; custom anatomy still needs measured staging and validation.",
+      "acceptance_check": "Expected archive counts and named model IDs match the preparation report; skeleton/clip validation passes for each selected encounter.",
+      "evidence_refs": [
+        "E12",
+        "E18"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A12",
+      "title": "Abyssal Reaper first; six remaining PolyReady bosses later",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P1",
+      "scope": "First route includes Reaper; remaining boss catalog is P2",
+      "minimum_quantity": "1 Reaper bundle for the first loop; the other 6 existing boss bundles are later P2 recovery",
+      "user_action": "Restore /Game/Scaleborn/Bosses/Reaper and its source/dependencies for the first route. Restore the remaining six generated boss bundles later, or provide their already-used source folders when rebuilding is necessary.",
+      "exact_paths_or_examples": [
+        "/Game/Scaleborn/Bosses/Reaper",
+        "Abyssal_Reaper*",
+        "Abyssal_Empress*",
+        "Ammit_s_Bloodline*",
+        "Vaelith*",
+        "Bloodfrost_Revenant*",
+        "Demonic_Spider*",
+        "Infernal_Dragon_Demon*",
+        "Saved/BossImport/<Boss>/Body.fbx",
+        "Saved/BossImport/<Boss>/Idle.fbx"
+      ],
+      "delivery_requirements": "Keep each native rig and material set; the source baker prepares role clips at 30 FPS with individual heights. Restore generated clips before asking for new attack packs. The first Pirate Beach Reaper encounter can be validated as an early subset.",
+      "acceptance_check": "Reaper is playable with its required clips on the first route. Later, all boss role clips resolve, timing matches authored data, and the five guardian IDs still award exactly five shards.",
+      "evidence_refs": [
+        "E16",
+        "E24"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A13",
+      "title": "Five Paragon optional encounter bundles",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P2",
+      "scope": "Optional enemy catalog",
+      "minimum_quantity": "5 existing native rig/clip bundles",
+      "user_action": "Restore the five existing Paragon sources or their migrated encounter copies; do not substitute unrelated rigs without a separate retarget review.",
+      "exact_paths_or_examples": [
+        "/Game/ParagonGrux/Characters/Heroes/Grux",
+        "/Game/ParagonSevarog/Characters/Heroes/Sevarog",
+        "/Game/ParagonRevenant/Characters/Heroes/Revenant",
+        "/Game/ParagonBoris/Characters/Heroes/Boris",
+        "/Game/ParagonRampage/Characters/Heroes/Rampage",
+        "/Game/Scaleborn/Bosses"
+      ],
+      "delivery_requirements": "Preserve native skeletons and selected animation names. Existing importer makes non-additive, root-locked encounter copies. Rime Warden reuses Ironhide and does not require a sixth new optional-boss model.",
+      "acceptance_check": "Briarbreaker, Tollkeeper, Marksman, Ironhide and Tideback copies load with their mapped clips; Rime Warden has its separate encounter state without a new shard.",
+      "evidence_refs": [
+        "E17",
+        "E23",
+        "E15"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A14",
+      "title": "Existing rider combat, traversal and mounting libraries",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P0",
+      "scope": "First loop; additional styles later",
+      "minimum_quantity": "Existing generated libraries and all dependencies for enabled first-loop actions",
+      "user_action": "Prefer the current generated rider libraries/retargeted clips and their dependencies. Provide source packs only for missing or revised actions; there is no evidence that all combat animation packs must be purchased again.",
+      "exact_paths_or_examples": [
+        "/Game/Scaleborn/Rider/DA_ScarlettAnimations",
+        "/Game/Scaleborn/Rider/Fab/DA_ScarlettFabAnimations",
+        "/Game/Scaleborn/Rider/Weapons/DA_ScarlettWeaponAnimations",
+        "/Game/Dragon_Ride_Animation/Animations",
+        "/Game/Close_Combat_Bundle",
+        "/Game/DualSwordKit",
+        "/Game/Scaleborn/Rider/Retargeted"
+      ],
+      "delivery_requirements": "Preserve source skeleton references, IK rigs/retargeters, root-motion settings, notifies and timing. Existing asset-name lookup is part of the action contract; a clip existing in F2 preview is not proof it is bound to gameplay.",
+      "acceptance_check": "Idle/walk/run, draw/attack/guard/dodge/hit/death, jump and selected mount/dismount actions resolve without falling back to an unrelated preview animation.",
+      "evidence_refs": [
+        "E01",
+        "E21",
+        "E06"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A15",
+      "title": "Current weapon/shield meshes and held/stowed grip fits",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P1",
+      "scope": "Equipment catalog and first loop",
+      "minimum_quantity": "First-loop representative set only: Katana, CurvedDagger, AnimalSkinBow, Staff_Goblin_Tinker_Staff, KnightShield; Warrior/PlateArmor covered in A16. Full 142-record recovery is later.",
+      "user_action": "Supply the five representative weapon/shield packages with dependencies first. Recover the rest of the catalog and named source archives later, only where generated packages are absent or need revision.",
+      "exact_paths_or_examples": [
+        "/Game/DualSwordKit/Mesh/Katana_export_Katana_blade",
+        "/Game/Scaleborn/Rider/Weapons/Loadouts/CurvedDagger/SM_CurvedDagger",
+        "/Game/Scaleborn/Rider/Weapons/BowFlex/SM_AnimalSkinBow",
+        "/Game/Scaleborn/Rider/Weapons/Loadouts/Staff_Goblin_Tinker_Staff/SM_Staff_Goblin_Tinker_Staff",
+        "/Game/Scaleborn/Rider/Weapons/Loadouts/KnightShield/SM_KnightShield",
+        "/Game/Scaleborn/World/CampArmory",
+        "Nightfall_Armory_3D_Swords_v1.0.zip",
+        "Fantasy_Weapons_Armor_Vol2_91_GLB_Part2.zip",
+        "RPG_Armor_Helms_Outfits_18_GLB.zip",
+        "Saved/Review/Fitted Equipment"
+      ],
+      "delivery_requirements": "Keep exact source IDs, socket/grip transforms, units, materials and collision/traces. The three basic cape colors are visual records for one equipment identity. Starting-loop selection may use existing katana and a small already-owned loadout.",
+      "acceptance_check": "Selected items render held/stowed correctly and recovered assets map to exact catalog IDs; no duplicate stat-bearing item is created from an alias or dye.",
+      "evidence_refs": [
+        "E01",
+        "E19",
+        "E20",
+        "E30"
+      ],
+      "confidence": "High",
+      "notes": "The 142-record total is the completed catalog scope from this collaboration, not a claim that 142 distinct source meshes must be uploaded."
+    },
+    {
+      "id": "A16",
+      "title": "Reviewed fitted armor source and generated packages",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P1",
+      "scope": "Equipment implementation",
+      "minimum_quantity": "First loop: Warrior base outfit + PlateArmor only. Existing 27 reviewed camp fittings are later full-catalog recovery.",
+      "user_action": "Supply Warrior through the existing Dani character bundle and the PlateArmor skeletal mesh/material closure first. Preserve the reviewed .blend fittings and validation files for later recovery; upload them only when rebuilding a missing or revised fit is needed.",
+      "exact_paths_or_examples": [
+        "/Game/Scaleborn/Rider/Appearance/Armor/SK_PlateArmor",
+        "/Game/Characters/Scarlett",
+        "Saved/Review/Fitted Equipment/armor validation.json",
+        "Saved/Review/Fitted Equipment/Fitted Blender Files/<Title>.blend",
+        "Saved/ArmorFitting/reference.json",
+        "Saved/CampArmorFittings/<Id>.fbx",
+        "/Game/Scaleborn/World/CampArmory/<Id>/SK_Fitted"
+      ],
+      "delivery_requirements": "Keep the target driver skeleton, reference pose, original garment UVs, material slots, body morphs and reviewed underlayers. Export without extra leaf bones. Existing script’s 45,000-polygon cap concerns an individual garment, not a universal character budget.",
+      "acceptance_check": "Reviewed shape, morph extremes, hand/boot visibility and materials match the accepted outfit; no full-body rating is assigned to a lone glove or boot.",
+      "evidence_refs": [
+        "E01",
+        "E20",
+        "E31",
+        "E30"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "K01",
+      "title": "Katana single: impale → kick off blade",
+      "status": "confirmed_missing_per_repository_documentation",
+      "priority": "P2",
+      "scope": "Six designed katana executions; not a basic combat blocker",
+      "minimum_quantity": "1 matched pair = 2 source animation halves",
+      "user_action": "Provide an already-owned compatible paired take if one exists; otherwise author this matched attacker/victim pair. A solo attack FBX cannot supply the victim half.",
+      "exact_paths_or_examples": [
+        "Executions/KatanaSingle_ImpaleKick_Attacker.fbx",
+        "Executions/KatanaSingle_ImpaleKick_Victim.fbx",
+        "Executions/paired_execution_manifest.json"
+      ],
+      "delivery_requirements": "Proposed handoff key KatanaSingle_ImpaleKick; style BLADE_SINGLE; trigger AUTO. Deliver both halves on one common source skeleton with matching frame rate, scene origin, start time and duration; include reference skeletal mesh if it is not already installed. Record contact/impact frames, normalized impacts, fatal hit, alignment distance/yaw, track_socket=katana_tip, victim impact bone and optional shared_scene window.",
+      "acceptance_check": "Inspect both actors at every impact and during entry/exit; check blade/hand contact, foot sliding, clearance and camera reset. Retarget derived victim copies to sentry plus compatible population rigs; reject incompatible anatomy.",
+      "evidence_refs": [
+        "E05",
+        "E06"
+      ],
+      "confidence": "High",
+      "notes": "These are proposed manifest keys, not existing runtime IDs. All six require 12 source halves total, not 24. The documented 15 compatible population rigs do not require 30 new source takes per move."
+    },
+    {
+      "id": "K02",
+      "title": "Katana single: iaido draw-cut past enemy",
+      "status": "confirmed_missing_per_repository_documentation",
+      "priority": "P2",
+      "scope": "Six designed katana executions; not a basic combat blocker",
+      "minimum_quantity": "1 matched pair = 2 source animation halves",
+      "user_action": "Provide an already-owned compatible paired take if one exists; otherwise author this matched attacker/victim pair. A solo attack FBX cannot supply the victim half.",
+      "exact_paths_or_examples": [
+        "Executions/KatanaSingle_IaidoPass_Attacker.fbx",
+        "Executions/KatanaSingle_IaidoPass_Victim.fbx",
+        "Executions/paired_execution_manifest.json"
+      ],
+      "delivery_requirements": "Proposed handoff key KatanaSingle_IaidoPass; style BLADE_SINGLE; trigger AUTO. Deliver both halves on one common source skeleton with matching frame rate, scene origin, start time and duration; include reference skeletal mesh if it is not already installed. Record contact/impact frames, normalized impacts, fatal hit, alignment distance/yaw, track_socket=katana_tip, victim impact bone and optional shared_scene window.",
+      "acceptance_check": "Inspect both actors at every impact and during entry/exit; check blade/hand contact, foot sliding, clearance and camera reset. Retarget derived victim copies to sentry plus compatible population rigs; reject incompatible anatomy.",
+      "evidence_refs": [
+        "E05",
+        "E06"
+      ],
+      "confidence": "High",
+      "notes": "These are proposed manifest keys, not existing runtime IDs. All six require 12 source halves total, not 24. The documented 15 compatible population rigs do not require 30 new source takes per move."
+    },
+    {
+      "id": "K03",
+      "title": "Katana single: overhead split from guard break",
+      "status": "confirmed_missing_per_repository_documentation",
+      "priority": "P2",
+      "scope": "Six designed katana executions; not a basic combat blocker",
+      "minimum_quantity": "1 matched pair = 2 source animation halves",
+      "user_action": "Provide an already-owned compatible paired take if one exists; otherwise author this matched attacker/victim pair. A solo attack FBX cannot supply the victim half.",
+      "exact_paths_or_examples": [
+        "Executions/KatanaSingle_OverheadSplit_Attacker.fbx",
+        "Executions/KatanaSingle_OverheadSplit_Victim.fbx",
+        "Executions/paired_execution_manifest.json"
+      ],
+      "delivery_requirements": "Proposed handoff key KatanaSingle_OverheadSplit; style BLADE_SINGLE; trigger PROMPTED. Deliver both halves on one common source skeleton with matching frame rate, scene origin, start time and duration; include reference skeletal mesh if it is not already installed. Record contact/impact frames, normalized impacts, fatal hit, alignment distance/yaw, track_socket=katana_tip, victim impact bone and optional shared_scene window.",
+      "acceptance_check": "Inspect both actors at every impact and during entry/exit; check blade/hand contact, foot sliding, clearance and camera reset. Retarget derived victim copies to sentry plus compatible population rigs; reject incompatible anatomy.",
+      "evidence_refs": [
+        "E05",
+        "E06"
+      ],
+      "confidence": "High",
+      "notes": "These are proposed manifest keys, not existing runtime IDs. All six require 12 source halves total, not 24. The documented 15 compatible population rigs do not require 30 new source takes per move."
+    },
+    {
+      "id": "K04",
+      "title": "Katana dual: X-cross cut",
+      "status": "confirmed_missing_per_repository_documentation",
+      "priority": "P2",
+      "scope": "Six designed katana executions; not a basic combat blocker",
+      "minimum_quantity": "1 matched pair = 2 source animation halves",
+      "user_action": "Provide an already-owned compatible paired take if one exists; otherwise author this matched attacker/victim pair. A solo attack FBX cannot supply the victim half.",
+      "exact_paths_or_examples": [
+        "Executions/KatanaDual_CrossCut_Attacker.fbx",
+        "Executions/KatanaDual_CrossCut_Victim.fbx",
+        "Executions/paired_execution_manifest.json"
+      ],
+      "delivery_requirements": "Proposed handoff key KatanaDual_CrossCut; style BLADE_DUAL; trigger AUTO. Deliver both halves on one common source skeleton with matching frame rate, scene origin, start time and duration; include reference skeletal mesh if it is not already installed. Record contact/impact frames, normalized impacts, fatal hit, alignment distance/yaw, track_socket=katana_tip, victim impact bone and optional shared_scene window.",
+      "acceptance_check": "Inspect both actors at every impact and during entry/exit; check blade/hand contact, foot sliding, clearance and camera reset. Retarget derived victim copies to sentry plus compatible population rigs; reject incompatible anatomy.",
+      "evidence_refs": [
+        "E05",
+        "E06"
+      ],
+      "confidence": "High",
+      "notes": "These are proposed manifest keys, not existing runtime IDs. All six require 12 source halves total, not 24. The documented 15 compatible population rigs do not require 30 new source takes per move."
+    },
+    {
+      "id": "K05",
+      "title": "Katana dual: twin impale and lift",
+      "status": "confirmed_missing_per_repository_documentation",
+      "priority": "P2",
+      "scope": "Six designed katana executions; not a basic combat blocker",
+      "minimum_quantity": "1 matched pair = 2 source animation halves",
+      "user_action": "Provide an already-owned compatible paired take if one exists; otherwise author this matched attacker/victim pair. A solo attack FBX cannot supply the victim half.",
+      "exact_paths_or_examples": [
+        "Executions/KatanaDual_TwinImpaleLift_Attacker.fbx",
+        "Executions/KatanaDual_TwinImpaleLift_Victim.fbx",
+        "Executions/paired_execution_manifest.json"
+      ],
+      "delivery_requirements": "Proposed handoff key KatanaDual_TwinImpaleLift; style BLADE_DUAL; trigger AUTO. Deliver both halves on one common source skeleton with matching frame rate, scene origin, start time and duration; include reference skeletal mesh if it is not already installed. Record contact/impact frames, normalized impacts, fatal hit, alignment distance/yaw, track_socket=katana_tip, victim impact bone and optional shared_scene window.",
+      "acceptance_check": "Inspect both actors at every impact and during entry/exit; check blade/hand contact, foot sliding, clearance and camera reset. Retarget derived victim copies to sentry plus compatible population rigs; reject incompatible anatomy.",
+      "evidence_refs": [
+        "E05",
+        "E06"
+      ],
+      "confidence": "High",
+      "notes": "These are proposed manifest keys, not existing runtime IDs. All six require 12 source halves total, not 24. The documented 15 compatible population rigs do not require 30 new source takes per move."
+    },
+    {
+      "id": "K06",
+      "title": "Katana dual: spinning cut-through behind",
+      "status": "confirmed_missing_per_repository_documentation",
+      "priority": "P2",
+      "scope": "Six designed katana executions; not a basic combat blocker",
+      "minimum_quantity": "1 matched pair = 2 source animation halves",
+      "user_action": "Provide an already-owned compatible paired take if one exists; otherwise author this matched attacker/victim pair. A solo attack FBX cannot supply the victim half.",
+      "exact_paths_or_examples": [
+        "Executions/KatanaDual_SpinBehind_Attacker.fbx",
+        "Executions/KatanaDual_SpinBehind_Victim.fbx",
+        "Executions/paired_execution_manifest.json"
+      ],
+      "delivery_requirements": "Proposed handoff key KatanaDual_SpinBehind; style BLADE_DUAL; trigger PROMPTED. Deliver both halves on one common source skeleton with matching frame rate, scene origin, start time and duration; include reference skeletal mesh if it is not already installed. Record contact/impact frames, normalized impacts, fatal hit, alignment distance/yaw, track_socket=katana_tip, victim impact bone and optional shared_scene window.",
+      "acceptance_check": "Inspect both actors at every impact and during entry/exit; check blade/hand contact, foot sliding, clearance and camera reset. Retarget derived victim copies to sentry plus compatible population rigs; reject incompatible anatomy.",
+      "evidence_refs": [
+        "E05",
+        "E06"
+      ],
+      "confidence": "High",
+      "notes": "These are proposed manifest keys, not existing runtime IDs. All six require 12 source halves total, not 24. The documented 15 compatible population rigs do not require 30 new source takes per move."
+    },
+    {
+      "id": "A17",
+      "title": "Royal Dress source texture recovery",
+      "status": "confirmed_missing_per_repository_documentation",
+      "priority": "P3",
+      "scope": "Wardrobe fidelity; current fallback remains usable",
+      "minimum_quantity": "Exactly 4 JPG maps",
+      "user_action": "Recover or request the four original maps from the existing delivery/source. Do not purchase another dress just to replace maps that may be recoverable; if originals cannot be obtained, approve a separate fitted-UV material authoring task.",
+      "exact_paths_or_examples": [
+        "Avatall Eve Lniker Royal Dress/dress_lniker_royal_ex.fbx",
+        "Dress_Linker_Royal_Bzone.jpg",
+        "Dress_Linker_Royal_Bzone_Normal.jpg",
+        "Dress_Linker_Royal_Bzone_Roughness.jpg",
+        "Dress_Linker_Royal_Bzone_Metallic.jpg"
+      ],
+      "delivery_requirements": "Use exact filenames under the FBX delivery folder/subfolders. Base and normal must be real JPEGs; scalar maps must be grayscale and share dimensions. Preserve fitted UVs. The importer packs white occlusion R, roughness G and metallic B and applies its existing normal convention.",
+      "acceptance_check": "All four maps resolve uniquely and load; source colors and normal response match a neutral-light reference. Keep the burgundy fallback until that verification passes.",
+      "evidence_refs": [
+        "E07",
+        "E08",
+        "E31"
+      ],
+      "confidence": "High",
+      "notes": "Confirmed absent in the documented local delivery/cache inspection, not independently re-verified against the current user workstation."
+    },
+    {
+      "id": "A18",
+      "title": "Existing unarmed execution and population retarget outputs",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P1",
+      "scope": "Optional execution feature in first loop",
+      "minimum_quantity": "9 already-sourced unarmed moves; restore generated sentry/compatible-rig outputs",
+      "user_action": "Recover DA_ScarlettExecutions and its generated clips; only supply the existing RamsterZ/FreeAnimationLibrary/Mixamo sources if regeneration is necessary.",
+      "exact_paths_or_examples": [
+        "/Game/Scaleborn/Rider/Executions/DA_ScarlettExecutions",
+        "/Game/Scaleborn/Rider/Executions/Clips",
+        "/Game/RamsterZ_FreeAnims_Volume1",
+        "/Game/FreeAnimationLibrary",
+        "/Game/ScalebornAnimationSources/Mixamo"
+      ],
+      "delivery_requirements": "Do not treat old plan text that says camera/framework pending as current status: the plan’s status paragraph states they are installed. Paired source halves and compatible target skeleton maps are required.",
+      "acceptance_check": "Existing unarmed pair, damage/reward event, cancellation and time-dilation reset pass on supported rigs; no new blade pair is inferred from them.",
+      "evidence_refs": [
+        "E05",
+        "E06"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A19",
+      "title": "New nonhuman or highly disproportionate execution staging",
+      "status": "new_authoring_required",
+      "priority": "P2",
+      "scope": "Optional advanced combat coverage",
+      "minimum_quantity": "0 required for first loop; author only per newly approved incompatible body family",
+      "user_action": "No automatic bulk asset request. Select which incompatible creature silhouettes should support an execution before commissioning body-specific choreography.",
+      "exact_paths_or_examples": [
+        "Scripts/build_executions.py",
+        "Scripts/rig_population_enemies.py",
+        "Source/Scaleborn/ScalebornExecutionTypes.h"
+      ],
+      "delivery_requirements": "Humanoid chains alone do not prove matching reach or proportions. Giant, quadruped, multi-arm and crouched bodies may need distinct staging, victim clips or continued exclusion. Bosses currently use camera-only final hits.",
+      "acceptance_check": "Per-family alignment/contact review passes; unsupported families fail eligibility safely.",
+      "evidence_refs": [
+        "E05",
+        "E06",
+        "E12"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A20",
+      "title": "Ability visuals: Ward, Portal, NoiseCharm and ShieldDive",
+      "status": "new_authoring_required",
+      "priority": "P1",
+      "scope": "Ability readability and production presentation",
+      "minimum_quantity": "Minimum 1 reusable Ward effect; reuse existing props/materials for the other three initial routes",
+      "user_action": "First reuse the already-held VFX/material library; author the missing readable effect or prop variant only after inspecting those packages. No broad animation-pack purchase is needed.",
+      "exact_paths_or_examples": [
+        "/Game/Scaleborn/FX/M_SB_FireJet",
+        "/Game/LevelPrototyping/Interactable/JumpPad/Assets/Materials/M_SimpleGlow",
+        "Source/Scaleborn/ScalebornRiderAdvanced.cpp",
+        "Source/Scaleborn/ScalebornRiderParagon.cpp",
+        "Source/Scaleborn/ScalebornDragonActionComponent.cpp"
+      ],
+      "delivery_requirements": "Current Ward uses DrawDebugCircle; PortalFocus/NoiseCharm reuse BobberMesh and ShieldDive can use an engine cylinder. Proposed production effect must communicate activation, active duration and end without changing hit timing. Deliver UE 5.9 Niagara/material packages with parameter names and bounds, or reusable source textures.",
+      "acceptance_check": "Effect appears in a packaged build, reads at gameplay distance, respects occlusion, ends on cancel/death, and matches the approved ability timing.",
+      "evidence_refs": [
+        "E25",
+        "E26"
+      ],
+      "confidence": "High",
+      "notes": "New authoring here can be in-project setup using existing assets; it does not necessarily require any user upload or paid pack."
+    },
+    {
+      "id": "A21",
+      "title": "Detached Onyx fireball behavior",
+      "status": "code_only_no_purchase",
+      "priority": "P1",
+      "scope": "Ability implementation",
+      "minimum_quantity": "0 new purchased assets; 1 projectile behavior if the revised ability requires it",
+      "user_action": "No external art is required to prototype a travelling projectile; reuse current dragon casting clips and FireJet material while implementing projectile movement/collision and impact timing.",
+      "exact_paths_or_examples": [
+        "Source/Scaleborn/ScalebornDragonActionComponent.cpp",
+        "/Game/Dragon/Animations/Fireball",
+        "/Game/Dragon/Animations/Hover_Fireball",
+        "/Game/Scaleborn/FX/M_SB_FireJet"
+      ],
+      "delivery_requirements": "The present action is a short breath burst, not a detached projectile. Confirm launch socket, launch frame, speed/range, collision and impact behavior in the gameplay contract before polishing a projectile effect.",
+      "acceptance_check": "Projectile can be seen leaving the muzzle, travels independently, collides once and produces one damage event; it is not silently still the breath cone.",
+      "evidence_refs": [
+        "E26"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A22",
+      "title": "Enemy/ability/equipment statistics, statuses and reward rules",
+      "status": "code_only_no_purchase",
+      "priority": "P1",
+      "scope": "Core recommendations",
+      "minimum_quantity": "0 art purchases or user-supplied meshes",
+      "user_action": "Implement the approved catalogs, supported status meters, cooldowns, equipment identity and one-time reward rules as code/data. Asset availability does not make these behaviors implemented.",
+      "exact_paths_or_examples": [
+        "Source/Scaleborn/ScalebornInventory.cpp",
+        "Source/Scaleborn/ScalebornFabGameplay.cpp",
+        "Source/Scaleborn/ScalebornRiderActionComponent.h"
+      ],
+      "delivery_requirements": "Use current currencies: Mastery is the proposed display name for UpgradeCurrency, and TradeCredits already exists. Supported buildup is Bleed/Burn/Frost/Venom; Storm and Corruption remain damage types. No new mana/stamina economy or cosmetic-to-stat duplication.",
+      "acceptance_check": "A deterministic encounter validates damage, defense, status, transaction and save/load behavior with existing meshes and engine UI.",
+      "evidence_refs": [
+        "E27",
+        "E32",
+        "E30",
+        "E34"
+      ],
+      "confidence": "High",
+      "notes": "These definitions come from the concurrent approved design work; this audit records the absence of an external art dependency, not completion of their runtime implementation."
+    },
+    {
+      "id": "A23",
+      "title": "Functional combat and economy UI",
+      "status": "code_only_no_purchase",
+      "priority": "P1",
+      "scope": "First playable loop",
+      "minimum_quantity": "4 status-meter states + shared cooldown/first-action marker + transaction view; 0 mandatory custom art files",
+      "user_action": "Build functional meters, readable labels, cooldown state and reinforcement/reward transaction feedback with existing UMG/Slate/default-font assets first.",
+      "exact_paths_or_examples": [
+        "Source/Scaleborn/ScalebornHUD.cpp",
+        "Source/Scaleborn/ScalebornPauseMenu.cpp",
+        "/RadialWeaponWheel/UI/Icons"
+      ],
+      "delivery_requirements": "Separate Bleed, Burn, Frost and Venom states by label/shape as well as color; make cooldown readiness and one-time rewards visible. Reuse established inventory icon paths and currency labels.",
+      "acceptance_check": "Keyboard/controller navigation, legibility, locked/available states and save restoration work before bespoke illustration is required.",
+      "evidence_refs": [
+        "E27",
+        "E33"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A24",
+      "title": "Status and equipment icon polish",
+      "status": "optional_polish",
+      "priority": "P3",
+      "scope": "UI art",
+      "minimum_quantity": "4 status icons for a polished pass; 1 reusable equipment-card template; thumbnails generated from existing meshes",
+      "user_action": "Provide any existing approved UI style kit first. If none fits, author four consistent status icons and generate item thumbnails from the already-held equipment rather than buying another weapon-art pack.",
+      "exact_paths_or_examples": [
+        "UI/Status/T_Status_Bleed.png",
+        "UI/Status/T_Status_Burn.png",
+        "UI/Status/T_Status_Frost.png",
+        "UI/Status/T_Status_Venom.png",
+        "UI/Equipment/EquipmentCardTemplate"
+      ],
+      "delivery_requirements": "Proposed files: transparent PNG or editable vector sources; consistent visual scale, safe padding and readable small sizes. Confirm actual render dimensions in the UI before locking texture resolution. Shared appearances may share thumbnails.",
+      "acceptance_check": "Icons remain distinguishable at minimum HUD size and on light/dark backgrounds; metadata IDs resolve to the intended equipment.",
+      "evidence_refs": [
+        "E27",
+        "E33"
+      ],
+      "confidence": "High for optionality; art specification is proposed",
+      "notes": ""
+    },
+    {
+      "id": "A25",
+      "title": "Dialogue and settlement scene integration",
+      "status": "code_only_no_purchase",
+      "priority": "P1",
+      "scope": "Tidemark/Rimeharbor/Emberforge and Dani–Onyx beats",
+      "minimum_quantity": "3 authored settlement packets; 5 proposed additional NPC identities; 0 mandatory voice recordings",
+      "user_action": "Use the scene text supplied in this design phase and the existing shared resident rigs. Integrate stable line IDs, speaker IDs, quest conditions and subtitles; do not wait for voice acting.",
+      "exact_paths_or_examples": [
+        "Source/Scaleborn/ScalebornResidentDialogue.cpp",
+        "Source/Scaleborn/ScalebornExpeditionSites.inl",
+        "Docs/Scaleborn_World_and_Cast_Bible_v1.md",
+        "Narrative/Dialogue/settlement_lines.csv"
+      ],
+      "delivery_requirements": "The CSV path is a proposed handoff example. Preserve exact authored directions, Eren’s conditional return, main-story knowledge gates and Onyx’s unique revelations. Authored quest/companion lines must remain deterministic even when the local conversational model is unavailable.",
+      "acceptance_check": "Text-only scenes play in correct order and correct world/save state; NPC dialogue alone cannot grant items, currency or quest completion.",
+      "evidence_refs": [
+        "E14",
+        "E22",
+        "E24"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A26",
+      "title": "Existing Cometforge local conversational model",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P1",
+      "scope": "Optional generated local conversation; plugin code remains a P0 dependency",
+      "minimum_quantity": "1 existing GGUF + its bundled llama runtime if generated dialogue is enabled",
+      "user_action": "Restore from the current plugin installation when testing generated dialogue. An authored-text first loop does not require uploading a large model file just to stage the written scenes.",
+      "exact_paths_or_examples": [
+        "Plugins/CometforgeNPC/Content/Models/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+        "Plugins/CometforgeNPC/Source/ThirdParty/LlamaCpp"
+      ],
+      "delivery_requirements": "Preserve plugin/model versions and package-stage rules; the recorded model is about 2.15 GB. Include its existing license/model metadata, not account credentials or API keys.",
+      "acceptance_check": "Authored leads work without generation; when enabled, one local model loads and memory stays isolated by stable resident identity.",
+      "evidence_refs": [
+        "E01",
+        "E22"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A27",
+      "title": "Journal, boat-lantern, quiet-pipe and blackglass-mould close-up props",
+      "status": "optional_polish",
+      "priority": "P3",
+      "scope": "Expanded settlement staging",
+      "minimum_quantity": "0 required new props for the first loop; up to 3 new/reworked hero props after checking the existing library",
+      "user_action": "Inspect existing journal/book, pipe and mould meshes in the local registry first. Reuse the already-referenced lantern and boat. Only request an authored journal, inspectable pipe or mould if no suitable existing object supports the approved close-up.",
+      "exact_paths_or_examples": [
+        "/Game/CastleTown/Static_Mesh/Props/Lanterns/SM_Lantern",
+        "/Game/Viking_Village/Meshes/Props/VikingBoat/SM_VikingBoat_01a",
+        "/Game/Cave/Asset/Sculpt/B/SM_Sculpt_B",
+        "Props/SM_TideJournal.fbx",
+        "Props/SM_QuietPipe.fbx",
+        "Props/SM_BlackglassMould.fbx"
+      ],
+      "delivery_requirements": "The three FBX filenames are proposed, not found assets. The journal and mould are existing quest labels but the code uses generic seal art; the quiet pipe is an authored landmark clue, not proof of a dedicated inspectable mesh. New static props need pivot/scale, UVs/materials and simple collision appropriate to their use.",
+      "acceptance_check": "Props support hand placement and camera framing; the blackglass mould remains an optional local reward and never becomes a sixth Shattered Oath component.",
+      "evidence_refs": [
+        "E14",
+        "E15",
+        "E24"
+      ],
+      "confidence": "High for current code presentation; current workstation alternatives unverified",
+      "notes": ""
+    },
+    {
+      "id": "A28",
+      "title": "Final-antagonist visual selection",
+      "status": "new_authoring_required",
+      "priority": "P2",
+      "scope": "Finale",
+      "minimum_quantity": "1 approved model/rig selection; minimum 0 newly commissioned meshes if an existing licensed character fits",
+      "user_action": "Identify the intended existing final-antagonist asset, if one has already been chosen, and provide its native package/source reference. Author a new model only after confirming the local catalog cannot supply the approved look.",
+      "exact_paths_or_examples": [
+        "Source/Scaleborn/ScalebornWorldBoss.h",
+        "Finale/Antagonist/asset_manifest.json"
+      ],
+      "delivery_requirements": "No separate final-antagonist model is identified in the inspected runtime boss enum. This is an unverified selection, not proof that the user lacks a model. Preserve an approved human silhouette, skeleton, weapon grips and facial capability appropriate to the chosen staging.",
+      "acceptance_check": "Approved visual identity and skeleton are bound to a distinct finale encounter without relabeling a shard guardian or assuming a new antagonist biography.",
+      "evidence_refs": [
+        "E23",
+        "E24"
+      ],
+      "confidence": "High for registry scope; unknown for user workstation holdings",
+      "notes": ""
+    },
+    {
+      "id": "A29",
+      "title": "Finale choreography and final Shattered Oath strike",
+      "status": "new_authoring_required",
+      "priority": "P2",
+      "scope": "Finale",
+      "minimum_quantity": "At least 1 authored final-hit beat + 1 recovery/exit beat; exact source clip count depends on approved storyboard",
+      "user_action": "Use the chosen antagonist and current Dani/Onyx rigs to author the finale sequence. Supply existing compatible takes if available; commission only the missing choreography after the rig and storyboard review.",
+      "exact_paths_or_examples": [
+        "Finale/LS_FinalConfrontation",
+        "Finale/Animations/<Shot>_Dani.fbx",
+        "Finale/Animations/<Shot>_Antagonist.fbx",
+        "/Game/Scaleborn/Rider/Weapons/Loadouts/RestoredShatteredOath",
+        "/Game/Scaleborn/Rider/Weapons/Loadouts/ShatteredOath"
+      ],
+      "delivery_requirements": "Paths beginning Finale are proposed. Both actors’ timing/space must agree for contact; a cinematic may reuse existing animations around the decisive matched beat. The final killing blow must use restored Shattered Oath; Dani and Onyx survive with their bond intact. Current boss final-hit camera is not proof that this choreography exists.",
+      "acceptance_check": "One authoritative fatal-damage event, safe camera/control restoration, saved ending state and a visible departure/recovery beat; no extra mandatory shard, forge fee or sacrifice.",
+      "evidence_refs": [
+        "E05",
+        "E06",
+        "E23",
+        "E24",
+        "E35"
+      ],
+      "confidence": "High",
+      "notes": "Do not count the six optional katana executions as mandatory finale assets; their choreography and the required story strike are separate tasks."
+    },
+    {
+      "id": "A30",
+      "title": "Voice, facial animation and final music pass",
+      "status": "optional_polish",
+      "priority": "P3",
+      "scope": "Dialogue/finale audio",
+      "minimum_quantity": "0 recordings needed for a subtitle prototype; final line/shot counts wait for text lock",
+      "user_action": "Provide existing approved recordings/music if available. For a voiced pass, deliver line-ID-aligned takes for Dani, Onyx and the antagonist plus whichever local lines are selected. Distinct speaking roles do not require distinct purchased voice assets.",
+      "exact_paths_or_examples": [
+        "Audio/VO/<Speaker>/<LineId>_Take01.wav",
+        "Narrative/Dialogue/vo_manifest.csv",
+        "Audio/Music/<CueId>_Mix.wav"
+      ],
+      "delivery_requirements": "Proposed VO delivery: clean mono WAV, 48 kHz, 24-bit PCM, dry recording with no clipping; retain speaker/line/take, duration and permission/source notes. Music can be stereo stems plus mix with cue/loop markers. Facial curves or lip sync depend on the chosen rig and final recorded takes.",
+      "acceptance_check": "Subtitles match approved text and timing; clean head/tail handles, sensible loudness consistency and camera/lip-sync acceptance before final mix.",
+      "evidence_refs": [
+        "E22",
+        "E24"
+      ],
+      "confidence": "High for optionality; delivery specification is proposed",
+      "notes": ""
+    },
+    {
+      "id": "A31",
+      "title": "Shared-rig identity and cinematic animation polish",
+      "status": "optional_polish",
+      "priority": "P3",
+      "scope": "Named NPCs and companion presentation",
+      "minimum_quantity": "0 mandatory new hero heads; optional differentiated looks for up to 9 settlement speakers",
+      "user_action": "Reuse the existing villager library for the first loop. Later provide approved clothing/head variations and a small selected set of work/reaction gestures only where a close-up needs them.",
+      "exact_paths_or_examples": [
+        "Fantasy_Villagers_And_NPCs_20_GLB.zip",
+        "/Game/Scaleborn/World/Population/Villagers",
+        "Bitpart Medieval Archetypes"
+      ],
+      "delivery_requirements": "Preserve supported skeleton/retarget chains and reusable material instances. Avoid commissioning one bespoke rig per speaking role before confirming camera distance and scene needs.",
+      "acceptance_check": "Mara/Eren/Bessa, Inga/Orven/Pellan and Branka/Jeren/Issen remain individually readable without confusing saved identities or introducing unnecessary rig families.",
+      "evidence_refs": [
+        "E12",
+        "E15",
+        "E24"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A32",
+      "title": "Footsteps and existing environment/combat sound sources",
+      "status": "source_referenced_expected_on_workstation",
+      "priority": "P1",
+      "scope": "First-loop feedback",
+      "minimum_quantity": "Existing 30 surface-footstep WAVs + manifest; other current cues recovered through dependency closure",
+      "user_action": "Restore already-authored surface footsteps and referenced cues. Do not commission another full foley library before inspecting SourceArt/Audio and the project sound set.",
+      "exact_paths_or_examples": [
+        "SourceArt/Audio/SurfaceFootsteps/surface_footsteps_manifest.json",
+        "SourceArt/Audio/SurfaceFootsteps/WAV",
+        "/Game/Scaleborn/Audio/SurfaceFootsteps/DA_SB_SurfaceFootsteps",
+        "/FootstepKitLite/Data/DA_FSL_Sounds"
+      ],
+      "delivery_requirements": "This existing importer requires exactly mono 16-bit PCM at 48 kHz, not the proposed 24-bit VO format. Thirty files = five surfaces × Walk/Run × three variations, with manifest hashes and non-looping source waves.",
+      "acceptance_check": "Manifest hashes, format and expected counts pass; walk/run cues randomize without replacement and correspond to the actual physical surface.",
+      "evidence_refs": [
+        "E28"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A33",
+      "title": "Modular armor slots, UI bindings and cosmetics separation",
+      "status": "code_only_no_purchase",
+      "priority": "P1",
+      "scope": "Equipment integration",
+      "minimum_quantity": "0 purchased art assets; slot/visibility integration and possible existing-mesh refits",
+      "user_action": "Implement correct slots and coverage using the existing fitted assets. If a garment mesh cannot be separated cleanly, schedule a refit of that source rather than buying a duplicate armor set.",
+      "exact_paths_or_examples": [
+        "Source/Scaleborn/ScalebornRiderAppearance.cpp",
+        "/Game/Scaleborn/World/CampArmory/Cyber_Pulse_Gauntlets/SK_Fitted",
+        "/Game/Scaleborn/World/CampArmory/Gilded_Arcane_Legplat/SK_Fitted",
+        "/Game/Scaleborn/World/CampArmory/Skull_Armor_Boot/SK_Fitted"
+      ],
+      "delivery_requirements": "Hands/Legs/Feet/Back entries now live in a whole-Outfit array. Implement coverage conflict checks, fitted underlayer visibility and one equipment identity per cosmetic variation before combining statistics.",
+      "acceptance_check": "No clipped duplicate body sections, no suit-plus-overlapping-piece stat stacking, and no benefit from cycling cape colors.",
+      "evidence_refs": [
+        "E20",
+        "E30"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A34",
+      "title": "Wardrobe material/LOD/collision acceptance",
+      "status": "code_only_no_purchase",
+      "priority": "P1",
+      "scope": "Existing asset verification",
+      "minimum_quantity": "0 new assets unless a specific inspected defect needs a replacement source",
+      "user_action": "Validate current Plate/Viking/Poncho materials, morphs, garment LODs and collision with the supplied review scripts. Preserve existing working sources.",
+      "exact_paths_or_examples": [
+        "Docs/AssetFidelity/Wardrobe Materials.md",
+        "Scripts/import_fab_scarlett_armor.py",
+        "Scripts/wardrobe_pbr.py",
+        "Saved/PlanVerification/wardrobe_materials_playtest.json"
+      ],
+      "delivery_requirements": "Plate uses distinct four-slot source materials with ORM R/G/B; Viking atlas uses metallic 0, roughness 0.6 and 0.5 mask; poncho woven maps are regenerable from project code. Head/skin UDIM handling needs per-look review, not an assumed missing texture purchase.",
+      "acceptance_check": "Neutral-light gameplay/wardrobe comparisons pass with stable dye restore, no dropped material slots and acceptable alpha edges.",
+      "evidence_refs": [
+        "E07",
+        "E08",
+        "E20"
+      ],
+      "confidence": "High",
+      "notes": ""
+    },
+    {
+      "id": "A35",
+      "title": "Uploaded voxel dragon sources",
+      "status": "accessible_here",
+      "priority": "P3",
+      "scope": "Optional separate creature exploration",
+      "minimum_quantity": "10 variants already supplied in 1 archive",
+      "user_action": "No repeat upload is needed. Retain the source/listing/license note if held. Choose a separate gameplay use before any conversion; this audit does not replace Onyx.",
+      "exact_paths_or_examples": [
+        "01-Voxel-Dragons-Pack-Upload.zip",
+        "GLTF/Dark Dragon.gltf",
+        "DAE/Dark Dragon.dae",
+        "VOX/Dark Dragon.vox",
+        "VoxelDragonsPack-2025-14-12--22-52-46.unitypackage"
+      ],
+      "delivery_requirements": "Ten GLTFs contain 20 clip labels each, except Chinese Dragon with 21 including an extra lalal label. Each has 194 nodes, zero skins and embedded images/buffers. The Unity package includes 19 .anim assets and 10 prefabs; no Unreal packages or FBX are supplied.",
+      "acceptance_check": "Read-only metadata inspection completed. A later import proof must validate dimensions, bone binding, animation preservation, material appearance and packaged runtime behavior.",
+      "evidence_refs": [
+        "E29"
+      ],
+      "confidence": "High",
+      "notes": "The 201 GLTF clip instances are variants of a largely shared animation vocabulary, not 201 distinct combat moves. T Pose is included in the label count."
+    },
+    {
+      "id": "A36",
+      "title": "Voxel-to-Unreal conversion if an optional creature is approved",
+      "status": "new_authoring_required",
+      "priority": "P3",
+      "scope": "Optional voxel dragon prototype",
+      "minimum_quantity": "1 representative converted variant first; expand to the other 9 only after acceptance",
+      "user_action": "No new pack is requested. Author a reversible conversion prototype using the already-supplied source; keep original files untouched and canonical Content/Dragon separate.",
+      "exact_paths_or_examples": [
+        "OptionalVoxelDragonPrototype/<Variant>.fbx",
+        "OptionalVoxelDragonPrototype/animation_manifest.json",
+        "/Game/Scaleborn/Creatures/VoxelPrototype"
+      ],
+      "delivery_requirements": "Convert the rigid-node hierarchy into a suitable skeletal/rigid-component representation and bake the source clips; zero glTF skins means skeletal binding cannot be assumed. Declare/verify units and axes, scale to the approved role, create physics/collision and LODs, and connect animation/AI. Preserve diffuse/emissive pixel appearance; normal maps are not required merely because the style is voxel.",
+      "acceptance_check": "One idle, walk, flight, takeoff, landing, attack, hit and death proof runs in UE with correct scale and collision before bulk conversion.",
+      "evidence_refs": [
+        "E29",
+        "E11"
+      ],
+      "confidence": "High for conversion need; workload/visual suitability awaits editor proof",
+      "notes": ""
+    }
+  ],
+  "delivery_specs": {
+    "native_unreal": "Prefer uncooked UE 5.9 native packages migrated with their complete hard/soft dependency closure, plugin content, skeletons, physics assets, materials, textures, animation Blueprints and data assets. Preserve exact /Game and plugin paths. Record the engine patch and plugin versions. Cooked containers or preview renders alone are insufficient for editable recovery.",
+    "skeletal_meshes": "Keep the current target skeleton names, hierarchy, bind pose and proportions. Include reference pose and scale metadata. FBX recovery must preserve vertex weights, UVs, material slots, required morph targets and sockets; avoid added leaf bones or a changed shared reference pose. Use each creature’s appropriate rig rather than forcing quadrupeds or many-armed enemies onto Manny.",
+    "units_axes_scale": "Gameplay distances in the inspected code are centimeters. Supply declared source units, forward/up axes and reference height; preserve the project’s approved actor/mesh scale. Existing Blender pipelines differ by source, so do not apply a blanket 100x conversion. Validate against Dani and canonical Onyx in a neutral reference scene.",
+    "paired_animation": "Attacker and victim must have matching timeline/frame rate, coherent common coordinates, contact poses and complete start/exit motion. The current importer accepts one common source_mesh skeleton per pair; pre-retarget differing source rigs to that common skeleton or revise the pipeline deliberately. Supply normalized impacts, fatal index, duration, distance/yaw, sockets and shared_scene if appropriate. Retargeted target copies are derived outputs, not extra original motion purchases.",
+    "materials": "Supply original textures and UVs, material slot names, color-space/channel conventions and alpha mode. For ordinary PBR, identify base color, tangent normal and packed/separate scalar maps. Do not force a normal or metallic map onto an intentionally flat voxel material. Royal Dress has an exact four-JPG recovery contract; Plate/Viking already have documented material policies.",
+    "lod_collision": "For existing content, preserve approved LODs/physics/collision before reauthoring. New static props need intentional pivots, collision suited to interaction and sensible LODs; new skeletal creatures need physics bodies and correct capsule/trace coverage. No arbitrary global triangle budget is imposed by this audit. Validate visual scale and contact first, then set per-platform budgets.",
+    "animation_timing": "Preserve source frame rate and record it explicitly; paired halves must match. Boss authoring currently uses 30 FPS. Preserve root-motion policy, start/release/impact/recovery markers and gameplay clip keys. Verify contact at the authored event frame and interrupted/canceled states; preview playback alone is not acceptance.",
+    "audio": "Existing footstep pipeline: mono 16-bit PCM 48 kHz and exact manifest hashes. Proposed new VO: dry mono 24-bit PCM 48 kHz, line-ID filenames and take metadata. Music/stems can be stereo with cue/loop information. VO is optional for the text prototype."
+  },
+  "handoff": {
+    "phase_1_inventory_files": [
+      "asset_registry.csv",
+      "asset_dependencies.json",
+      "plugin_inventory.json"
+    ],
+    "phase_2_content": "An uncooked target-content snapshot or Unreal migration with dependencies for the starter map, Dani, canonical Onyx, first-route actors/props and selected equipment. Include existing authored source only when outputs need rebuilding.",
+    "manifest_template": {
+      "manifest_version": 1,
+      "project_commit": "03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca",
+      "engine_version": "5.9.x — fill exact local version",
+      "assets": [
+        {
+          "asset_id": "Example_TideJournal",
+          "relative_file": "Props/SM_TideJournal.fbx",
+          "expected_unreal_path": "/Game/Scaleborn/Props/SM_TideJournal",
+          "availability": "existing_local | uploaded | needs_authoring",
+          "source_or_listing": "Existing source name or listing URL; no account credentials",
+          "license_note": "License/source note held by owner; do not include receipts with unnecessary personal/payment data",
+          "sha256": "fill after export",
+          "format": "FBX",
+          "units": "cm",
+          "forward_axis": "+X",
+          "up_axis": "+Z",
+          "reference_height_cm": null,
+          "skeleton_path": null,
+          "root_motion_policy": null,
+          "frame_rate": null,
+          "clip_names": [],
+          "material_slots": [],
+          "texture_channels": {},
+          "dependencies": [],
+          "lods": [],
+          "collision_notes": "simple/static or specified skeletal physics",
+          "review_status": "unreviewed",
+          "notes": "Example only; proposed path, not an existing discovered asset"
+        }
+      ]
+    },
+    "execution_manifest_guidance": {
+      "setting": "SCALEBORN_EXECUTION_FBX",
+      "format": "JSON list; keys accepted by Scripts/build_executions.py",
+      "example": {
+        "name": "KatanaSingle_ImpaleKick",
+        "style": "BLADE_SINGLE",
+        "trigger": "AUTO",
+        "source_mesh": "/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple",
+        "attacker": "KatanaSingle_ImpaleKick_Attacker.fbx",
+        "victim": "KatanaSingle_ImpaleKick_Victim.fbx",
+        "impacts": [
+          0.6
+        ],
+        "duration": 2.8,
+        "distance": 92.0,
+        "rear": false,
+        "yaw": 0.0,
+        "impact_bone": "spine_03",
+        "track_socket": "katana_tip",
+        "ragdoll": false
+      },
+      "example_warning": "Values are schema examples only. Measure duration, contact frame, distance and yaw from the delivered pair; do not use these sample timings as approved choreography."
+    },
+    "excluded_from_handoff": [
+      "Epic/Fab account credentials",
+      "API keys or tokens",
+      "signing keys",
+      "unnecessary personal files",
+      "regenerable Binaries and Intermediate, except source-distributed third-party libraries required by plugins"
+    ]
+  },
+  "evidence": {
+    "E01": {
+      "path": "README.md",
+      "lines": "220-265",
+      "finding": "UE 5.9 toolchain; vendor content and local source art are generally outside git; restore an assembled snapshot or rebuild with supplied scripts; starter map and rebuild routes are named.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/README.md"
+    },
+    "E02": {
+      "path": "Scaleborn.uproject",
+      "lines": "23-155",
+      "finding": "Enabled engine/vendor plugins; ClothSetupKit alone is marked Optional among the listed vendor descriptors.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scaleborn.uproject"
+    },
+    "E03": {
+      "path": "Source/Scaleborn/Scaleborn.Build.cs",
+      "lines": "8-27",
+      "finding": "Scaleborn directly links vendor interaction, inventory, dialogue, rope, wheel, compass, storm and Win64 footstep modules.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/Scaleborn.Build.cs"
+    },
+    "E04": {
+      "path": "AUDIT:git ls-tree -r --name-only HEAD Content Plugins",
+      "lines": "commit 03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca",
+      "finding": "Seven tracked Content packages; KawaiiPhysics and ScalebornTools plugin source are tracked. None of those seven Content packages is materialized in this scratch working tree.",
+      "url": null
+    },
+    "E05": {
+      "path": "Docs/Fatal Executions Plan.md",
+      "lines": "3, 118-128",
+      "finding": "Nine unarmed executions are installed; six single/dual-katana moves still require paired attacker/victim choreography. Compatible population retargets are derived work, not a new source pack per rig.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Docs/Fatal%20Executions%20Plan.md"
+    },
+    "E06": {
+      "path": "Scripts/build_executions.py",
+      "lines": "1-11, 28-59, 150-186, 368-421",
+      "finding": "The additional-pair manifest accepts a common source_mesh plus attacker/victim FBXs or installed AnimSequences, normalized impacts, alignment and optional shared-scene metadata; current built-in PAIRS contain no katana move IDs.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/build_executions.py"
+    },
+    "E07": {
+      "path": "Docs/AssetFidelity/Wardrobe Materials.md",
+      "lines": "8-15, 17-27",
+      "finding": "Four Royal Dress maps were absent from both delivered folder and Fab cache in the documented inspection; a burgundy fallback remains. Other wardrobe issues are integration/visual checks.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Docs/AssetFidelity/Wardrobe%20Materials.md"
+    },
+    "E08": {
+      "path": "Scripts/wardrobe_pbr.py",
+      "lines": "14-18, 22-86",
+      "finding": "Exact four JPG names and validation/packing policy: roughness and metallic must match dimensions and be grayscale; packed ORM uses white R, roughness G, metallic B.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/wardrobe_pbr.py"
+    },
+    "E09": {
+      "path": "Scripts/setup_playable_beach.py",
+      "lines": "1-20",
+      "finding": "Starter map, Scarlett player Blueprint, ThirdPerson template and canonical Dragon Blueprint paths.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/setup_playable_beach.py"
+    },
+    "E10": {
+      "path": "Source/Scaleborn/ScalebornOutfitComponent.cpp",
+      "lines": "96",
+      "finding": "Active hidden driver mesh is /Game/Characters/Scarlett/Scarlett.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornOutfitComponent.cpp"
+    },
+    "E11": {
+      "path": "Docs/Locomotion/Dependencies.md",
+      "lines": "3-11, BodySupport section",
+      "finding": "Current Scarlett/dragon animation graphs, canonical DEF-* support chains and saddle hierarchy. Missing optional foot-contact tools are explicitly not dependencies.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Docs/Locomotion/Dependencies.md"
+    },
+    "E12": {
+      "path": "Scripts/prepare_world_population.py",
+      "lines": "14-18, 35-43, 161-166",
+      "finding": "Exact 20-villager and 29-enemy GLB archive names; native humanoid chain detection and procedural/rig preparation already exist.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/prepare_world_population.py"
+    },
+    "E13": {
+      "path": "Source/Scaleborn/ScalebornWarCamp.cpp",
+      "lines": "41-42",
+      "finding": "Tidemark camp already uses Black_Orc, Orc_Raider, Crouching_Goblin, Ruined_Cottage and an existing wooden cart.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornWarCamp.cpp"
+    },
+    "E14": {
+      "path": "Source/Scaleborn/ScalebornExpeditionSites.inl",
+      "lines": "29-42, 72-74, 94-105, 134-138",
+      "finding": "Existing Inga, Branka, Mara, returning Eren, Tide Cave journal, quiet-pipe clue and blackglass-mould reward.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornExpeditionSites.inl"
+    },
+    "E15": {
+      "path": "Source/Scaleborn/ScalebornExpedition.cpp",
+      "lines": "154-185, 264-268, 537-540, 738-739, 825-858, 1593-1599",
+      "finding": "Existing lantern, four shared villager appearances, boat, brazier, flame and returned-catch assets. Cave rewards currently use a generic chamber-seal sculpt rather than distinct journal/mould meshes.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornExpedition.cpp"
+    },
+    "E16": {
+      "path": "Scripts/prepare_boss_animations.py",
+      "lines": "13-43, 901-997",
+      "finding": "Seven PolyReady source prefixes, 30 FPS preparation, individual boss proportions, role exports and authored extended clips.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/prepare_boss_animations.py"
+    },
+    "E17": {
+      "path": "Scripts/import_paragon_encounters.py",
+      "lines": "6-54",
+      "finding": "Grux/Briarbreaker, Sevarog/Tollkeeper, Revenant/Marksman, Boris/Ironhide and Rampage/Tideback native mesh and clip mapping.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/import_paragon_encounters.py"
+    },
+    "E18": {
+      "path": "Scripts/prepare_archive_world.py",
+      "lines": "14-16, 41-50, 63-79",
+      "finding": "Three Fantasy Architecture archive names and the RPG Monsters And Characters 14 GLB archive, prepared into project-specific packages.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/prepare_archive_world.py"
+    },
+    "E19": {
+      "path": "Scripts/import_camp_armory.py",
+      "lines": "14-17",
+      "finding": "Exact Nightfall Armory and two armor/weapon source archive names.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/import_camp_armory.py"
+    },
+    "E20": {
+      "path": "Scripts/export_fitted_camp_armor.py",
+      "lines": "7-23, 33-66",
+      "finding": "Reviewed .blend fits, armor validation.json and reference.json are source dependencies; exporter preserves fitted underlayers and UVs and caps an individual garment mesh at 45,000 polygons.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/export_fitted_camp_armor.py"
+    },
+    "E21": {
+      "path": "Scripts/build_rider_animations.py",
+      "lines": "21-67",
+      "finding": "Generated rider libraries, source pack roots, target driver skeleton and existing retargeter paths.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/build_rider_animations.py"
+    },
+    "E22": {
+      "path": "Docs/Resident Dialogue and Saves.md",
+      "lines": "3-13, 47-51",
+      "finding": "Cometforge local GGUF/runtime setup; authored local leads remain available without a running language model. No final voiced Dani/Onyx line delivery is established here.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Docs/Resident%20Dialogue%20and%20Saves.md"
+    },
+    "E23": {
+      "path": "Source/Scaleborn/ScalebornWorldBoss.h",
+      "lines": "13-17",
+      "finding": "Twelve existing boss profiles are enumerated; this registry does not identify a separate final-antagonist model/profile.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornWorldBoss.h"
+    },
+    "E24": {
+      "path": "Docs/Scaleborn_World_and_Cast_Bible_v1.md",
+      "lines": "7-23, settlement dossiers, 1108-1122",
+      "finding": "New biographies/customs/scenes are proposals; Dani/Onyx remain the pair, both survive, Shattered Oath supplies the final killing blow, and there are five shards.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Docs/Scaleborn_World_and_Cast_Bible_v1.md"
+    },
+    "E25": {
+      "path": "Source/Scaleborn/ScalebornRiderAdvanced.cpp",
+      "lines": "300-351",
+      "finding": "Portal uses an existing simple glow on a prop; Ward has existing animation routes and applies a timed dragon effect.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornRiderAdvanced.cpp"
+    },
+    "E26": {
+      "path": "Source/Scaleborn/ScalebornDragonActionComponent.cpp",
+      "lines": "80-111, 396-400, 870-886",
+      "finding": "Canonical Dragon clips are loaded from existing project roots; Ward draws a debug circle; Fireball is currently a short fire burst.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornDragonActionComponent.cpp"
+    },
+    "E27": {
+      "path": "Source/Scaleborn/ScalebornInventory.cpp",
+      "lines": "79-87",
+      "finding": "Inventory entries use existing RadialWeaponWheel icons; they are not evidence of a bespoke icon per catalog model.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornInventory.cpp"
+    },
+    "E28": {
+      "path": "Scripts/import_surface_foley.py",
+      "lines": "11-32",
+      "finding": "Existing staged source manifest expects exactly 30 mono, 16-bit PCM, 48 kHz WAVs: five surfaces, Walk/Run, three variants each.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/import_surface_foley.py"
+    },
+    "E29": {
+      "path": "AUDIT:01-Voxel-Dragons-Pack-Upload.zip",
+      "lines": "ZIP directory; all ten GLTF JSON documents; Unity tar pathname records",
+      "finding": "Direct metadata inspection confirms variant/formats/animation counts, rigid transform channels, absent skins, absent Unreal native packages, and no license/readme entry in the inspected listings.",
+      "url": null
+    },
+    "E30": {
+      "path": "Source/Scaleborn/ScalebornRiderAppearance.cpp",
+      "lines": "29-88, 111-139",
+      "finding": "Whole-Outfit array currently includes gauntlet, legplate, boot and back-garment records; dye/cape visual choices are not a modular stat system.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornRiderAppearance.cpp"
+    },
+    "E31": {
+      "path": "Scripts/fit_fab_scarlett_armor.py",
+      "lines": "35-43, 46-58",
+      "finding": "Exact garment source filenames and existing body/face morph names; Royal Dress FBX path is Avatall Eve Lniker Royal Dress/dress_lniker_royal_ex.fbx.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Scripts/fit_fab_scarlett_armor.py"
+    },
+    "E32": {
+      "path": "Source/Scaleborn/ScalebornFabGameplay.cpp",
+      "lines": "262-273, 388, 471, 495",
+      "finding": "Existing stats, lock-on, psychokinesis, damage-indicator and blood-VFX content references.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornFabGameplay.cpp"
+    },
+    "E33": {
+      "path": "Source/Scaleborn/ScalebornPauseMenu.cpp",
+      "lines": "55",
+      "finding": "Current pause UI can use the engine default font; unique UI typography is not required to prototype the planned data views.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornPauseMenu.cpp"
+    },
+    "E34": {
+      "path": "Source/Scaleborn/ScalebornProgress.cpp",
+      "lines": "134-154",
+      "finding": "TradeCredits is an existing saved balance; the proposed economy does not require inventing a new currency wallet.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornProgress.cpp"
+    },
+    "E35": {
+      "path": "Source/Scaleborn/ScalebornRiderFirearms.cpp",
+      "lines": "79-80",
+      "finding": "RestoredShatteredOath is the preferred loadout mesh with ShatteredOath as fallback; preserve both appropriate package references.",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornRiderFirearms.cpp"
+    }
+  },
+  "requirement_batch_count": 42,
+  "counts_by_status": {
+    "source_referenced_expected_on_workstation": 17,
+    "code_only_no_purchase": 7,
+    "accessible_here": 2,
+    "confirmed_missing_per_repository_documentation": 7,
+    "new_authoring_required": 5,
+    "optional_polish": 4
+  },
+  "counts_by_priority": {
+    "P0": 9,
+    "P1": 15,
+    "P2": 11,
+    "P3": 7
+  },
+  "completion_date": "2026-12-04"
+}

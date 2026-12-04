@@ -1,0 +1,1935 @@
+{
+  "title": "Scaleborn quest scenes and playable route v1",
+  "version": 1,
+  "status": "Authored proposal and offline state model; no Unreal runtime integration",
+  "source_revision": "03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca",
+  "design_date": "2026-12-03",
+  "scope": "Three complete settlement branch packets, protected campaign gates, one proposed first playable route, and an implementation contract.",
+  "canon": {
+    "protagonist": "Dani",
+    "age": 21,
+    "dragon": "Onyx",
+    "onyx_speech": "Private telepathy to Dani; residents hear only an explicit spoken relay",
+    "shard_count": 5,
+    "inherited_knowledge": "All ancestral knowledge retained",
+    "antagonist_awareness": "Midpoint only, through authored delivery",
+    "ending": "Dani and Onyx both survive with bond intact"
+  },
+  "native_bindings": {
+    "expedition_completion_mask": 256,
+    "expedition_started_mask": 1,
+    "expedition_turned_in_mask": 2,
+    "expedition_api": "GetExpeditionSteps / SetExpeditionSteps",
+    "guardian_gates": [
+      "Oath.Wreck",
+      "Oath.Cave",
+      "Oath.Keep",
+      "Oath.Desert",
+      "Oath.Volcano"
+    ],
+    "separate_prerequisite": "Boss.RimeWarden -> Frostbound completion -> keep access; no shard"
+  },
+  "quests": [
+    {
+      "id": "Local.Tidemark.ErenReturn",
+      "title": "The Story He Came Home With",
+      "settlement": "Tidemark",
+      "status": "Authored proposal; not integrated into Unreal",
+      "native_prerequisites": [
+        "native.TideCave.complete",
+        "native.Tidemark.beacon_lit",
+        "native.Tidemark.Eren.present"
+      ],
+      "initial_state": "Locked",
+      "states": [
+        "Locked",
+        "Available",
+        "Deferred",
+        "Confided",
+        "LaunchStopped",
+        "ChoiceReady",
+        "PublicTruth",
+        "PrivatePractice",
+        "CompletePublic",
+        "CompletePrivate"
+      ],
+      "transitions": [
+        {
+          "from": "Locked",
+          "to": "Available",
+          "event": "native_prerequisites_observed",
+          "requires_all": [
+            "native.TideCave.complete",
+            "native.Tidemark.beacon_lit",
+            "native.Tidemark.Eren.present"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "Available",
+          "to": "Deferred",
+          "event": "defer",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "Deferred",
+          "to": "Available",
+          "event": "resume",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "Available",
+          "to": "Confided",
+          "event": "hear_eren_confession",
+          "requires_all": [
+            "resident.eren.available"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "Confided",
+          "to": "LaunchStopped",
+          "event": "speak_at_moored_boat",
+          "requires_all": [
+            "boat.moored",
+            "resident.eren.available"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "LaunchStopped",
+          "to": "ChoiceReady",
+          "event": "discuss_safe_choices",
+          "requires_all": [
+            "boat.moored"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "ChoiceReady",
+          "to": "PublicTruth",
+          "event": "choose_public_truth",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "ChoiceReady",
+          "to": "PrivatePractice",
+          "event": "choose_private_practice",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "PublicTruth",
+          "to": "CompletePublic",
+          "event": "finish_supper_scene",
+          "requires_all": [
+            "scene.supper.finished"
+          ],
+          "award_on_entry": "Bounty.LocalTask"
+        },
+        {
+          "from": "PrivatePractice",
+          "to": "CompletePrivate",
+          "event": "finish_landing_practice",
+          "requires_all": [
+            "scene.practice.finished"
+          ],
+          "award_on_entry": "Bounty.LocalTask"
+        }
+      ],
+      "objective": "Help Eren choose how to return to ordinary deck work after the beacon brings him home.",
+      "reward_class": "Bounty.LocalTask",
+      "reward_receipt": "Local.Tidemark.ErenReturn.Completion",
+      "repeat_policy": "At most one completion grant per campaign; both branches use the same receipt.",
+      "interruption_policy": "Leaving, streaming, combat and cancelled dialogue preserve the last committed state. Resume at the next authored beat; never restart a reward transaction.",
+      "decline_policy": "The player may defer without failing the main campaign; original settlement services remain available.",
+      "outcomes": {
+        "CompletePublic": "Eren is welcomed at supper; Bessa openly supports him; light deck work continues.",
+        "CompletePrivate": "Eren resumes work after a safe rehearsal; Bessa remains uneasy about the embellished story. No services or main quest gates close."
+      },
+      "scenes": [
+        {
+          "id": "TD.Arrival",
+          "title": "The reserved bowl",
+          "trigger": "First greeting after Eren is restored",
+          "staging": "Mara checks the tide marks; Bessa leaves a bowl beside the shared fire. Eren is never spawned before the native restoration.",
+          "lines": [
+            {
+              "id": "TD.Arrival.001",
+              "speaker": "Mara",
+              "text": "The beacon held. Eren came in with the last boat.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Arrival.002",
+              "speaker": "Dani",
+              "text": "You sound as if you counted him twice.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Arrival.003",
+              "speaker": "Mara",
+              "text": "Three times. The first was through spray.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Arrival.004",
+              "speaker": "Bessa",
+              "text": "His portion is cold. He has been explaining his courage to everyone except his supper.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Arrival.005",
+              "speaker": "Eren",
+              "text": "You make it sound like I stood on a table.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Arrival.006",
+              "speaker": "Bessa",
+              "text": "You borrowed a crate. I noticed.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Arrival.007",
+              "speaker": "Onyx",
+              "text": "Does a crate make the story taller?",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            },
+            {
+              "id": "TD.Arrival.008",
+              "speaker": "Dani",
+              "text": "Only until somebody asks him to climb down.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "TD.Confession",
+          "title": "A place below the gunwale",
+          "trigger": "Player speaks privately with Eren",
+          "staging": "Eren splices a net at the sheltered landing. Do not stage a dangerous unsupervised departure.",
+          "lines": [
+            {
+              "id": "TD.Confession.001",
+              "speaker": "Eren",
+              "text": "I was under the sail when the light came. I thought if nobody saw me shaking, it would stop.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Confession.002",
+              "speaker": "Dani",
+              "text": "Did the boat need you standing up?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Confession.003",
+              "speaker": "Eren",
+              "text": "It needed another pair of hands. I could not make mine move.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Confession.004",
+              "speaker": "Dani",
+              "text": "Then tell Mara that. She cannot plan around the person in your story.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Confession.005",
+              "speaker": "Eren",
+              "text": "Bessa has already given that person a second bowl.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Confession.006",
+              "speaker": "Dani",
+              "text": "Bessa feeds people. You are allowed to be one.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Confession.007",
+              "speaker": "Eren",
+              "text": "I said I would take the night approach alone. Give them something true to repeat.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Confession.008",
+              "speaker": "Dani",
+              "text": "Where is the boat?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Confession.009",
+              "speaker": "Eren",
+              "text": "Still tied. I have not gone yet.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "TD.Launch",
+          "title": "Before the rope comes loose",
+          "trigger": "Interact with Eren at the moored boat",
+          "staging": "Boat remains moored. A dialogue interaction replaces any timed death or escort-failure requirement.",
+          "lines": [
+            {
+              "id": "TD.Launch.001",
+              "speaker": "Dani",
+              "text": "Leave the rope where it is.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Launch.002",
+              "speaker": "Eren",
+              "text": "I know the approach.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Launch.003",
+              "speaker": "Onyx",
+              "text": "You are looking at the rope, not the water.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            },
+            {
+              "id": "TD.Launch.004",
+              "speaker": "Dani",
+              "text": "Onyx says you have been looking at the rope, not the water.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Launch.005",
+              "speaker": "Eren",
+              "text": "I know that too.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Launch.006",
+              "speaker": "Dani",
+              "text": "You can go back to work without making the sea judge you tonight.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Launch.007",
+              "speaker": "Eren",
+              "text": "What do I tell them?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Launch.008",
+              "speaker": "Dani",
+              "text": "We can tell the truth at supper. Or ask Mara for a daylight practice run, with somebody beside you.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Launch.009",
+              "speaker": "Eren",
+              "text": "And if I cannot make it funny?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Launch.010",
+              "speaker": "Dani",
+              "text": "Then I will survive a quiet supper.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "TD.Public",
+          "title": "The shorter story",
+          "trigger": "PublicTruth branch; meal gathering",
+          "staging": "Stage the existing fire and seating. Bessa can use a shared resident rig.",
+          "lines": [
+            {
+              "id": "TD.Public.001",
+              "speaker": "Eren",
+              "text": "I was frightened. I hid under the sail. The beacon brought the boat in; I did not.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Public.002",
+              "speaker": "Mara",
+              "text": "Thank you for telling me.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Public.003",
+              "speaker": "Bessa",
+              "text": "Was anybody hurt waiting for your hands?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Public.004",
+              "speaker": "Eren",
+              "text": "No. But they should not have had to wonder where I was.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Public.005",
+              "speaker": "Dani",
+              "text": "He is telling you now so the next crew can know.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Public.006",
+              "speaker": "Mara",
+              "text": "Tomorrow, the nets. Day after, we see what your shoulder can bear.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Public.007",
+              "speaker": "Bessa",
+              "text": "And tonight, the bowl you have been avoiding.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Public.008",
+              "speaker": "Eren",
+              "text": "No speech with it?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Public.009",
+              "speaker": "Bessa",
+              "text": "Eat before I find one.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "TD.Practice",
+          "title": "A daylight approach",
+          "trigger": "PrivatePractice branch; player observes a short landing drill",
+          "staging": "Use the landing and moored boat as a short authored rehearsal. A fully simulated sailing sequence is unnecessary.",
+          "lines": [
+            {
+              "id": "TD.Practice.001",
+              "speaker": "Mara",
+              "text": "Say the markers back to me.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Practice.002",
+              "speaker": "Eren",
+              "text": "Split post. Pale stone. The beacon behind the shoulder.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Practice.003",
+              "speaker": "Mara",
+              "text": "And if the shoulder disappears?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Practice.004",
+              "speaker": "Eren",
+              "text": "We stop. We ask. We do not turn uncertainty into speed.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Practice.005",
+              "speaker": "Onyx",
+              "text": "That last one sounds like a rule Dani should keep.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            },
+            {
+              "id": "TD.Practice.006",
+              "speaker": "Dani",
+              "text": "I am standing perfectly still.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Practice.007",
+              "speaker": "Bessa",
+              "text": "So the great night voyage has become a lesson?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Practice.008",
+              "speaker": "Eren",
+              "text": "It has become tomorrow's work.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.Practice.009",
+              "speaker": "Bessa",
+              "text": "Good. Tell me the rest when you are ready.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "TD.ReturnPublic",
+          "title": "A place at the fire",
+          "trigger": "CompletePublic; later visit",
+          "staging": "Eren does light deck work; Bessa and Mara include him in supper.",
+          "lines": [
+            {
+              "id": "TD.ReturnPublic.001",
+              "speaker": "Eren",
+              "text": "Mara put me on nets. Apparently they do not care how brave I sound.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.ReturnPublic.002",
+              "speaker": "Dani",
+              "text": "Excellent judges, nets.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.ReturnPublic.003",
+              "speaker": "Bessa",
+              "text": "He has been on time. I am trying not to make a story of it.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.ReturnPublic.004",
+              "speaker": "Onyx",
+              "text": "I could make it a very short story.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            },
+            {
+              "id": "TD.ReturnPublic.005",
+              "speaker": "Mara",
+              "text": "Let him have an ordinary day.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "TD.ReturnPrivate",
+          "title": "The work is easier than the story",
+          "trigger": "CompletePrivate; later visit",
+          "staging": "Eren works more confidently. Bessa remains cordial but waits for an honest account.",
+          "lines": [
+            {
+              "id": "TD.ReturnPrivate.001",
+              "speaker": "Eren",
+              "text": "I made the daylight approach twice. With Mara.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.ReturnPrivate.002",
+              "speaker": "Dani",
+              "text": "And stopped when you were unsure?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.ReturnPrivate.003",
+              "speaker": "Eren",
+              "text": "Before she had to tell me.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.ReturnPrivate.004",
+              "speaker": "Bessa",
+              "text": "That is a better story. I wish I knew why it was the second one.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.ReturnPrivate.005",
+              "speaker": "Eren",
+              "text": "I know. I am working on that part too.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "TD.OffDuty",
+          "title": "A very exact shell",
+          "trigger": "Post-restoration ambient; no quest advancement",
+          "staging": "Bessa operates two shells on a low crate; no dedicated puppet asset required for prototype.",
+          "lines": [
+            {
+              "id": "TD.OffDuty.001",
+              "speaker": "Bessa",
+              "text": "This shell will not enter the harbor until the other shell completes its paperwork.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.OffDuty.002",
+              "speaker": "Mara",
+              "text": "That shell is protecting everyone from a tide it has measured.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.OffDuty.003",
+              "speaker": "Eren",
+              "text": "This third shell would like supper.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.OffDuty.004",
+              "speaker": "Dani",
+              "text": "Finally, a position I can support.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "TD.OffDuty.005",
+              "speaker": "Onyx",
+              "text": "I would like the shell.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            }
+          ]
+        }
+      ],
+      "asset_needs": [
+        "Reuse existing Tidemark beacon, fire, boat, lantern and net/rope props.",
+        "Bessa is a proposed resident; reuse a compatible resident rig for the first route.",
+        "Optional final dialogue voice recordings and simple seated/eating gestures."
+      ]
+    },
+    {
+      "id": "Local.Rimeharbor.SecondChances",
+      "title": "First Ice, Second Chances",
+      "settlement": "Rimeharbor",
+      "status": "Authored proposal; not integrated into Unreal",
+      "native_prerequisites": [
+        "native.Rimeharbor.discovered",
+        "native.Rimeharbor.greeting_heard"
+      ],
+      "initial_state": "Locked",
+      "states": [
+        "Locked",
+        "Available",
+        "Deferred",
+        "TracksFound",
+        "OrvenStopped",
+        "ChoiceReady",
+        "PairedReturn",
+        "MarkerRefused",
+        "CompletePaired",
+        "CompleteRefused"
+      ],
+      "transitions": [
+        {
+          "from": "Locked",
+          "to": "Available",
+          "event": "native_prerequisites_observed",
+          "requires_all": [
+            "native.Rimeharbor.discovered",
+            "native.Rimeharbor.greeting_heard"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "Available",
+          "to": "Deferred",
+          "event": "defer",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "Deferred",
+          "to": "Available",
+          "event": "resume",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "Available",
+          "to": "TracksFound",
+          "event": "inspect_departure_marker",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "TracksFound",
+          "to": "OrvenStopped",
+          "event": "reach_safe_overlook",
+          "requires_all": [
+            "orven.on_safe_ground"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "OrvenStopped",
+          "to": "ChoiceReady",
+          "event": "hear_orven",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "ChoiceReady",
+          "to": "PairedReturn",
+          "event": "choose_paired_return",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "ChoiceReady",
+          "to": "MarkerRefused",
+          "event": "choose_refuse_challenge",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "PairedReturn",
+          "to": "CompletePaired",
+          "event": "finish_safe_return",
+          "requires_all": [
+            "scene.safe_return.finished"
+          ],
+          "award_on_entry": "Bounty.LocalTask"
+        },
+        {
+          "from": "MarkerRefused",
+          "to": "CompleteRefused",
+          "event": "finish_marker_scene",
+          "requires_all": [
+            "scene.marker.finished"
+          ],
+          "award_on_entry": "Bounty.LocalTask"
+        }
+      ],
+      "objective": "Find Orven on the existing Ice Caves approach and help him abandon an unsafe proof of courage.",
+      "reward_class": "Bounty.LocalTask",
+      "reward_receipt": "Local.Rimeharbor.SecondChances.Completion",
+      "repeat_policy": "At most one completion grant per campaign; both branches use the same receipt.",
+      "interruption_policy": "Leaving, streaming, combat and cancelled dialogue preserve the last committed state. Resume at the next authored beat; never restart a reward transaction.",
+      "decline_policy": "The player may defer without failing the main campaign; original settlement services remain available.",
+      "outcomes": {
+        "CompletePaired": "Inga and Orven rehearse routes together; supervision becomes negotiated.",
+        "CompleteRefused": "The ceremonial challenge ends; they keep separate duties while repairing their relationship. Inn and guiding stay available."
+      },
+      "scenes": [
+        {
+          "id": "RH.Arrival",
+          "title": "Directions repeated",
+          "trigger": "First arrival scene",
+          "staging": "Inga briefs travelers; Pellan portions food; Orven repairs a boot.",
+          "lines": [
+            {
+              "id": "RH.Arrival.001",
+              "speaker": "Inga",
+              "text": "Tell me the route back.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Arrival.002",
+              "speaker": "Dani",
+              "text": "Blue wall, lower cairn, the cove on my left.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Arrival.003",
+              "speaker": "Inga",
+              "text": "Good. People hear a direction differently when they say it.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Arrival.004",
+              "speaker": "Orven",
+              "text": "Some of us have said it often enough.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Arrival.005",
+              "speaker": "Pellan",
+              "text": "Some of us also said one bowl was enough. I have learned to check.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Arrival.006",
+              "speaker": "Onyx",
+              "text": "I have made no such claim.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            },
+            {
+              "id": "RH.Arrival.007",
+              "speaker": "Dani",
+              "text": "He would like you to keep his options open.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Arrival.008",
+              "speaker": "Inga",
+              "text": "Then you are our easiest guest.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "RH.Departure",
+          "title": "The old challenge",
+          "trigger": "Inspect Orven's abandoned work and departure marker",
+          "staging": "His repaired boot and fresh tracks point along an existing route. Do not require a new cave or a blizzard simulation.",
+          "lines": [
+            {
+              "id": "RH.Departure.001",
+              "speaker": "Pellan",
+              "text": "The song is older than any of us. Walk the ice road without looking back, and come home worth listening to.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Departure.002",
+              "speaker": "Dani",
+              "text": "A poor song for someone with an injured knee.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Departure.003",
+              "speaker": "Pellan",
+              "text": "He thinks Inga remembers only the day he needed carrying.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Departure.004",
+              "speaker": "Inga",
+              "text": "I remember the day I nearly left without him because he said he was fine.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Departure.005",
+              "speaker": "Dani",
+              "text": "Where does the safe path narrow?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Departure.006",
+              "speaker": "Inga",
+              "text": "Before the second blue wall. Catch him before it. Please.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "RH.Orven",
+          "title": "Where the tracks stop",
+          "trigger": "Reach safe overlook",
+          "staging": "Orven sits before the hazardous stretch; no player-speed failure timer.",
+          "lines": [
+            {
+              "id": "RH.Orven.001",
+              "speaker": "Orven",
+              "text": "You can stop looking at my knee.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Orven.002",
+              "speaker": "Dani",
+              "text": "It is being more honest than your mouth.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Orven.003",
+              "speaker": "Orven",
+              "text": "She tells the story as if I am still on the rope behind her.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Orven.004",
+              "speaker": "Dani",
+              "text": "Have you told her what you need now?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Orven.005",
+              "speaker": "Orven",
+              "text": "To finish a road without being watched.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Orven.006",
+              "speaker": "Onyx",
+              "text": "A road is not a witness. It will not tell anyone you won.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            },
+            {
+              "id": "RH.Orven.007",
+              "speaker": "Dani",
+              "text": "We can bring Inga and make a proper return. Or you can end this challenge where everyone can see it.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Orven.008",
+              "speaker": "Orven",
+              "text": "I would like to stop proving I deserve to come home.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "RH.Paired",
+          "title": "A shared pace",
+          "trigger": "PairedReturn branch",
+          "staging": "Short grounded return between safe markers; rope and lantern are visual props. Assist restores positions if streaming interrupts.",
+          "lines": [
+            {
+              "id": "RH.Paired.001",
+              "speaker": "Inga",
+              "text": "I brought the shorter rope.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Paired.002",
+              "speaker": "Orven",
+              "text": "You expected to drag me?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Paired.003",
+              "speaker": "Inga",
+              "text": "I expected us to disagree about the distance between us.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Paired.004",
+              "speaker": "Dani",
+              "text": "Agree on the next marker first.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Paired.005",
+              "speaker": "Orven",
+              "text": "Slow at the blue wall. Rest before the slope. You ask before taking my pack.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Paired.006",
+              "speaker": "Inga",
+              "text": "And you answer before your knee gives out.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Paired.007",
+              "speaker": "Orven",
+              "text": "Yes.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Paired.008",
+              "speaker": "Pellan",
+              "text": "I will put two bowls by the fire. Neither is a prize.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "RH.Refusal",
+          "title": "A marker is not a debt",
+          "trigger": "MarkerRefused branch",
+          "staging": "Orven lays the ceremonial challenge marker flat; preserve actual navigation markers. A simple rigid prop animation is sufficient.",
+          "lines": [
+            {
+              "id": "RH.Refusal.001",
+              "speaker": "Orven",
+              "text": "This is the challenge marker. The route cairns stay.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Refusal.002",
+              "speaker": "Inga",
+              "text": "We both came back from that crossing.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Refusal.003",
+              "speaker": "Orven",
+              "text": "I know. I do not want to keep walking it for an audience.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Refusal.004",
+              "speaker": "Dani",
+              "text": "He is leaving the route intact. He is choosing what it asks of him.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Refusal.005",
+              "speaker": "Inga",
+              "text": "I need time to hear that without hearing that day.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Refusal.006",
+              "speaker": "Orven",
+              "text": "Take it. I will be at the bench. There are boots waiting.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Refusal.007",
+              "speaker": "Pellan",
+              "text": "Then we can have a song about boots.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.Refusal.008",
+              "speaker": "Dani",
+              "text": "Surely we have suffered enough.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "RH.ReturnPaired",
+          "title": "Ask before lifting",
+          "trigger": "CompletePaired return",
+          "staging": "The pair rehearse route directions together.",
+          "lines": [
+            {
+              "id": "RH.ReturnPaired.001",
+              "speaker": "Inga",
+              "text": "We changed the departure list. It includes what each porter can carry today.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.ReturnPaired.002",
+              "speaker": "Orven",
+              "text": "She asked. I answered. A revolutionary arrangement.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.ReturnPaired.003",
+              "speaker": "Dani",
+              "text": "Try it twice. See if it lasts.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.ReturnPaired.004",
+              "speaker": "Pellan",
+              "text": "It has already improved supper.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "RH.ReturnRefused",
+          "title": "An ordinary bench",
+          "trigger": "CompleteRefused return",
+          "staging": "Orven repairs boots; Inga maintains route notes; their meal remains awkward but shared.",
+          "lines": [
+            {
+              "id": "RH.ReturnRefused.001",
+              "speaker": "Orven",
+              "text": "The challenge is gone. The boots keep arriving.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.ReturnRefused.002",
+              "speaker": "Inga",
+              "text": "The new directions name the resting place before the blue wall.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.ReturnRefused.003",
+              "speaker": "Dani",
+              "text": "That sounds useful.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.ReturnRefused.004",
+              "speaker": "Inga",
+              "text": "It is. We can agree on useful for now.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.ReturnRefused.005",
+              "speaker": "Onyx",
+              "text": "Useful is a good place to sit.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            }
+          ]
+        },
+        {
+          "id": "RH.OffDuty",
+          "title": "The wrong verse",
+          "trigger": "Ambient after arrival",
+          "staging": "Pellan sings without a required composed melody in prototype; subtitle the exchange.",
+          "lines": [
+            {
+              "id": "RH.OffDuty.001",
+              "speaker": "Pellan",
+              "text": "And her eyes were like the soup at dawn—",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.OffDuty.002",
+              "speaker": "Inga",
+              "text": "Stars. Her eyes were stars.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.OffDuty.003",
+              "speaker": "Pellan",
+              "text": "You do know every word.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.OffDuty.004",
+              "speaker": "Inga",
+              "text": "Somebody has to protect the words.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "RH.OffDuty.005",
+              "speaker": "Orven",
+              "text": "Nobody has protected us from the tune.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        }
+      ],
+      "asset_needs": [
+        "Reuse Rimeharbor and existing Ice Caves approach.",
+        "Orven and Pellan can use existing resident rigs; new named identities and schedules are code/data work.",
+        "Use existing rope/lantern/boot props; one challenge-marker variant can be built from existing wood."
+      ]
+    },
+    {
+      "id": "Local.Emberforge.QuietPipe",
+      "title": "The Quiet Pipe",
+      "settlement": "Emberforge",
+      "status": "Authored proposal; not integrated into Unreal",
+      "native_prerequisites": [
+        "native.LavaVents.complete"
+      ],
+      "initial_state": "Locked",
+      "states": [
+        "Locked",
+        "Available",
+        "Deferred",
+        "SeamInspected",
+        "EvidenceCompared",
+        "SectionIsolated",
+        "RestartWitnessed",
+        "ChoiceReady",
+        "SteadyHeat",
+        "TimedHeat",
+        "CompleteSteady",
+        "CompleteTimed"
+      ],
+      "transitions": [
+        {
+          "from": "Locked",
+          "to": "Available",
+          "event": "native_prerequisites_observed",
+          "requires_all": [
+            "native.LavaVents.complete"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "Available",
+          "to": "Deferred",
+          "event": "defer",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "Deferred",
+          "to": "Available",
+          "event": "resume",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "Available",
+          "to": "SeamInspected",
+          "event": "inspect_cooled_seam",
+          "requires_all": [
+            "pipe.cool"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "SeamInspected",
+          "to": "EvidenceCompared",
+          "event": "compare_mould_and_vent_record",
+          "requires_all": [
+            "native.LavaVents.complete"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "EvidenceCompared",
+          "to": "SectionIsolated",
+          "event": "isolate_work_section",
+          "requires_all": [
+            "crew.clear",
+            "pipe.cool"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "SectionIsolated",
+          "to": "RestartWitnessed",
+          "event": "witness_controlled_restart",
+          "requires_all": [
+            "crew.clear",
+            "inspection.complete"
+          ],
+          "award_on_entry": null
+        },
+        {
+          "from": "RestartWitnessed",
+          "to": "ChoiceReady",
+          "event": "discuss_schedule",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "ChoiceReady",
+          "to": "SteadyHeat",
+          "event": "choose_steady_heat",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "ChoiceReady",
+          "to": "TimedHeat",
+          "event": "choose_timed_heat",
+          "requires_all": [],
+          "award_on_entry": null
+        },
+        {
+          "from": "SteadyHeat",
+          "to": "CompleteSteady",
+          "event": "finish_work_schedule",
+          "requires_all": [
+            "schedule.recorded"
+          ],
+          "award_on_entry": "Bounty.LocalTask"
+        },
+        {
+          "from": "TimedHeat",
+          "to": "CompleteTimed",
+          "event": "finish_work_schedule",
+          "requires_all": [
+            "schedule.recorded"
+          ],
+          "award_on_entry": "Bounty.LocalTask"
+        }
+      ],
+      "objective": "Use the vent evidence to agree on an inspected, sustainable restart of the workshop.",
+      "reward_class": "Bounty.LocalTask",
+      "reward_receipt": "Local.Emberforge.QuietPipe.Completion",
+      "repeat_policy": "At most one completion grant per campaign; both branches use the same receipt.",
+      "interruption_policy": "Leaving, streaming, combat and cancelled dialogue preserve the last committed state. Resume at the next authored beat; never restart a reward transaction.",
+      "decline_policy": "The player may defer without failing the main campaign; original settlement services remain available.",
+      "outcomes": {
+        "CompleteSteady": "Household repairs lead the queue; large orders take longer; paid inspection and signed patches persist.",
+        "CompleteTimed": "Bulk work uses short hot windows with paid cooling inspections; household work takes longer; signed patches persist."
+      },
+      "scenes": [
+        {
+          "id": "EF.Arrival",
+          "title": "Two taps",
+          "trigger": "After Lava Vents completion",
+          "staging": "Branka taps a cold hammer twice; Issen answers once and work pauses.",
+          "lines": [
+            {
+              "id": "EF.Arrival.001",
+              "speaker": "Branka",
+              "text": "Hold the next heat.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Arrival.002",
+              "speaker": "Jeren",
+              "text": "The carrier hooks are already late.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Arrival.003",
+              "speaker": "Issen",
+              "text": "And the lining is already thin. Those facts do not repair each other.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Arrival.004",
+              "speaker": "Dani",
+              "text": "The lower vents have changed their rhythm.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Arrival.005",
+              "speaker": "Branka",
+              "text": "Then put what you saw beside what we have been pretending not to hear.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Arrival.006",
+              "speaker": "Onyx",
+              "text": "I can hear it from the doorway.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            },
+            {
+              "id": "EF.Arrival.007",
+              "speaker": "Dani",
+              "text": "Onyx hears it from the doorway.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Arrival.008",
+              "speaker": "Branka",
+              "text": "Good. Stay there. I need one opinion that has not spent all day in the noise.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "EF.Seam",
+          "title": "The maker of this seam",
+          "trigger": "Inspect a cooled seam",
+          "staging": "Dani holds an existing lantern; no magical ancestral knowledge unlock or repair minigame is required.",
+          "lines": [
+            {
+              "id": "EF.Seam.001",
+              "speaker": "Dani",
+              "text": "That patch is newer than the scoring around it.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Seam.002",
+              "speaker": "Jeren",
+              "text": "Mine. I meant it to last until the order was done.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Seam.003",
+              "speaker": "Issen",
+              "text": "You meant my next inspection to happen after your next promise.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Seam.004",
+              "speaker": "Branka",
+              "text": "I put the order ahead of the inspection. Say all of it.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Seam.005",
+              "speaker": "Dani",
+              "text": "The mould shows the old working heat. The channel is being asked for more.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Seam.006",
+              "speaker": "Branka",
+              "text": "You can remember a thousand smiths, Dani. This seam is mine. Hold the light where I can see it.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Seam.007",
+              "speaker": "Dani",
+              "text": "Tell me when you are ready.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "EF.Restart",
+          "title": "One answer is enough",
+          "trigger": "Section isolated and inspection complete",
+          "staging": "Use a bounded audio/light/material cue on the existing forge. This is authored workshop staging, not a new fluid simulation.",
+          "lines": [
+            {
+              "id": "EF.Restart.001",
+              "speaker": "Branka",
+              "text": "Two taps. Everyone clear?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Restart.002",
+              "speaker": "Issen",
+              "text": "One answer. Hold it while I check the mouth.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Restart.003",
+              "speaker": "Jeren",
+              "text": "I marked the patch this time.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Restart.004",
+              "speaker": "Issen",
+              "text": "I see it. Now I can inspect the work instead of guessing who remembers it.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Restart.005",
+              "speaker": "Dani",
+              "text": "The lower vent is settling.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Restart.006",
+              "speaker": "Onyx",
+              "text": "And the pipe has stopped arguing with it.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            },
+            {
+              "id": "EF.Restart.007",
+              "speaker": "Branka",
+              "text": "A quieter workshop. I may learn to enjoy it.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "EF.Choice",
+          "title": "What the heat is for",
+          "trigger": "ChoiceReady discussion",
+          "staging": "Both schedules are viable. The crew makes the operating decision after hearing Dani; no service lockout.",
+          "lines": [
+            {
+              "id": "EF.Choice.001",
+              "speaker": "Branka",
+              "text": "Steady heat keeps the household repairs moving. The big order will wait.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Choice.002",
+              "speaker": "Jeren",
+              "text": "Timed hot work finishes the carriers sooner. We cool between runs, and pay Issen for every inspection.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Choice.003",
+              "speaker": "Issen",
+              "text": "Whichever we choose, the inspection is in the schedule. It is not a favor after supper.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Choice.004",
+              "speaker": "Dani",
+              "text": "Then write who waits under each plan where they can read it.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Choice.005",
+              "speaker": "Branka",
+              "text": "Steady work, or measured hot windows. Which consequence would you ask the customers to accept?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Choice.006",
+              "speaker": "Onyx",
+              "text": "I like the plan with a quiet place to stand.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            },
+            {
+              "id": "EF.Choice.007",
+              "speaker": "Dani",
+              "text": "He votes for somewhere quiet to stand.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Choice.008",
+              "speaker": "Issen",
+              "text": "Both plans have one. That is part of the repair.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "EF.Steady",
+          "title": "A mark in plain sight",
+          "trigger": "SteadyHeat resolution",
+          "staging": "Collection stack favors household fittings; the larger order has an honest revised date.",
+          "lines": [
+            {
+              "id": "EF.Steady.001",
+              "speaker": "Jeren",
+              "text": "I put my mark beside the old one. It looks small.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Steady.002",
+              "speaker": "Branka",
+              "text": "It is meant to identify the maker, not shout over the work.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Steady.003",
+              "speaker": "Issen",
+              "text": "The next inspection is tomorrow before the first heat. It is paid.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Steady.004",
+              "speaker": "Dani",
+              "text": "And the carrier order?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Steady.005",
+              "speaker": "Branka",
+              "text": "Late, with a date we can keep. They will hear it from me.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Steady.006",
+              "speaker": "Onyx",
+              "text": "I think the pipe approves.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            }
+          ]
+        },
+        {
+          "id": "EF.Timed",
+          "title": "Time counted as work",
+          "trigger": "TimedHeat resolution",
+          "staging": "Alternate bulk-order and cooling windows; original forge service remains accessible.",
+          "lines": [
+            {
+              "id": "EF.Timed.001",
+              "speaker": "Jeren",
+              "text": "The hot window ends at the third bell. I wrote cooling after it, before the next order.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Timed.002",
+              "speaker": "Issen",
+              "text": "And my hours beside it. Good.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Timed.003",
+              "speaker": "Branka",
+              "text": "Household repairs take longer. I will tell people before accepting the work.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Timed.004",
+              "speaker": "Dani",
+              "text": "A delay people can plan around is something different from a promise nobody checks.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Timed.005",
+              "speaker": "Jeren",
+              "text": "I would like to get better at that.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.Timed.006",
+              "speaker": "Branka",
+              "text": "Start with the third bell.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "EF.ReturnSteady",
+          "title": "A useful queue",
+          "trigger": "CompleteSteady return",
+          "staging": "Domestic fittings appear in the collection stack.",
+          "lines": [
+            {
+              "id": "EF.ReturnSteady.001",
+              "speaker": "Branka",
+              "text": "Three pot handles, two lamp hooks, one very impatient carrier.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.ReturnSteady.002",
+              "speaker": "Dani",
+              "text": "Has the carrier improved?",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.ReturnSteady.003",
+              "speaker": "Branka",
+              "text": "No. The hooks have.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.ReturnSteady.004",
+              "speaker": "Issen",
+              "text": "The lining is holding. We have time to check.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "EF.ReturnTimed",
+          "title": "Between windows",
+          "trigger": "CompleteTimed return",
+          "staging": "Crew visibly pauses for cooling and inspection.",
+          "lines": [
+            {
+              "id": "EF.ReturnTimed.001",
+              "speaker": "Jeren",
+              "text": "We are cooling. The next order can wait until the pipe agrees.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.ReturnTimed.002",
+              "speaker": "Dani",
+              "text": "You sound almost patient.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.ReturnTimed.003",
+              "speaker": "Jeren",
+              "text": "I am being paid to practice.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.ReturnTimed.004",
+              "speaker": "Issen",
+              "text": "So am I. There is a lesson in that.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        },
+        {
+          "id": "EF.OffDuty",
+          "title": "A difficult flower",
+          "trigger": "Ambient after inspection",
+          "staging": "Issen waters the small plant in an existing pot.",
+          "lines": [
+            {
+              "id": "EF.OffDuty.001",
+              "speaker": "Issen",
+              "text": "It flowers when nobody is looking.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.OffDuty.002",
+              "speaker": "Branka",
+              "text": "Poor workmanship. A thing should demonstrate its purpose.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.OffDuty.003",
+              "speaker": "Dani",
+              "text": "Perhaps it objects to inspections.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.OffDuty.004",
+              "speaker": "Onyx",
+              "text": "I looked at it yesterday. Very gently.",
+              "voice_required_for_first_route": false,
+              "audience": "Dani_private_telepathy"
+            },
+            {
+              "id": "EF.OffDuty.005",
+              "speaker": "Dani",
+              "text": "Onyx says he inspected it yesterday. Gently.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            },
+            {
+              "id": "EF.OffDuty.006",
+              "speaker": "Issen",
+              "text": "Then we will blame him.",
+              "voice_required_for_first_route": false,
+              "audience": "scene_public"
+            }
+          ]
+        }
+      ],
+      "asset_needs": [
+        "Reuse existing forge, quiet-pipe vicinity and Lava Vents.",
+        "Jeren and Issen can reuse resident rigs for prototype.",
+        "A cooled-seam marker, schedule board text and collection-stack swap are simple authored props/material states.",
+        "Blackglass mould can retain current generic reward presentation until an optional custom prop is supplied."
+      ]
+    }
+  ],
+  "early_route": [
+    {
+      "id": "Route.01",
+      "title": "Arrive at Pirate Beach",
+      "native_ids": [
+        "PirateBeach"
+      ],
+      "test": "New isolated campaign loads the intended starting health, owned gear, ammo and stable IDs. Record plugin-derived health rather than assuming 250.",
+      "save_checkpoint": true
+    },
+    {
+      "id": "Route.02",
+      "title": "Meet Mara at Tidemark",
+      "native_ids": [
+        "Tidemark"
+      ],
+      "test": "Ordinary interaction opens authored clue and resident dialogue. False claims cannot change quests or gear.",
+      "save_checkpoint": false
+    },
+    {
+      "id": "Route.03",
+      "title": "Recover journal and restore beacon",
+      "native_ids": [
+        "TideCave",
+        "Tidemark.Eren"
+      ],
+      "test": "Existing mechanisms and completion flag restore beacon and Eren exactly once. Preserve the current fish-smoker entitlement.",
+      "save_checkpoint": true
+    },
+    {
+      "id": "Route.04",
+      "title": "Recover camp equipment",
+      "native_ids": [
+        "Camp.PirateBeach"
+      ],
+      "test": "Existing Wreckers recovery racks grant original equipment identities. Duplicate recovery cannot duplicate saleable items or reroll perks.",
+      "save_checkpoint": true
+    },
+    {
+      "id": "Route.05",
+      "title": "Compare and use equipment",
+      "native_ids": [
+        "Katana",
+        "CurvedDagger",
+        "AnimalSkinBow",
+        "Staff_Goblin_Tinker_Staff",
+        "KnightShield",
+        "Warrior",
+        "PlateArmor"
+      ],
+      "test": "Use isolated fixture ownership for off-region representatives; that is test setup, not new first-region loot. Single/pair, projectile, cast, armor and active guard each resolve once.",
+      "save_checkpoint": false
+    },
+    {
+      "id": "Route.06",
+      "title": "Ride and return with Onyx",
+      "native_ids": [
+        "PirateBeach",
+        "/Game/Dragon/Blueprints/BP_DragonCharacter"
+      ],
+      "test": "Mount, travel, dismount, shore transition and weapon handoff preserve ownership and controls. Measure current visuals; keep unaccepted pilots disabled.",
+      "save_checkpoint": false
+    },
+    {
+      "id": "Route.07",
+      "title": "Defeat Abyssal Reaper",
+      "native_ids": [
+        "Oath.Wreck"
+      ],
+      "test": "Attack budgets, tells, phase thresholds and permitted Onyx support work. Victory opens only Oath.Wreck; optional camp and local story remain optional.",
+      "save_checkpoint": true
+    },
+    {
+      "id": "Route.08",
+      "title": "Claim fragment and return",
+      "native_ids": [
+        "Oath.Wreck",
+        "Tidemark"
+      ],
+      "test": "Exactly one fragment persists. Show an authored aftermath without broadcasting Dani survival to the antagonist.",
+      "save_checkpoint": true
+    },
+    {
+      "id": "Route.09",
+      "title": "Resolve Eren story and upgrade",
+      "native_ids": [
+        "Local.Tidemark.ErenReturn"
+      ],
+      "test": "Either branch grants one receipt; perform one proposed reinforcement transaction at an existing eligible service or an explicitly marked test fixture.",
+      "save_checkpoint": true
+    },
+    {
+      "id": "Route.10",
+      "title": "Cold resume",
+      "native_ids": [
+        "ScalebornShatteredOath"
+      ],
+      "test": "Fresh isolated process restores native world progress plus new stable equipment ranks, local outcome and reward receipts. Test failure preserves previous snapshot.",
+      "save_checkpoint": true
+    }
+  ],
+  "sources": [
+    {
+      "path": "Docs/Scaleborn_World_and_Cast_Bible_v1.md",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Docs/Scaleborn_World_and_Cast_Bible_v1.md"
+    },
+    {
+      "path": "Source/Scaleborn/ScalebornExpeditionSites.inl",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornExpeditionSites.inl"
+    },
+    {
+      "path": "Source/Scaleborn/ScalebornExpedition.cpp",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornExpedition.cpp"
+    },
+    {
+      "path": "Source/Scaleborn/ScalebornExpedition.h",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornExpedition.h"
+    },
+    {
+      "path": "Source/Scaleborn/ScalebornProgress.cpp",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornProgress.cpp"
+    },
+    {
+      "path": "Source/Scaleborn/ScalebornOathShard.cpp",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Source/Scaleborn/ScalebornOathShard.cpp"
+    },
+    {
+      "path": "Docs/Implementation Checkpoint.md",
+      "url": "https://github.com/DocDamage/newdragongame/blob/03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca/Docs/Implementation%20Checkpoint.md"
+    }
+  ],
+  "completion_date": "2026-12-04"
+}

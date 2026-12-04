@@ -6,7 +6,7 @@ Explore an island world on foot, in the saddle, in the air, and under the sea. C
 
 ![North-up Scaleborn world map showing Pirate Beach and the surrounding islands after the coastline update](Docs/Media/world_map.jpg)
 
-[The game](#the-game) · [The world](#the-world) · [Features](#features) · [Play as Scarlett](#play-as-scarlett) · [Ride the dragon](#ride-the-dragon) · [Getting started](#getting-started) · [Where to get the assets](#where-to-get-the-assets) · [Development status](Docs/Development%20Status.md) · [Equipment design](Docs/Equipment/README.md)
+[The game](#the-game) · [The world](#the-world) · [Features](#features) · [Play as Scarlett](#play-as-scarlett) · [Ride the dragon](#ride-the-dragon) · [Getting started](#getting-started) · [Where to get the assets](#where-to-get-the-assets) · [Development status](Docs/Development%20Status.md) · [Equipment design](Docs/Equipment/README.md) · [Combat and progression design](Docs/Combat/README.md)
 
 ## The game
 

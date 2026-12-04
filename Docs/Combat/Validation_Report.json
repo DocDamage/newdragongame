@@ -1,0 +1,37 @@
+{
+  "status": "PASS",
+  "scope": "Static data/source checks only; no Unreal build, import or playtest",
+  "source_baseline": "03cd44bf5b5e7d3732397d8f4f2ac38caae4a6ca",
+  "checks": [
+    "All 41 hostile population model IDs exactly match source; 59 core profiles have unique IDs.",
+    "All 12 native boss profiles plus Rime Warden are mapped; exactly five fragment grants remain.",
+    "Ten camps/30 members and 130 coverage rows resolve; damage totals, timings, contacts and four statuses are valid.",
+    "All 14 boss/finale analytical fight-time calculations reconcile; none is presented as a playtest.",
+    "107 ability records resolve; all 23 rider techniques and six aerobatic enum members are covered; 139 source moves retained.",
+    "All 142 equipment prices preserve stable upgrade identities; five reinforcement ranks use only three defined materials.",
+    "Three optional quests have six reachable outcomes and 168 unique dialogue lines; Onyx telepathy and five-fragment canon are preserved.",
+    "42 ordered asset requirements match CSV, resolve evidence and include Reaper in the first-route priority."
+  ],
+  "counts": {
+    "core_enemy_profiles": 59,
+    "camp_variants": 10,
+    "operator_variants": 1,
+    "finale_specs": 1,
+    "source_coverage_rows": 130,
+    "abilities": 107,
+    "source_moves": 139,
+    "equipment_prices": 142,
+    "local_quests": 3,
+    "quest_outcomes": 6,
+    "scenes": 25,
+    "dialogue_lines": 168,
+    "asset_batches": 42,
+    "enemy_csv_review_rows": 71
+  },
+  "input_sha256": {
+    "Scaleborn_Enemies_and_Bosses_v1.json": "70ba77df6543ad78e01b81dd521124ccd774a2353b223e29ec3f8797954496dc",
+    "Scaleborn_Abilities_Progression_and_Economy_v1.json": "54cf18a3d71e7534dccd6da2905cfe4d1f3e98e869be51c478ba81775f587475",
+    "Scaleborn_Quest_and_Playable_Route_v1.json": "6e0439fa1088a5740bf4704a8d44c458c60f5c7c668a41540e4205402f114642",
+    "Scaleborn_Asset_Requirements_v1.json": "c408ad346b404bd5b8bd1e079a2c4ac7ee1f5fda2e4e0f9080059bb63052db2c"
+  }
+}
