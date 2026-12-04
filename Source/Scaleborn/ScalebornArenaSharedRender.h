@@ -102,7 +102,9 @@ inline TSharedRef<FJsonObject> CaptureRenderEvidence(UWorld *World, const FVecto
 
       if (!MeshPath.Contains(TEXT("Cobbles"), ESearchCase::IgnoreCase)
 
-          && !MeshPath.Contains(TEXT("Statue"), ESearchCase::IgnoreCase))
+          && !MeshPath.Contains(TEXT("Statue"), ESearchCase::IgnoreCase)
+          && !MeshPath.StartsWith(TEXT("/ScalebornFortressResidencyProbe/Meshes/SM_Fortress_"))
+          && !MeshPath.EndsWith(TEXT(".SM_Sea_Cliff_Fortress")))
 
       {
 

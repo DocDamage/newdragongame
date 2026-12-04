@@ -6,6 +6,8 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "PhysicsEngine/PhysicsAsset.h"
+#include "PhysicsEngine/SkeletalBodySetup.h"
 #include "ScalebornRiderAnimationComponent.h"
 #include "ScalebornRiderActionComponent.h"
 #include "ScalebornKillCamComponent.h"
@@ -164,6 +166,19 @@ void UScalebornOutfitComponent::BeginPlay()
 		Cape->SetRelativeTransform(CapeOffset);
 		Cape->RegisterComponent();
 		Character->AddInstanceComponent(Cape);
+		if (const UPhysicsAsset* RiderPhysics = Driver->GetPhysicsAsset())
+		{
+			const int32 PelvisIndex = RiderPhysics->FindBodyIndex(TEXT("pelvis"));
+			if (RiderPhysics->SkeletalBodySetups.IsValidIndex(PelvisIndex) && RiderPhysics->SkeletalBodySetups[PelvisIndex])
+			{
+				// Use the animated pelvis without catching the cape hem on the rider's legs.
+				CapePelvisCollision = NewObject<UPhysicsAsset>(this);
+				CapePelvisCollision->SkeletalBodySetups.Add(RiderPhysics->SkeletalBodySetups[PelvisIndex]);
+				CapePelvisCollision->UpdateBodySetupIndexMap();
+				CapePelvisCollision->UpdateBoundsBodiesArray();
+				Cape->AddClothCollisionSource(Driver, CapePelvisCollision);
+			}
+		}
 	}
 	Headwear = NewObject<USkeletalMeshComponent>(Character, TEXT("ScarlettHeadwear"));
 	Headwear->SetupAttachment(Driver);
@@ -600,6 +615,12 @@ bool UScalebornOutfitComponent::CommitAppearance(UScalebornRiderLook& Look, cons
 
 void UScalebornOutfitComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (Cape && CapePelvisCollision)
+	{
+		if (const auto* Character = Cast<ACharacter>(GetOwner()); Character && Character->GetMesh())
+			Cape->RemoveClothCollisionSources(Character->GetMesh());
+		CapePelvisCollision = nullptr;
+	}
 	if (PonchoPoseHandle.IsValid())
 	{
 		if (const auto* Character = Cast<ACharacter>(GetOwner()); Character && Character->GetMesh())

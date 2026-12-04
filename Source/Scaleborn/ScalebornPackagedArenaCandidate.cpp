@@ -114,6 +114,9 @@ struct FHarborResidency
  bool bPrefetchDispatched=false;
  uint32 Resident=0;
  uint32 Total=0;
+ uint32 FortressResident=0;
+ uint32 FortressTotal=0;
+ bool bFortressPrefetchDispatched=false;
  float QualityScale=0.f;
 };
 
@@ -153,10 +156,15 @@ struct FProbe : TSharedFromThis<FProbe>
  bool bColdObserve=false;
  bool bHoldHarbor=false;
  bool bPrefetchHarbor=false;
+ bool bPrefetchFortress=false;
  FString HarborMeshVariant;
+ FString FortressMeshVariant;
+ TWeakObjectPtr<UStaticMeshComponent> FortressVariantComponent;
  TSharedPtr<FHarborResidency,ESPMode::ThreadSafe> HarborResidency;
  bool bLateHarborRequested=false;
  double HarborFirstCapture=0.;
+ int32 FortressPrefetchTicks=0;
+ uint32 FortressPrefetchPeak=0;
  bool bExactRoadTrianglesVerified=false, bGateVisualEnvelopeVerified=false;
  bool bFootingRailVerified=false, bCookedProvenanceVerified=false;
  FString PendingFrame;
@@ -171,12 +179,33 @@ struct FProbe : TSharedFromThis<FProbe>
   return Data ? Data->NaniteResourcesPtr.Get() : nullptr;
  }
 
+ const Nanite::FResources* HarborFortressResources() const
+ {
+  if(const UStaticMeshComponent* Component=FortressVariantComponent.Get())
+  {
+   const UStaticMesh* Mesh=Component->GetStaticMesh();
+   const auto* Data=Mesh ? Mesh->GetRenderData() : nullptr;
+   return Data ? Data->NaniteResourcesPtr.Get() : nullptr;
+  }
+  for(TActorIterator<AStaticMeshActor> It(World.Get());It;++It)
+  {
+   const auto* Component=It->GetStaticMeshComponent();
+   const UStaticMesh* Mesh=Component ? Component->GetStaticMesh() : nullptr;
+   if(It->GetLevel()!=CandidateLevel.Get() || !Mesh || Mesh->GetFName()!=FName(TEXT("SM_Sea_Cliff_Fortress"))) continue;
+   const auto* Data=Mesh->GetRenderData();
+   return Data ? Data->NaniteResourcesPtr.Get() : nullptr;
+  }
+  return nullptr;
+ }
+
  void QueueHarborResidency(bool bRequestPrefetch=false)
  {
   const Nanite::FResources* Resources=HarborRoadResources();
+  const Nanite::FResources* FortressResources=HarborFortressResources();
   HarborResidency=MakeShared<FHarborResidency,ESPMode::ThreadSafe>();
   ENQUEUE_RENDER_COMMAND(ScalebornSampleHarborResidency)(
-      [Resources, bRequestPrefetch, Result=HarborResidency](FRHICommandListImmediate&)
+      [Resources, FortressResources, bRequestPrefetch,
+       bRequestFortress=bPrefetchFortress && !bLateHarborRequested, Result=HarborResidency](FRHICommandListImmediate&)
       {
        Result->bSafe=Resources && Nanite::GStreamingManager.IsSafeForRendering();
        if(Result->bSafe)
@@ -188,6 +217,16 @@ struct FProbe : TSharedFromThis<FProbe>
         {
          Nanite::GStreamingManager.PrefetchResource(Resources,30u);
          Result->bPrefetchDispatched=true;
+        }
+       }
+       if(FortressResources && Nanite::GStreamingManager.IsSafeForRendering())
+       {
+        Result->FortressResident=FortressResources->NumResidentClusters;
+        Result->FortressTotal=FortressResources->NumClusters;
+        if(bRequestFortress)
+        {
+         Nanite::GStreamingManager.PrefetchResource(FortressResources,30u);
+         Result->bFortressPrefetchDispatched=true;
         }
        }
        Result->Complete.Store(true);
@@ -448,6 +487,55 @@ struct FProbe : TSharedFromThis<FProbe>
   Report->SetStringField(TEXT("harbor_mesh_variant"),HarborMeshVariant);
   Report->SetStringField(TEXT("harbor_mesh_path"),Replacement->GetPathName());
   Report->SetNumberField(TEXT("harbor_mesh_components_changed"),Replaced);
+  return true;
+ }
+
+ bool ApplyFortressMeshVariant()
+ {
+  if(FortressMeshVariant.IsEmpty()) return true;
+  const auto Fail=[this](const TCHAR* Reason)
+  {
+   Report->SetStringField(TEXT("fortress_substitution_failure"),Reason);
+   return false;
+  };
+  UStaticMeshComponent* Selected=nullptr;
+  const FVector HarborFortressLocation(-259596.446,344886.171,1208.930);
+  for(TActorIterator<AStaticMeshActor> It(World.Get());It;++It)
+  {
+   if(It->GetLevel()!=CandidateLevel.Get() || !It->GetActorLocation().Equals(HarborFortressLocation,5.)) continue;
+   UStaticMeshComponent* Part=It->GetStaticMeshComponent();
+   const UStaticMesh* Mesh=Part ? Part->GetStaticMesh() : nullptr;
+   if(!Mesh || Mesh->GetFName()!=FName(TEXT("SM_Sea_Cliff_Fortress"))) continue;
+   if(Selected) return Fail(TEXT("Found duplicate harbor fortress actor"));
+   Selected=Part;
+  }
+  if(!Selected || !Selected->IsRegistered()) return Fail(TEXT("Installed harbor actor missing or unregistered"));
+  const UStaticMesh* Original=Selected->GetStaticMesh();
+  const FString Name=FString(TEXT("SM_Fortress_"))+FortressMeshVariant;
+  const FString Path=TEXT("/ScalebornFortressResidencyProbe/Meshes/")+Name+TEXT(".")+Name;
+  UStaticMesh* Replacement=LoadObject<UStaticMesh>(nullptr,*Path);
+  if(!Replacement || !Replacement->HasValidNaniteData()) return Fail(TEXT("Cooked variant missing or lacks Nanite resources"));
+  Report->SetNumberField(TEXT("fortress_original_lod0_triangles"),Original->GetNumTriangles(0));
+  Report->SetNumberField(TEXT("fortress_variant_lod0_triangles"),Replacement->GetNumTriangles(0));
+  if(Replacement->GetNumTriangles(0)!=Original->GetNumTriangles(0)
+     || Replacement->GetStaticMaterials().Num()!=Original->GetStaticMaterials().Num()) return Fail(TEXT("Fallback triangles or material count differ"));
+  for(int32 Slot=0;Slot<Original->GetStaticMaterials().Num();++Slot)
+   if(Replacement->GetMaterial(Slot)!=Original->GetMaterial(Slot)) return Fail(TEXT("Cooked variant material identity differs"));
+  const FBoxSphereBounds OriginalBounds=Original->GetBounds();
+  const FBoxSphereBounds NewBounds=Replacement->GetBounds();
+  Report->SetArrayField(TEXT("fortress_bounds_origin_delta_cm"),Values(NewBounds.Origin-OriginalBounds.Origin));
+  Report->SetArrayField(TEXT("fortress_bounds_extent_delta_cm"),Values(NewBounds.BoxExtent-OriginalBounds.BoxExtent));
+  if(!OriginalBounds.Origin.Equals(NewBounds.Origin,5.) || !OriginalBounds.BoxExtent.Equals(NewBounds.BoxExtent,5.)) return Fail(TEXT("Cooked variant bounds differ"));
+  const auto Collision=Selected->GetCollisionEnabled();
+  const FTransform Transform=Selected->GetComponentTransform();
+  Selected->UnregisterComponent();
+  const bool bChanged=Selected->SetStaticMesh(Replacement);
+  Selected->RegisterComponent();
+  if(!bChanged || !Selected->IsRegistered() || Selected->GetCollisionEnabled()!=Collision
+     || !Selected->GetComponentTransform().Equals(Transform)) return Fail(TEXT("Substitution changed registration, collision or transform"));
+  FortressVariantComponent=Selected;
+  Report->SetStringField(TEXT("fortress_mesh_variant"),FortressMeshVariant);
+  Report->SetStringField(TEXT("fortress_variant_component"),Selected->GetPathName());
   return true;
  }
 
@@ -759,6 +847,7 @@ struct FProbe : TSharedFromThis<FProbe>
    }
    if(!Rider->GetCharacterMovement()->IsMovingOnGround()) return true;
    if(Rider->GetCharacterMovement()->CurrentFloor.HitResult.GetComponent()!=Terrain.Get()) return Finish(false,TEXT("Capture actual floor mismatch"));
+   if(FrameIndex==0 && SettledFrames==0 && !ApplyFortressMeshVariant()) return Finish(false,TEXT("Isolated fortress mesh substitution failed"));
    if(++SettledFrames<24 || !Player->PlayerCameraManager) return true;
    const FString Folder=Root/TEXT("Saved/PlanVerification/ArenaCandidate"); IFileManager::Get().MakeDirectory(*Folder,true);
    PendingFrame=Folder/(FString(FrameNames[FrameIndex])+TEXT(".png"));
@@ -772,7 +861,18 @@ struct FProbe : TSharedFromThis<FProbe>
   }
   if(Stage==EStage::HarborHold)
   {
-   if(FPlatformTime::Seconds()-HarborFirstCapture<12.) return true;
+   const bool bStillHolding=FPlatformTime::Seconds()-HarborFirstCapture<12.;
+   if(bPrefetchFortress)
+   {
+    if(HarborResidency)
+    {
+     if(!HarborResidency->Complete.Load()) return true;
+     FortressPrefetchPeak=FMath::Max(FortressPrefetchPeak,HarborResidency->FortressResident);
+     HarborResidency.Reset();
+    }
+    if(bStillHolding && (++FortressPrefetchTicks % 8)==0) QueueHarborResidency();
+   }
+   if(bStillHolding) return true;
    PendingFrame=Root/TEXT("Saved/PlanVerification/ArenaCandidate/harbor_cobblestones_held.png");
    if(IFileManager::Get().FileExists(*PendingFrame)) return Finish(false,TEXT("Held harbor capture already exists"));
    const auto Render=ScalebornArenaSharedRender::CaptureRenderEvidence(World.Get(),
@@ -812,12 +912,21 @@ struct FProbe : TSharedFromThis<FProbe>
      Residency->SetNumberField(TEXT("quality_scale"),HarborResidency->QualityScale);
     }
     J->SetObjectField(TEXT("nanite_road_residency"),Residency);
+    if(HarborResidency->FortressTotal)
+    {
+     const auto Fortress=MakeShared<FJsonObject>();
+     Fortress->SetNumberField(TEXT("resident_clusters"),HarborResidency->FortressResident);
+     Fortress->SetNumberField(TEXT("total_clusters"),HarborResidency->FortressTotal);
+     Fortress->SetBoolField(TEXT("prefetch_dispatched"),HarborResidency->bFortressPrefetchDispatched);
+     J->SetObjectField(TEXT("nanite_fortress_residency"),Fortress);
+    }
     HarborResidency.Reset();
    }
    if(bLateHarborRequested && FrameIndex==0)
    {
     J->SetStringField(TEXT("name"),TEXT("harbor_cobblestones_held"));
     J->SetNumberField(TEXT("held_seconds"),FPlatformTime::Seconds()-HarborFirstCapture);
+    if(bPrefetchFortress) J->SetNumberField(TEXT("fortress_prefetch_peak_clusters"),FortressPrefetchPeak);
     Report->SetObjectField(TEXT("held_harbor_frame"),J);
    }
    else
@@ -895,6 +1004,19 @@ void Run(const TArray<FString>& Args,UWorld* World)
  Probe->bHoldHarbor=Mode==EFixtureMode::Installed && !bColdObserve
      && FParse::Param(Cmd,TEXT("ScalebornArenaHoldHarbor"));
  Probe->bPrefetchHarbor=Probe->bHoldHarbor && FParse::Param(Cmd,TEXT("ScalebornArenaPrefetchHarbor"));
+ Probe->bPrefetchFortress=Probe->bHoldHarbor && !FParse::Param(Cmd,TEXT("ScalebornArenaCombat"))
+     && FParse::Param(Cmd,TEXT("ScalebornArenaPrefetchFortress"));
+ FString FortressVariant;
+ if(FParse::Value(Cmd,TEXT("ScalebornArenaFortressMesh="),FortressVariant))
+ {
+  if(!Probe->bHoldHarbor || Probe->bPrefetchFortress || FParse::Param(Cmd,TEXT("ScalebornArenaCombat"))
+     || !(FortressVariant==TEXT("Control") || FortressVariant==TEXT("Resident")))
+  {
+   UE_LOG(LogTemp,Error,TEXT("Fortress mesh substitution requires the isolated installed harbor visual hold"));
+   return;
+  }
+  Probe->FortressMeshVariant=FortressVariant;
+ }
  if(Probe->bHoldHarbor) Probe->Report->SetBoolField(TEXT("harbor_prefetch_requested"),Probe->bPrefetchHarbor);
  Probe->Report->SetStringField(TEXT("fixture_mode"),Mode==EFixtureMode::Installed ? TEXT("installed") : TEXT("candidate"));
  if(bColdObserve) Probe->Report->SetBoolField(TEXT("cooked_provenance_verified"),false);

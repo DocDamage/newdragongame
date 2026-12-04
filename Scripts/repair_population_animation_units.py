@@ -21,6 +21,8 @@ SURVEYED_FOLDERS = (
     "Enemies/Frost_Giant_Rigged",
     "Villagers/Peasant_Woman_Rigged",
     "Enemies/Bearded_Giant_Rigged",
+    "Villagers/Hooded_Time_Keeper_Rigged",
+    "Villagers/Time_Executioner_Rigged",
 )
 
 

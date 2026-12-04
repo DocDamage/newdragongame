@@ -22,6 +22,10 @@ float AScalebornPracticeTarget::TakeDamage(float Damage, const FDamageEvent& Eve
 	const float Taken = Super::TakeDamage(Damage, Event, EventInstigator, Causer);
 	if (Taken > 0.f)
 	{
+	#if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS
+		LastDamageInstigator = EventInstigator;
+		LastDamageCauser = Causer;
+	#endif
 		++Hits;
 		Health = FMath::Max(0.f, Health - Taken);
 		ReactionTime = 0.f;

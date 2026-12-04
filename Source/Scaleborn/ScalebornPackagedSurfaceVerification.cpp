@@ -18,11 +18,17 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/Texture.h"
+#if WITH_EDITOR
+#include "Engine/Texture2D.h"
+#include "RenderingThread.h"
+#endif
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProperties.h"
+#include "LandscapeProxy.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
@@ -30,6 +36,7 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "ScalebornGroundSurface.h"
 #include "Serialization/JsonSerializer.h"
+#include "UObject/UObjectIterator.h"
 
 #if WITH_SCALEBORN_FOOTSTEP_LITE
 #include "FSLFootstepComponent.h"
@@ -222,9 +229,72 @@ namespace
 		double LastArrivalSample = -1., PreviousArrivalTick = 0.;
 		bool bObservedBeginPlay = false, bObservedRequest = false, bObservedVisible = false;
 		bool bObservedAsyncPending = false, bObservedTexturePending = false;
+		bool bTextureBudgetAudit = false;
+		bool bAuditLegacyVolcanoLandscape = false;
+		bool bAuditLegacyVolcanoLandscapeStarted = false;
 		double Started = FPlatformTime::Seconds(), ReadyAt = 0., Last = 0., WalkStart = 0.;
 		int32 Stage = 0;
 		FVector Start;
+
+		bool AuditLegacyVolcanoLandscape()
+		{
+			TArray<ALandscapeProxy*> ReplacedLandscapes;
+			for (TActorIterator<ALandscapeProxy> It(World.Get()); It; ++It)
+			{
+				if (!It->GetPathName().StartsWith(TEXT("/Game/VolcanoLand/Levels/VolcanoLand_LevelInstance_"))) continue;
+				if (!It->IsHidden() || It->GetActorEnableCollision()) return false;
+				ReplacedLandscapes.Add(*It);
+			}
+			if (ReplacedLandscapes.IsEmpty() || !SaveTextureBudgetSnapshot(TEXT("before_landscape_removal"))) return false;
+			TArray<TSharedPtr<FJsonValue>> Removed;
+			for (ALandscapeProxy* Landscape : ReplacedLandscapes)
+			{
+				const FString Path = Landscape->GetPathName();
+				if (!Landscape->Destroy()) return false;
+				Removed.Add(MakeShared<FJsonValueString>(Path));
+			}
+			Report->SetArrayField(TEXT("removed_hidden_landscape_actors"), MoveTemp(Removed));
+			GEngine->ForceGarbageCollection(true);
+			return true;
+		}
+
+		bool SaveTextureBudgetSnapshot(const TCHAR* Label) const
+		{
+			const auto Snapshot = MakeShared<FJsonObject>();
+			Snapshot->SetStringField(TEXT("phase"), Label);
+			Snapshot->SetStringField(TEXT("route"), Route);
+			Snapshot->SetNumberField(TEXT("frame"), static_cast<double>(GFrameCounter));
+			if (const IConsoleVariable* Pool = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.PoolSize")))
+				Snapshot->SetNumberField(TEXT("pool_size_cvar"), Pool->GetInt());
+			const auto& Streaming = IStreamingManager::Get();
+			if (Streaming.IsTextureStreamingEnabled())
+			{
+				const auto& Textures = Streaming.GetTextureStreamingManager();
+				Snapshot->SetNumberField(TEXT("texture_over_budget_bytes"), static_cast<double>(Textures.GetMemoryOverBudget()));
+				Snapshot->SetNumberField(TEXT("wanted_resources"), Textures.GetNumWantingResources());
+			}
+			TArray<TSharedPtr<FJsonValue>> Rows;
+			for (TObjectIterator<UTexture> It; It; ++It)
+			{
+				const UTexture& Texture = **It;
+				if (Texture.IsTemplate() || !Texture.GetResource()) continue;
+				const auto Row = MakeShared<FJsonObject>();
+				Row->SetStringField(TEXT("asset"), Texture.GetPathName());
+				Row->SetStringField(TEXT("class"), Texture.GetClass()->GetName());
+				Row->SetNumberField(TEXT("resident_mip_bytes"), static_cast<double>(Texture.CalcTextureMemorySizeEnum(TMC_ResidentMips)));
+				Row->SetNumberField(TEXT("allowed_mip_bytes"), static_cast<double>(Texture.CalcTextureMemorySizeEnum(TMC_AllMipsBiased)));
+				Row->SetNumberField(TEXT("lod_group"), static_cast<int32>(Texture.LODGroup));
+				Row->SetBoolField(TEXT("streaming_registered"), Texture.GetStreamingIndex() != INDEX_NONE);
+				Row->SetBoolField(TEXT("virtual_texture"), Texture.IsCurrentlyVirtualTextured());
+				Rows.Add(MakeShared<FJsonValueObject>(Row));
+			}
+			Snapshot->SetArrayField(TEXT("textures"), Rows);
+			FString Json;
+			if (!FJsonSerializer::Serialize(Snapshot, TJsonWriterFactory<>::Create(&Json))) return false;
+			const FString Directory = FPaths::ProjectSavedDir() / TEXT("PlanVerification/SurfacePerformance");
+			IFileManager::Get().MakeDirectory(*Directory, true);
+			return FFileHelper::SaveStringToFile(Json, *(Directory / FString::Printf(TEXT("textures_%s.json"), Label)));
+		}
 
 		bool Finish(bool Passed, const TCHAR* Message)
 		{
@@ -234,6 +304,7 @@ namespace
 			Report->SetStringField(TEXT("message"), Message);
 			Report->SetStringField(TEXT("route"), Route);
 			Report->SetNumberField(TEXT("requested_surface_pilot"), ExpectedSwitch);
+			Report->SetBoolField(TEXT("texture_budget_audit"), bTextureBudgetAudit);
 			Report->SetNumberField(TEXT("elapsed_real_seconds"), FPlatformTime::Seconds() - Started);
 			Report->SetArrayField(TEXT("samples"), Samples);
 			Report->SetObjectField(TEXT("arrival_milestones"), ArrivalMilestones);
@@ -321,6 +392,8 @@ namespace
 				if (Player->PlayerCameraManager) Report->SetNumberField(TEXT("camera_fov"), Player->PlayerCameraManager->GetFOVAngle());
 				int32 SizeX=0, SizeY=0; Player->GetViewportSize(SizeX, SizeY);
 				Report->SetNumberField(TEXT("viewport_width"), SizeX); Report->SetNumberField(TEXT("viewport_height"), SizeY);
+				if (bTextureBudgetAudit && !SaveTextureBudgetSnapshot(TEXT("before_stream")))
+					return Finish(false, TEXT("Unable to save pre-stream texture budget snapshot"));
 				Rider->SetCanBeDamaged(false);
 				Rider->GetCharacterMovement()->StopMovementImmediately();
 				Rider->GetCharacterMovement()->SetMovementMode(MOVE_None);
@@ -373,6 +446,23 @@ namespace
 				if (!Rider->GetCharacterMovement()->IsMovingOnGround()) return true;
 				if (Rider->GetCharacterMovement()->CurrentFloor.HitResult.GetComponent() != Floor.Get()) return Finish(false, TEXT("Start floor differs"));
 				if (Now - ReadyAt < 4.) return true;
+				if (bAuditLegacyVolcanoLandscape && !bAuditLegacyVolcanoLandscapeStarted)
+				{
+					if (!AuditLegacyVolcanoLandscape()) return Finish(false, TEXT("Could not audit removal of the hidden Volcano landscape"));
+					bAuditLegacyVolcanoLandscapeStarted = true;
+					ReadyAt = FPlatformTime::Seconds();
+					return true;
+				}
+				if (bTextureBudgetAudit)
+				{
+					if (!SaveTextureBudgetSnapshot(TEXT("settled"))) return Finish(false, TEXT("Unable to save settled texture budget snapshot"));
+					const double CapturedAt = FPlatformTime::Seconds();
+					ArrivalMark(TEXT("settled_texture_snapshot_s"), CapturedAt);
+					Stage = 3;
+					WalkStart = Last = CapturedAt;
+					ArrivalMark(TEXT("settled_walk_first_sample_s"), WalkStart);
+					return true;
+				}
 				WalkStart = Last = Now; Stage = 3; ArrivalMark(TEXT("settled_walk_first_sample_s"), Now);
 			}
 			if (!Rider->GetCharacterMovement()->IsMovingOnGround() || Rider->GetCharacterMovement()->CurrentFloor.HitResult.GetComponent() != Floor.Get()) return Finish(false, TEXT("Walk lost surveyed ground"));
@@ -425,6 +515,9 @@ namespace
 		bSurfacePerformanceStarted = true;
 		const auto Probe = MakeShared<FSurfacePerformanceRoute>();
 		Probe->Route=Args[0]; Probe->ExpectedSwitch=Args[1] == TEXT("1") ? 1 : 0; Probe->World=World;
+		Probe->bTextureBudgetAudit = FParse::Param(Cmd, TEXT("ScalebornTextureBudgetAudit"));
+		Probe->bAuditLegacyVolcanoLandscape = Probe->bTextureBudgetAudit && Args[0] == TEXT("Volcano")
+			&& FParse::Param(Cmd, TEXT("ScalebornAuditRemoveReplacedLandscape"));
 		const bool Beach = Args[0] == TEXT("Beach");
 		Probe->Region=Beach ? FName(TEXT("PirateBeach")) : FName(TEXT("VolcanoLand"));
 		Probe->Hint=Beach ? FVector(26518.25,-10006.38,249.91) : FVector(240606.48,256119.87,6450.);
@@ -434,6 +527,172 @@ namespace
 	FAutoConsoleCommandWithWorldAndArgs SurfacePerformanceCommand(TEXT("scaleborn.TestPackagedSurfacePerformance"),
 		TEXT("Observe a bounded reference-terrain route with startup SurfacePilot 0 or 1."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunSurfacePerformance));
+
+#if WITH_EDITOR
+	const TCHAR* const VolcanoComparisonTextures[] = {
+		TEXT("/Game/VolcanoLand/Textures/Particles/T_LavaDebris01.T_LavaDebris01"),
+		TEXT("/Game/VolcanoLand/Textures/Lava/T_LavaCrust01_ORDA.T_LavaCrust01_ORDA"),
+		TEXT("/Game/VolcanoLand/Textures/Particles/T_LavaDebrisSplashes01.T_LavaDebrisSplashes01")
+	};
+
+	void RunVolcanoTextureCompression()
+	{
+		FString Root, UserDir;
+		const TCHAR* Cmd = FCommandLine::Get();
+		if (!FParse::Value(Cmd, TEXT("ScalebornFixtureRoot="), Root) || !FParse::Value(Cmd, TEXT("UserDir="), UserDir)) return;
+		FPaths::NormalizeDirectoryName(Root);
+		FPaths::NormalizeDirectoryName(UserDir);
+		if (!FPaths::IsSamePath(FPaths::GetPath(Root), TEXT("F:/ScalebornWork/Temp"))
+			|| !FPaths::GetCleanFilename(Root).StartsWith(TEXT("ScalebornVolcanoCompression-"))
+			|| !FPaths::IsSamePath(Root, UserDir) || IFileManager::Get().FileExists(*(Root / TEXT("compression.json")))) return;
+		const auto Report = MakeShared<FJsonObject>();
+		const bool bTestBC3 = FParse::Param(Cmd, TEXT("ScalebornCompressionBC3"));
+		const TCHAR* CandidateLabel = bTestBC3 ? TEXT("bc3") : TEXT("bc7");
+		TArray<TSharedPtr<FJsonValue>> Results;
+		bool bPassed = true;
+		for (const TCHAR* Path : VolcanoComparisonTextures)
+		{
+			UTexture2D* Original = LoadObject<UTexture2D>(nullptr, Path);
+			if (!Original || Original->CompressionSettings != TC_VectorDisplacementmap || Original->CompressionNoAlpha)
+			{
+				bPassed = false;
+				break;
+			}
+			Original->FinishCachePlatformData();
+			UTexture2D* Candidate = DuplicateObject<UTexture2D>(Original, GetTransientPackage());
+			FTextureFormatSettings FormatSettings;
+			Candidate->GetLayerFormatSettings(0, FormatSettings);
+			FormatSettings.CompressionSettings = bTestBC3 ? TC_Default : TC_BC7;
+			FormatSettings.CompressionNone = false;
+			FormatSettings.CompressionNoAlpha = false;
+			FormatSettings.CompressionForceAlpha = true;
+			Candidate->SetLayerFormatSettings(0, FormatSettings);
+			Candidate->GetLayerFormatSettings(0, FormatSettings);
+			Candidate->ForceRebuildPlatformData();
+			Candidate->FinishCachePlatformData();
+			const auto Row = MakeShared<FJsonObject>();
+			Row->SetStringField(TEXT("source"), Path);
+			Row->SetBoolField(TEXT("srgb"), Original->SRGB);
+			Row->SetStringField(TEXT("candidate_label"), CandidateLabel);
+			Row->SetBoolField(TEXT("force_alpha"), FormatSettings.CompressionForceAlpha);
+			Row->SetBoolField(TEXT("discard_alpha"), FormatSettings.CompressionNoAlpha);
+			for (int32 Variant = 0; Variant < 2; ++Variant)
+			{
+				UTexture2D* Texture = Variant == 0 ? Original : Candidate;
+				FTexturePlatformData* Data = Texture->GetPlatformData();
+				const EPixelFormat ExpectedFormat = Variant == 0 ? PF_B8G8R8A8 : bTestBC3 ? PF_DXT5 : PF_BC7;
+				if (!Data || Data->Mips.IsEmpty() || Data->PixelFormat != ExpectedFormat)
+				{
+					bPassed = false;
+					break;
+				}
+				const TCHAR* Label = Variant == 0 ? TEXT("stock") : CandidateLabel;
+				if (!Data->TryInlineMipData(0, Texture->GetPathName()))
+				{
+					UE_LOG(LogTemp, Error, TEXT("Unable to load derived texture mips for %s (%s)"), Path, Label);
+					bPassed = false;
+					break;
+				}
+				const auto Entry = MakeShared<FJsonObject>();
+				Entry->SetStringField(TEXT("pixel_format"), GPixelFormats[Data->PixelFormat].Name);
+				Entry->SetNumberField(TEXT("width"), Data->SizeX);
+				Entry->SetNumberField(TEXT("height"), Data->SizeY);
+				Entry->SetNumberField(TEXT("mip_count"), Data->Mips.Num());
+				int64 MipBytes = 0;
+				for (const FTexture2DMipMap& Mip : Data->Mips) MipBytes += Mip.BulkData.GetBulkDataSize();
+				Entry->SetNumberField(TEXT("all_mip_bytes"), static_cast<double>(MipBytes));
+				TArray<TSharedPtr<FJsonValue>> MipCaptures;
+				for (const int32 Index : {0, 2, 4})
+				{
+					if (!Data->Mips.IsValidIndex(Index)) continue;
+					FTexture2DMipMap& Mip = Data->Mips[Index];
+					const int64 Size = Mip.BulkData.GetBulkDataSize();
+					const uint8* Pixels = static_cast<const uint8*>(Mip.BulkData.LockReadOnly());
+					const FString Name = FString::Printf(TEXT("%s_%s_mip%d.bin"), *Original->GetName(), Label, Index);
+					if (!Pixels || Size <= 0 || Size > MAX_int32 || !FFileHelper::SaveArrayToFile(MakeArrayView(Pixels, static_cast<int32>(Size)), *(Root / Name))) bPassed = false;
+					Mip.BulkData.Unlock();
+					const auto Capture = MakeShared<FJsonObject>();
+					Capture->SetNumberField(TEXT("index"), Index);
+					Capture->SetNumberField(TEXT("width"), Mip.SizeX);
+					Capture->SetNumberField(TEXT("height"), Mip.SizeY);
+					Capture->SetStringField(TEXT("file"), Name);
+					MipCaptures.Add(MakeShared<FJsonValueObject>(Capture));
+				}
+				Entry->SetArrayField(TEXT("mips"), MipCaptures);
+				Row->SetObjectField(Label, Entry);
+			}
+			Results.Add(MakeShared<FJsonValueObject>(Row));
+		}
+		Report->SetBoolField(TEXT("passed"), bPassed);
+		Report->SetArrayField(TEXT("textures"), Results);
+		FString Json;
+		const bool bSaved = FJsonSerializer::Serialize(Report, TJsonWriterFactory<>::Create(&Json))
+			&& FFileHelper::SaveStringToFile(Json, *(Root / TEXT("compression.json")));
+		FPlatformMisc::RequestExitWithStatus(false, bPassed && bSaved ? 0 : 1);
+	}
+
+	FAutoConsoleCommand VolcanoTextureCompressionCommand(TEXT("scaleborn.TestVolcanoTextureCompression"),
+		TEXT("Compare the stored mips of stock and transient BC7 Volcano textures in an isolated Editor fixture."),
+		FConsoleCommandDelegate::CreateStatic(&RunVolcanoTextureCompression));
+
+	void SetVolcanoRenderComparisonTextures(const TArray<FString>& Args, UWorld* World)
+	{
+		FString Root, UserDir;
+		const TCHAR* Cmd = FCommandLine::Get();
+		if (!World || World->WorldType != EWorldType::PIE || Args.Num() != 1
+			|| (Args[0] != TEXT("stock") && Args[0] != TEXT("bc3"))
+			|| !FParse::Value(Cmd, TEXT("ScalebornFixtureRoot="), Root) || !FParse::Value(Cmd, TEXT("UserDir="), UserDir)) return;
+		FPaths::NormalizeDirectoryName(Root);
+		FPaths::NormalizeDirectoryName(UserDir);
+		if (!FPaths::IsSamePath(FPaths::GetPath(Root), TEXT("F:/ScalebornWork/Temp"))
+			|| !FPaths::GetCleanFilename(Root).StartsWith(TEXT("ScalebornVolcanoRender-")) || !FPaths::IsSamePath(Root, UserDir)) return;
+		const bool bBC3 = Args[0] == TEXT("bc3");
+		const EPixelFormat Format = bBC3 ? PF_DXT5 : PF_B8G8R8A8;
+		const FString ReportPath = Root / FString::Printf(TEXT("textures_%s.json"), *Args[0]);
+		if (IFileManager::Get().FileExists(*ReportPath)) return;
+		TArray<TSharedPtr<FJsonValue>> Evidence;
+		bool bReady = true;
+		for (const TCHAR* Path : VolcanoComparisonTextures)
+		{
+			UTexture2D* Texture = LoadObject<UTexture2D>(nullptr, Path);
+			if (!Texture) { bReady = false; break; }
+			Texture->FinishCachePlatformData();
+			// Build the final non-streaming resource before the paused render resumes.
+			Texture->NeverStream = true;
+			if (bBC3)
+			{
+				FTextureFormatSettings Settings;
+				Texture->GetLayerFormatSettings(0, Settings);
+				Settings.CompressionSettings = TC_Default;
+				Settings.CompressionNoAlpha = false;
+				Settings.CompressionForceAlpha = true;
+				Texture->SetLayerFormatSettings(0, Settings);
+			}
+			Texture->UpdateResourceWithParams(UTexture::EUpdateResourceFlags::Synchronous);
+			Texture->BlockOnAnyAsyncBuild();
+			FlushRenderingCommands();
+			const auto Row = MakeShared<FJsonObject>();
+			const FTexturePlatformData* Data = Texture->GetPlatformData();
+			const int32 ResidentMips = Texture->GetNumResidentMips();
+			Row->SetStringField(TEXT("texture"), Path);
+			Row->SetStringField(TEXT("pixel_format"), Data ? GPixelFormats[Data->PixelFormat].Name : TEXT("unavailable"));
+			Row->SetNumberField(TEXT("source_width"), Data ? Data->SizeX : 0);
+			Row->SetNumberField(TEXT("resident_mips"), ResidentMips);
+			Row->SetNumberField(TEXT("available_mips"), Data ? Data->Mips.Num() : 0);
+			bReady &= Data && Data->PixelFormat == Format && Data->SizeX == 4096 && Data->Mips.Num() == 13 && ResidentMips == 13;
+			Evidence.Add(MakeShared<FJsonValueObject>(Row));
+		}
+		const auto Report = MakeShared<FJsonObject>();
+		Report->SetBoolField(TEXT("passed"), bReady);
+		Report->SetArrayField(TEXT("textures"), Evidence);
+		FString Json;
+		if (FJsonSerializer::Serialize(Report, TJsonWriterFactory<>::Create(&Json))) FFileHelper::SaveStringToFile(Json, *ReportPath);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs VolcanoRenderTextureCommand(TEXT("scaleborn.TestVolcanoRenderTextures"),
+		TEXT("Load matching stock or BC3 texture resources in an isolated Editor render process."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&SetVolcanoRenderComparisonTextures));
+#endif
 }
 
 #endif

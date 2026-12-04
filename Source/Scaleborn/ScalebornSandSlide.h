@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Camera/CameraModifier.h"
 #include "Components/ActorComponent.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "Subsystems/WorldSubsystem.h"
@@ -13,6 +14,7 @@ class UDecalComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UPhysicalMaterial;
+class UPrimitiveComponent;
 enum class EScalebornGroundSurface : uint8;
 
 namespace ScalebornFootstepBridge
@@ -34,6 +36,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Sand Slide")
 	bool IsSliding() const { return bSliding; }
+
+	/** Current snowy floor component hit by the native slide tick, if actively sliding on snow. */
+	TWeakObjectPtr<UPrimitiveComponent> GetActiveSnowSlideFloor() const { return bSliding ? ActiveSnowFloor : nullptr; }
 
 	/** The pack's Comp_Slide instance driving the physics. */
 	UFUNCTION(BlueprintPure, Category = "Sand Slide")
@@ -118,6 +123,7 @@ private:
 	FVector LastGroove = FVector::ZeroVector;
 	TWeakObjectPtr<UActorComponent> SprayParticles;
 	TWeakObjectPtr<UMaterialInterface> AppliedSpray;
+	TWeakObjectPtr<UPrimitiveComponent> ActiveSnowFloor;
 	FArrayProperty* GroundListProp = nullptr;
 };
 
@@ -150,4 +156,19 @@ public:
 	/** Per-collision-component summary: painted layers, dominant layer data size and cooked physical materials. */
 	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Sand Slide")
 	static FString DescribeLandscapeCollision(ALandscapeProxy* Landscape, int32 MaxComponents = 8);
+};
+
+/** Small upward POV clearance adjustment while the on-foot rider is actively sliding on snow. */
+UCLASS()
+class SCALEBORN_API UScalebornSnowSlideCameraModifier : public UCameraModifier
+{
+	GENERATED_BODY()
+
+protected:
+	virtual void ModifyCamera(float DeltaTime, FVector ViewLocation, FRotator ViewRotation, float FOV,
+		FVector& NewViewLocation, FRotator& NewViewRotation, float& NewFOV) override;
+
+private:
+	TWeakObjectPtr<AActor> LastViewTarget;
+	double CurrentLift = 0.0;
 };

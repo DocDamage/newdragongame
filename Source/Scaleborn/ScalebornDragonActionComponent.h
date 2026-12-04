@@ -11,6 +11,7 @@ class APlayerController;
 class UAnimMontage;
 class UAnimSequence;
 class UCharacterMovementComponent;
+class UPrimitiveComponent;
 class UScalebornDragonAnimInstance;
 class UScalebornFlightAnimComponent;
 
@@ -195,6 +196,7 @@ private:
 	void OnDamaged(AActor* DamagedActor, float Damage, const class UDamageType* DamageType, AController* InstigatedBy, AActor* DamageCauser);
 	void React(float Amount, const FVector& FromWorld);
 	void Revive();
+	bool WaitForDownedSupport(UCharacterMovementComponent& Movement);
 	void ApplyGroundFootLock();
 	FScalebornGroundFootLock GroundFootLock;
 	FDelegateHandle GroundFootLockHandle;
@@ -211,6 +213,9 @@ private:
 	bool bDowned = false;
 	float RecoveryRemaining = 0.f;
 	bool bKeepFallingWithoutController = false;
+	TOptional<TWeakObjectPtr<UPrimitiveComponent>> DownedStreamedSupport;
+	FVector DownedSupportPosition = FVector::ZeroVector;
+	bool bWaitingForDownedSupport = false;
 	float DownTime = 0.f;
 	float IdleTime = 0.f;
 	float NextFidget = 8.f;

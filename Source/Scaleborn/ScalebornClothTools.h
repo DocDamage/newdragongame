@@ -5,6 +5,8 @@
 #include "ScalebornClothTools.generated.h"
 
 class USkeletalMesh;
+class USkeletalMeshComponent;
+class UPhysicsAsset;
 
 /** Editor helpers for reading and repainting a skeletal mesh's cloth weight maps from Python. */
 UCLASS()
@@ -29,4 +31,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Cloth")
 	static FString RepaintByHeight(USkeletalMesh* Mesh, int32 Target, float PinnedFraction, float HemValue, float Exponent = 1.f,
 		bool bOnlyRaise = true);
+
+	/** Build a transient rear hip and spine proxy for the isolated Scarlett cape render fixture. */
+	UFUNCTION(BlueprintCallable, Category = "Scaleborn|Cloth")
+	static UPhysicsAsset* CreateCapeFitPreview(USkeletalMeshComponent* Driver, USkeletalMeshComponent* Cape);
 };

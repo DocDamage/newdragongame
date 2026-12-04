@@ -140,12 +140,13 @@ namespace
 		return LoadObject<T>(nullptr, *(Path + TEXT(".") + FPaths::GetBaseFilename(Path)), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	}
 
-	UStaticMeshComponent* GroundMesh(AScalebornExpeditionSite& Site, const TCHAR* Path, FVector Feet, double Yaw, FVector Scale, bool bCollision = true)
+	UStaticMeshComponent* GroundMesh(AScalebornExpeditionSite& Site, const TCHAR* Path, FVector Feet, double Yaw, FVector Scale,
+		bool bCollision = true, FQuat GroundTilt = FQuat::Identity)
 	{
 		auto* Mesh = ExpeditionAsset(Path);
 		if (!Mesh) return nullptr;
 		const FBox Bounds = Mesh->GetBoundingBox();
-		const FRotator Rotation(0, Yaw, 0);
+		const FQuat Rotation = GroundTilt * FRotator(0, Yaw, 0).Quaternion();
 		const FVector Pivot(Bounds.GetCenter().X, Bounds.GetCenter().Y, Bounds.Min.Z);
 		const FVector Position = Feet - Rotation.RotateVector(Pivot * Scale);
 		return Site.AddMesh(*Mesh, FTransform(Rotation, Position, Scale), bCollision);
@@ -194,7 +195,10 @@ namespace
 		const FCollisionQueryParams FootingQuery(SCENE_QUERY_STAT(FjordsteadLanternFooting), true, &Entrance);
 		const FCollisionQueryParams SightQuery(SCENE_QUERY_STAT(FjordsteadLanternSight), true);
 		const FVector ApproachEye = Transform.TransformPosition({1400, 0, 165});
-		const FVector Shoulders[] = {{565, -285, 0}, {565, 285, 0}, {750, -325, 0}, {750, 325, 0},
+		// The nearer shoulder exposes the housing and post beside the tunnel approach.
+		const FVector NearShoulder(373, -241, 0);
+		const FVector NearShoulderEye = Transform.TransformPosition({267, -529, 76});
+		const FVector Shoulders[] = {NearShoulder, {565, -285, 0}, {565, 285, 0}, {750, -325, 0}, {750, 325, 0},
 			{925, -365, 0}, {925, 365, 0}};
 		FHitResult Footing;
 		for (const FVector& LocalShoulder : Shoulders)
@@ -208,7 +212,11 @@ namespace
 
 			const FVector Lamp = Candidate.ImpactPoint + FVector(0, 0, LanternHeight + 18);
 			// Include the entrance's own boulders when checking what a player can see.
-			if (Entrance.GetWorld()->LineTraceTestByObjectType(ApproachEye, Lamp, StaticObjects, SightQuery)) continue;
+			const bool bNearShoulder = LocalShoulder == NearShoulder;
+			const FVector& Eye = bNearShoulder ? NearShoulderEye : ApproachEye;
+			if (Entrance.GetWorld()->LineTraceTestByObjectType(Eye, Lamp, StaticObjects, SightQuery)) continue;
+			if (bNearShoulder && (Entrance.GetWorld()->LineTraceTestByObjectType(Eye, Lamp + FVector(0, 0, 16), StaticObjects, SightQuery)
+				|| Entrance.GetWorld()->LineTraceTestByObjectType(Eye, Lamp - FVector(0, 0, 21), StaticObjects, SightQuery))) continue;
 			Footing = Candidate;
 			break;
 		}
@@ -534,7 +542,26 @@ namespace
 			}
 			else PlaceVillageHouse(*Plaza, Village, Index, Lot, Yaw);
 		}
-		GroundMesh(*Plaza, TEXT("/Game/Viking_Village/Meshes/Props/WoodBarrel_01a/SM_WoodBarrel_01a"), {0,105,0}, 0, FVector(.90));
+		FVector BarrelFeet(0, 105, 0);
+		FQuat BarrelTilt = FQuat::Identity;
+		if (Id == TEXT("Whitevein"))
+		{
+			const FTransform& PlazaTransform = Plaza->GetActorTransform();
+			const FVector BarrelAnchor = PlazaTransform.TransformPosition(BarrelFeet);
+			const FCollisionQueryParams Query(SCENE_QUERY_STAT(ScalebornWhiteveinBarrelFooting), true, Plaza);
+			FHitResult Footing;
+			if (World.LineTraceSingleByObjectType(Footing, BarrelAnchor + FVector(0, 0, 150), BarrelAnchor - FVector(0, 0, 150),
+				FCollisionObjectQueryParams(ECC_WorldStatic), Query)
+				&& Footing.GetActor() && Footing.GetActor()->ActorHasTag(TEXT("ScalebornReferenceTerrain"))
+				&& Footing.GetActor()->ActorHasTag(Region) && Footing.ImpactNormal.Z >= .9)
+			{
+				BarrelFeet = PlazaTransform.InverseTransformPosition(Footing.ImpactPoint - Footing.ImpactNormal);
+				const FVector LocalNormal = PlazaTransform.InverseTransformVectorNoScale(Footing.ImpactNormal);
+				BarrelTilt = FQuat::FindBetweenNormals(FVector::UpVector, LocalNormal);
+			}
+		}
+		GroundMesh(*Plaza, TEXT("/Game/Viking_Village/Meshes/Props/WoodBarrel_01a/SM_WoodBarrel_01a"),
+			BarrelFeet, 0, FVector(.90), true, BarrelTilt);
 		Plaza->AddSign(Village.Name, {0,100,215});
 		if (Village.Layout == EVillageLayout::Harbor || Village.Layout == EVillageLayout::Fjord || Id == TEXT("Keelwick"))
 			GroundMesh(*Plaza, TEXT("/Game/Viking_Village/Meshes/Props/VikingBoat/SM_VikingBoat_01a"), {-470,-245,0}, 28, FVector(.56));

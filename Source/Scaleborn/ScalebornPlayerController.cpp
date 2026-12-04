@@ -1,6 +1,7 @@
 #include "ScalebornPlayerController.h"
 #include "ScalebornPresentationSettings.h"
 
+#include "Camera/PlayerCameraManager.h"
 #include "Components/InputComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
@@ -22,6 +23,7 @@
 #include "ScalebornFlightAnimComponent.h"
 #include "ScalebornRiderActionComponent.h"
 #include "ScalebornRiderAnimationComponent.h"
+#include "ScalebornSandSlide.h"
 #include "UObject/ConstructorHelpers.h"
 
 AScalebornPlayerController::AScalebornPlayerController()
@@ -44,6 +46,10 @@ void AScalebornPlayerController::BeginPlay()
 	Super::BeginPlay();
 	LoadGamepadSettings();
 	if (IsLocalController()) ScalebornPresentationSettings::ApplyVolume(*GetWorld(), ScalebornPresentationSettings::ReadVolume());
+	if (IsLocalController() && PlayerCameraManager)
+	{
+		PlayerCameraManager->AddNewCameraModifier(UScalebornSnowSlideCameraModifier::StaticClass());
+	}
 	ApplyContexts(IsControllingDragon() ? DragonContexts : RiderContexts);
 	if (GConfig) GConfig->GetBool(TEXT("Scaleborn.Executions"), TEXT("bKillCamEnabled"), bKillCamEnabled, GGameUserSettingsIni);
 	if (IsLocalController() && GEngine)

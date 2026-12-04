@@ -248,6 +248,9 @@ protected:
 private:
 	// Gives the development-only resident fixture read access; no public gameplay API.
 	friend struct FScalebornResidentStateObserver;
+#if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS
+	friend struct FScalebornResidentCampaignExitProbe;
+#endif
 	friend class UScalebornPauseMenu;
 	friend class UScalebornFabWeaponWheel;
 	void ClosePauseMenu();

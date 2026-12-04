@@ -1,8 +1,15 @@
 #include "ScalebornClothTools.h"
 
 #include "ClothingAsset.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "PhysicsEngine/PhysicsAsset.h"
+#include "PhysicsEngine/SkeletalBodySetup.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 
@@ -80,6 +87,77 @@ namespace ScalebornClothTools
 		FJsonSerializer::Serialize(Object, Writer);
 		return Text;
 	}
+}
+
+UPhysicsAsset* UScalebornClothTools::CreateCapeFitPreview(USkeletalMeshComponent* Driver, USkeletalMeshComponent* Cape)
+{
+#if WITH_EDITOR
+	FString Root;
+	if (!Driver || !Driver->GetSkeletalMeshAsset() || !Cape || Driver->GetOwner() != Cape->GetOwner()
+		|| !Cape->GetWorld() || Cape->GetWorld()->WorldType != EWorldType::PIE
+		|| !FParse::Value(FCommandLine::Get(), TEXT("UserDir="), Root)) return nullptr;
+	FPaths::NormalizeDirectoryName(Root);
+	if (!FPaths::IsSamePath(FPaths::GetPath(Root), TEXT("F:/ScalebornWork/Temp"))
+		|| !FPaths::GetCleanFilename(Root).StartsWith(TEXT("ScalebornCapeMotion-"))) return nullptr;
+
+	const FReferenceSkeleton& Skeleton = Driver->GetSkeletalMeshAsset()->GetRefSkeleton();
+	const auto BoneToMesh = [&Skeleton](int32 Index)
+	{
+		FTransform Result = FTransform::Identity;
+		while (Index != INDEX_NONE)
+		{
+			Result *= Skeleton.GetRefBonePose()[Index];
+			Index = Skeleton.GetParentIndex(Index);
+		}
+		return Result;
+	};
+	const int32 Toe = Skeleton.FindBoneIndex(TEXT("ball_l"));
+	const int32 Ankle = Skeleton.FindBoneIndex(TEXT("foot_l"));
+	if (Toe == INDEX_NONE || Ankle == INDEX_NONE) return nullptr;
+	const double BackSign = BoneToMesh(Toe).GetLocation().Y > BoneToMesh(Ankle).GetLocation().Y ? -1. : 1.;
+	struct FCapsuleFit
+	{
+		FName Bone;
+		FVector Center;
+		float Radius;
+		float Length;
+		bool bHorizontal;
+	};
+	const FCapsuleFit Fit[] = {
+		{TEXT("pelvis"), FVector(-8.6, 7.0, 94.0), 10.5f, 6.f, false},
+		{TEXT("pelvis"), FVector(8.6, 7.0, 94.0), 10.5f, 6.f, false},
+		{TEXT("spine_03"), FVector(0., 3.2, 112.), 7.f, 17.f, true},
+		{TEXT("spine_04"), FVector(0., 2.5, 124.), 8.2f, 20.f, true},
+	};
+	UPhysicsAsset* Asset = NewObject<UPhysicsAsset>(Cape);
+	for (const FCapsuleFit& Shape : Fit)
+	{
+		const int32 Index = Skeleton.FindBoneIndex(Shape.Bone);
+		if (Index == INDEX_NONE) return nullptr;
+		USkeletalBodySetup* Body = Asset->SkeletalBodySetups.IsEmpty() ? nullptr : Asset->SkeletalBodySetups.Last().Get();
+		if (!Body || Body->BoneName != Shape.Bone)
+		{
+			Body = NewObject<USkeletalBodySetup>(Asset);
+			Body->BoneName = Shape.Bone;
+			Asset->SkeletalBodySetups.Add(Body);
+		}
+		const FTransform Basis = BoneToMesh(Index);
+		FKSphylElem& Capsule = Body->AggGeom.SphylElems.AddDefaulted_GetRef();
+		Capsule.Center = Basis.InverseTransformPosition(FVector(Shape.Center.X, Shape.Center.Y * BackSign, Shape.Center.Z));
+		const FVector Axis = Shape.bHorizontal ? FVector::ForwardVector : FVector::UpVector;
+		Capsule.Rotation = FRotationMatrix::MakeFromZ(Basis.InverseTransformVectorNoScale(Axis)).Rotator();
+		Capsule.Radius = Shape.Radius;
+		Capsule.Length = Shape.Length;
+	}
+	Asset->UpdateBodySetupIndexMap();
+	Asset->UpdateBoundsBodiesArray();
+	Cape->RemoveClothCollisionSources(Driver);
+	Cape->AddClothCollisionSource(Driver, Asset);
+	Cape->ForceClothNextUpdateTeleportAndReset();
+	return Asset;
+#else
+	return nullptr;
+#endif
 }
 
 FString UScalebornClothTools::DescribeCloth(USkeletalMesh* Mesh, int32 Bands)

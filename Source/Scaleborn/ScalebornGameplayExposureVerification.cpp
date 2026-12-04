@@ -32,9 +32,7 @@
 #include "ScalebornFabRegions.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornWarCamp.h"
-#if WITH_EDITOR
 #include "ScalebornWorldBoss.h"
-#endif
 #include "SceneView.h"
 #include "SceneViewExtension.h"
 #include "Serialization/JsonSerializer.h"
@@ -1190,16 +1188,15 @@ namespace
 		TEXT("Observe the adaptive main player viewport along the grounded Keep approach at hour 12 or 22."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&StartKeepExposureRoute));
 }
-#if WITH_EDITOR
 namespace ScalebornInfernalViewDraft
 {
-	bool IsSolePIEViewport(UWorld* World)
+	bool IsSoleGameplayViewport(UWorld* World)
 	{
 		if (!GEngine || !World || !World->GetGameViewport() || !World->GetGameViewport()->Viewport) return false;
 		int32 Count = 0;
 		for (const FWorldContext& Context : GEngine->GetWorldContexts())
 		{
-			if (Context.WorldType == EWorldType::PIE && Context.GameViewport && Context.GameViewport->Viewport)
+			if (Context.WorldType == World->WorldType && Context.GameViewport && Context.GameViewport->Viewport)
 			{
 				if (Context.World() != World || Context.GameViewport != World->GetGameViewport()) return false;
 				++Count;
@@ -1233,7 +1230,7 @@ namespace ScalebornInfernalViewDraft
 
 		bool IsCurrent() const
 		{
-			return World.IsValid() && World->WorldType == EWorldType::PIE && Player.IsValid() && Rider.IsValid() && Boss.IsValid()
+			return World.IsValid() && Player.IsValid() && Rider.IsValid() && Boss.IsValid()
 				&& Player->GetPawn() == Rider.Get() && !World->IsPaused()
 				&& Boss->GetBossKind() == EScalebornBoss::Infernal && Boss->GetHealth() > 0.f
 				&& StaticEnum<EScalebornBossAction>()->GetNameStringByValue(int64(Boss->GetBossAction())).Equals(ExpectedAction, ESearchCase::IgnoreCase);
@@ -1251,7 +1248,7 @@ namespace ScalebornInfernalViewDraft
 				&& FPaths::IsSamePath(FScreenshotRequest::GetFilename(), ImagePath);
 			const bool bViewportPixels = Width > 0 && Height > 0 && FIntPoint(Width, Height) == ViewportSize
 				&& Pixels.Num() == int64(Width) * Height;
-			bool Valid = IsCurrent() && IsSolePIEViewport(World.Get()) && bMatchesRequest && bViewportPixels
+			bool Valid = IsCurrent() && IsSoleGameplayViewport(World.Get()) && bMatchesRequest && bViewportPixels
 				&& Current.Sample > RequestedSample && Current.HasNormalExposure() && !Current.bCameraCut;
 			const APlayerCameraManager* Camera = Player.IsValid() ? Player->PlayerCameraManager : nullptr;
 			if (!Camera) Valid = false;
@@ -1288,6 +1285,27 @@ namespace ScalebornInfernalViewDraft
 					Shot->SetArrayField(TEXT("camera_ray_impact_cm"), VectorJson(Wall.ImpactPoint));
 					if (const auto* Part=Cast<UStaticMeshComponent>(Wall.GetComponent()); Part && Part->GetStaticMesh())
 						Shot->SetStringField(TEXT("camera_ray_mesh"), Part->GetStaticMesh()->GetPathName()); }
+				TArray<TSharedPtr<FJsonValue>> BossSightlines;
+				const double BossHalfHeight = Boss->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+				for (const double HeightFraction : {0.15, 0.60, 0.90})
+				{
+					const FVector Target = Boss->GetActorLocation() + FVector(0., 0., HeightFraction * BossHalfHeight);
+					const auto Row = MakeShared<FJsonObject>();
+					Row->SetArrayField(TEXT("target_cm"), VectorJson(Target));
+					FHitResult StaticHit;
+					const bool bStaticBlocked = World->LineTraceSingleByObjectType(StaticHit, Current.Location, Target,
+						FCollisionObjectQueryParams(ECC_WorldStatic), Query);
+					Row->SetBoolField(TEXT("static_blocked"), bStaticBlocked);
+					if (bStaticBlocked) Row->SetStringField(TEXT("static_component"), GetPathNameSafe(StaticHit.GetComponent()));
+					FHitResult PawnHit;
+					FCollisionQueryParams PawnQuery(SCENE_QUERY_STAT(InfernalRenderedPawnSightline), false, Boss.Get());
+					const bool bPawnBlocked = World->LineTraceSingleByObjectType(PawnHit, Current.Location, Target,
+						FCollisionObjectQueryParams(ECC_Pawn), PawnQuery);
+					Row->SetBoolField(TEXT("pawn_collision_blocked"), bPawnBlocked);
+					if (bPawnBlocked) Row->SetStringField(TEXT("pawn_collision_actor"), GetPathNameSafe(PawnHit.GetActor()));
+					BossSightlines.Add(MakeShared<FJsonValueObject>(Row));
+				}
+				Shot->SetArrayField(TEXT("boss_sightlines"), BossSightlines);
 			}
 			Shot->SetArrayField(TEXT("camera_cm"), VectorJson(Current.Location)); Shot->SetArrayField(TEXT("camera_direction"), VectorJson(Current.Direction));
 			Shot->SetNumberField(TEXT("camera_fov"), Camera ? Camera->GetFOVAngle() : 0.);
@@ -1333,10 +1351,13 @@ namespace ScalebornInfernalViewDraft
 
 	bool IsAllowedProfile(UWorld* World, FString& Output)
 	{
-		FString Root, Slot; const TCHAR* Cmd = FCommandLine::Get();
-		if (!World || World->WorldType != EWorldType::PIE || FParse::Param(Cmd,TEXT("nullrhi"))
+		FString Root, Slot;
+		const TCHAR* Cmd = FCommandLine::Get();
+		if (!World || FParse::Param(Cmd,TEXT("nullrhi"))
 			|| !FParse::Value(Cmd,TEXT("UserDir="),Root) || !FParse::Value(Cmd,TEXT("ScalebornFixtureSlot="),Slot)) return false;
-		const FString Prefix(TEXT("InfernalRendered"));
+		const bool bPackaged = FPlatformProperties::RequiresCookedData();
+		if (World->WorldType != (bPackaged ? EWorldType::Game : EWorldType::PIE)) return false;
+		const FString Prefix = bPackaged ? TEXT("PackagedInfernal") : TEXT("InfernalRendered");
 		if (!Slot.StartsWith(Prefix) || Slot.Len()!=Prefix.Len()+8) return false;
 		for (TCHAR C : Slot.Right(8)) if (!FChar::IsHexDigit(C)) return false;
 		if (Root.Len()<3 || !FChar::IsAlpha(Root[0]) || Root[1]!=TEXT(':') || (Root[2]!=TEXT('/') && Root[2]!=TEXT('\\'))) return false;
@@ -1344,9 +1365,16 @@ namespace ScalebornInfernalViewDraft
 		FString Saved = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir());
 		FPaths::NormalizeDirectoryName(Root);
 		FPaths::NormalizeDirectoryName(Saved);
-		if (!FPaths::IsSamePath(FPaths::GetPath(Root),TEXT("F:/ScalebornWork/Temp"))
-			|| FPaths::GetCleanFilename(Root) != (TEXT("ScalebornInfernalRendered-") + Slot.Right(8))
-			|| !FPaths::IsSamePath(Saved, Root / (TEXT("Saved_") + Slot))) return false;
+		const FString ProfilePrefix = bPackaged ? TEXT("ScalebornPackagedInfernalVerification-") : TEXT("ScalebornInfernalRendered-");
+		const FString SavedFolder = bPackaged ? TEXT("Saved") : TEXT("Saved_") + Slot;
+		if (!FPaths::IsSamePath(FPaths::GetPath(Root), TEXT("F:/ScalebornWork/Temp"))
+			|| FPaths::GetCleanFilename(Root) != ProfilePrefix + Slot.Right(8)
+			|| !FPaths::IsSamePath(Saved, Root / SavedFolder)) return false;
+		if (bPackaged)
+		{
+			FString FixtureRoot;
+			if (!FParse::Value(Cmd, TEXT("ScalebornFixtureRoot="), FixtureRoot) || !FPaths::IsSamePath(FixtureRoot, Root)) return false;
+		}
 		Output=Saved / TEXT("PlanVerification/InfernalRendered"); return true;
 	}
 
@@ -1357,7 +1385,7 @@ namespace ScalebornInfernalViewDraft
 		if (!Args.IsEmpty() || Active || bStarted || !IsAllowedProfile(World,Output)) return;
 		auto* Viewport=World->GetGameViewport(); APlayerController* Player=World->GetFirstPlayerController();
 		auto* Rider=Player ? Cast<ACharacter>(Player->GetPawn()) : nullptr;
-		if (!Viewport || !Viewport->Viewport || Viewport->GetWorld()!=World || !IsSolePIEViewport(World) || !Rider || !Player->PlayerCameraManager) return;
+		if (!Viewport || !Viewport->Viewport || Viewport->GetWorld()!=World || !IsSoleGameplayViewport(World) || !Rider || !Player->PlayerCameraManager) return;
 		AScalebornWorldBoss* Boss=nullptr;
 		for (TActorIterator<AScalebornWorldBoss> It(World); It; ++It)
 			if (It->GetBossKind()==EScalebornBoss::Infernal && It->GetHealth()>0.f) { if (Boss) return; Boss=*It; }
@@ -1381,7 +1409,7 @@ namespace ScalebornInfernalViewDraft
 	void Snap(const TArray<FString>& Args, UWorld* World)
 	{
 		if (!Active || Active->World.Get()!=World || Args.Num()!=2 || !Active->Label.IsEmpty() || Active->bFailed) return;
-		if (!IsSolePIEViewport(World) || FScreenshotRequest::IsScreenshotRequested()) { Active->bFailed=true; return; }
+		if (!IsSoleGameplayViewport(World) || FScreenshotRequest::IsScreenshotRequested()) { Active->bFailed=true; return; }
 		for (TCHAR C:Args[1]) if (!FChar::IsAlnum(C) && C!=TEXT('_')) return;
 		if (Args[1].IsEmpty() || Args[1].Len()>40 || FPaths::FileExists(Active->Output / (Args[1]+TEXT(".json"))) || FPaths::FileExists(Active->Output / (Args[1]+TEXT(".png")))) return;
 		Active->ExpectedAction=Args[0]; Active->Label=Args[1];
@@ -1396,10 +1424,9 @@ namespace ScalebornInfernalViewDraft
 		if (!Active->Label.IsEmpty()) { Active->bFailed=true; Active->WriteStatus(TEXT("failed"),TEXT("stopped while capture pending")); }
 		UGameViewportClient::OnScreenshotCaptured().Remove(Active->CaptureHandle); Active->View.Reset(); Active.Reset();
 	}
-	FAutoConsoleCommandWithWorldAndArgs StartCommand(TEXT("scaleborn.TestInfernalRenderedStart"),TEXT("Start isolated PIE gameplay viewport observer"),FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Start));
+	FAutoConsoleCommandWithWorldAndArgs StartCommand(TEXT("scaleborn.TestInfernalRenderedStart"),TEXT("Start the isolated gameplay viewport observer"),FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Start));
 	FAutoConsoleCommandWithWorldAndArgs SnapCommand(TEXT("scaleborn.TestInfernalRenderedSnap"),TEXT("Capture one live Infernal action: <action> <label>"),FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Snap));
-	FAutoConsoleCommandWithWorldAndArgs StopCommand(TEXT("scaleborn.TestInfernalRenderedStop"),TEXT("Stop isolated PIE gameplay viewport observer"),FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Stop));
+	FAutoConsoleCommandWithWorldAndArgs StopCommand(TEXT("scaleborn.TestInfernalRenderedStop"),TEXT("Stop the isolated gameplay viewport observer"),FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Stop));
 }
-#endif
 
 #endif

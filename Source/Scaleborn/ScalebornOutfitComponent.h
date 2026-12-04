@@ -6,6 +6,7 @@
 #include "ScalebornOutfitComponent.generated.h"
 
 class UMaterialInterface;
+class UPhysicsAsset;
 class USkeletalMesh;
 class USkeletalMeshComponent;
 
@@ -96,6 +97,8 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMeshComponent> Cape;
+	UPROPERTY(Transient)
+	TObjectPtr<UPhysicsAsset> CapePelvisCollision;
 	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMeshComponent> Torso;
 	UPROPERTY(Transient)

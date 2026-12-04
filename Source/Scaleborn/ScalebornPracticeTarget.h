@@ -23,6 +23,11 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Training")
 	int32 Hits = 0;
 
+#if UE_BUILD_DEVELOPMENT && PLATFORM_WINDOWS
+	TWeakObjectPtr<AController> LastDamageInstigator;
+	TWeakObjectPtr<AActor> LastDamageCauser;
+#endif
+
 private:
 	UPROPERTY(VisibleAnywhere, Category = "Training")
 	TObjectPtr<UStaticMeshComponent> TargetMesh;

@@ -18,6 +18,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/PackageName.h"
 #include "ScalebornDragonAnimInstance.h"
 #include "ScalebornFlightAnimComponent.h"
 #include "ScalebornPlayerController.h"
@@ -160,6 +161,25 @@ void UScalebornDragonActionComponent::BeginPlay()
 		D->OnTakeAnyDamage.AddDynamic(this, &UScalebornDragonActionComponent::OnDamaged);
 		GroundFootLockHandle = D->GetMesh()->RegisterOnBoneTransformsFinalizedDelegate(
 			FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &UScalebornDragonActionComponent::ApplyGroundFootLock));
+	}
+	// Select the authored lateral pair together and retain configured clip overrides.
+	const auto FindLateral = [this](const TCHAR* Id) -> TSoftObjectPtr<UAnimSequence>
+	{
+		const TSoftObjectPtr<UAnimSequence>* Assigned = Clips.Find(FName(Id));
+		const FString StockName = FString(TEXT("AS_SB_Dragon_")) + Id;
+		const FString Folder(TEXT("/Game/Scaleborn/Dragon/Actions/"));
+		if (!Assigned || Assigned->ToSoftObjectPath() != FSoftObjectPath(Folder + StockName + TEXT(".") + StockName)) return {};
+		const FString LateralName = StockName + TEXT("_Lateral");
+		const FString Package = Folder + LateralName;
+		if (!FPackageName::DoesPackageExist(Package)) return {};
+		return TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(Package + TEXT(".") + LateralName));
+	};
+	const auto LeftLateral = FindLateral(TEXT("Strafe_L"));
+	const auto RightLateral = FindLateral(TEXT("Strafe_R"));
+	if (!LeftLateral.IsNull() && !RightLateral.IsNull() && LeftLateral.LoadSynchronous() && RightLateral.LoadSynchronous())
+	{
+		Clips.Add(TEXT("Strafe_L"), LeftLateral);
+		Clips.Add(TEXT("Strafe_R"), RightLateral);
 	}
 	// Load everything up front so the first use of a clip doesn't hitch.
 	int32 Missing = 0;
@@ -416,10 +436,25 @@ void UScalebornDragonActionComponent::TickComponent(float DeltaTime, ELevelTick 
 	}
 	if (bDowned)
 	{
-		Dragon()->ConsumeMovementInputVector();
-		if (!Move()->IsFalling()) Move()->StopMovementImmediately();
+		ACharacter* DownedDragon = Dragon();
+		UCharacterMovementComponent* Movement = Move();
+		DownedDragon->ConsumeMovementInputVector();
+		const bool bWaitingForSupport = WaitForDownedSupport(*Movement);
+		if (Movement->IsFalling())
+		{
+			// A streamed floor can disappear after a grounded defeat has already dismounted the rider.
+			if (!DownedDragon->GetController() && !Movement->bRunPhysicsWithNoController)
+			{
+				Movement->bRunPhysicsWithNoController = true;
+				bKeepFallingWithoutController = true;
+			}
+		}
+		else
+		{
+			Movement->StopMovementImmediately();
+		}
 		DownTime += DeltaTime;
-		if (DownTime >= ReviveTime && !Move()->IsFalling())
+		if (DownTime >= ReviveTime && !bWaitingForSupport && !Movement->IsFalling())
 		{
 			Revive();
 		}
@@ -1427,6 +1462,12 @@ void UScalebornDragonActionComponent::React(float Amount, const FVector& FromWor
 		bDowned = true;
 		DownTime = 0.f;
 		RecoveryRemaining = 0.f;
+		if (auto* Base = Cast<UPrimitiveComponent>(D->GetMovementBaseObject()); M->IsMovingOnGround() && Base && Base->GetOwner()
+			&& Base->GetOwner()->GetLevel() != GetWorld()->PersistentLevel)
+		{
+			DownedStreamedSupport = TWeakObjectPtr<UPrimitiveComponent>(Base);
+			DownedSupportPosition = D->GetActorLocation();
+		}
 		StopAction(0.15f);
 		SetStrafe(false);
 		if (F) F->CancelForDownedDragon();
@@ -1443,11 +1484,6 @@ void UScalebornDragonActionComponent::React(float Amount, const FVector& FromWor
 		Current.MoveScale = 0.f;
 		if (AScalebornPlayerController* PC = Cast<AScalebornPlayerController>(D->GetController()))
 			PC->KnockRiderOff(*D, D->GetActorLocation() - FromWorld);
-		if (M->IsFalling() && !D->GetController() && !M->bRunPhysicsWithNoController)
-		{
-			M->bRunPhysicsWithNoController = true;
-			bKeepFallingWithoutController = true;
-		}
 		return;
 	}
 	if (Current.Kind == EKind::Shield || Amount < FlinchOnlyDamage)
@@ -1493,6 +1529,31 @@ void UScalebornDragonActionComponent::React(float Amount, const FVector& FromWor
 	}
 }
 
+bool UScalebornDragonActionComponent::WaitForDownedSupport(UCharacterMovementComponent& Movement)
+{
+	if (!DownedStreamedSupport.IsSet()) return false;
+	if (!bWaitingForDownedSupport)
+	{
+		const UPrimitiveComponent* Base = DownedStreamedSupport->Get();
+		if (!Movement.IsFalling() || (Base && Base->IsRegistered())) return false;
+
+	// Hold the downed dragon at its last supported position until that floor can be resolved again.
+		// A new stream instance can restore that floor without reusing the original component.
+		Movement.DisableMovement();
+		Dragon()->SetActorLocation(DownedSupportPosition, false, nullptr, ETeleportType::TeleportPhysics);
+		bWaitingForDownedSupport = true;
+	}
+
+	FFindFloorResult Floor;
+	Movement.FindFloor(DownedSupportPosition, Floor, false);
+	if (!Floor.IsWalkableFloor()) return true;
+
+	Movement.SetMovementMode(MOVE_Walking);
+	bWaitingForDownedSupport = false;
+	DownedStreamedSupport.Reset();
+	return false;
+}
+
 void UScalebornDragonActionComponent::Revive()
 {
 	if (bKeepFallingWithoutController)
@@ -1501,6 +1562,7 @@ void UScalebornDragonActionComponent::Revive()
 		bKeepFallingWithoutController = false;
 	}
 	bDowned = false;
+	DownedStreamedSupport.Reset();
 	Health = MaxHealth;
 	StopAction(0.2f);
 	if (Move()->IsMovingOnGround() && Start(TEXT("Get_Up"), EKind::Plain, 2, 1.f, false, 0.f, 0.4f))

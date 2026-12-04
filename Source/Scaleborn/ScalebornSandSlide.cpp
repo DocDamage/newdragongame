@@ -3,9 +3,12 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/DecalComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -105,6 +108,7 @@ void UScalebornSandSlideComponent::EndPlay(const EEndPlayReason::Type Reason)
 		Character->GetCharacterMovement()->SetWalkableFloorAngle(SavedWalkableAngle);
 	}
 	UpdateSprayMaterial(nullptr);
+	ActiveSnowFloor.Reset();
 	StopClip();
 	for (UDecalComponent* Mark : ContactMarks)
 	{
@@ -225,6 +229,7 @@ void UScalebornSandSlideComponent::TickComponent(float DeltaTime, ELevelTick Tic
 		else if (Surface == EScalebornGroundSurface::VolcanicSand) Spray = VolcanicSandSpray;
 	}
 	UpdateSprayMaterial(Spray);
+	ActiveSnowFloor = (bNowSliding && Surface == EScalebornGroundSurface::Snow) ? Ground.GetComponent() : nullptr;
 	if (bNowSliding != bSliding)
 	{
 		bSliding = bNowSliding;
@@ -378,4 +383,89 @@ FString UScalebornSandSlideLibrary::DescribeLandscapeCollision(ALandscapeProxy* 
 	Out += TEXT(" | cooked:");
 	for (const TPair<FString, int32>& P : CookedCounts) Out += FString::Printf(TEXT(" %s=%d"), *P.Key, P.Value);
 	return Out;
+}
+
+void UScalebornSnowSlideCameraModifier::ModifyCamera(float DeltaTime, FVector ViewLocation, FRotator ViewRotation,
+	float FOV, FVector& NewViewLocation, FRotator& NewViewRotation, float& NewFOV)
+{
+	NewViewLocation = ViewLocation;
+	NewViewRotation = ViewRotation;
+	NewFOV = FOV;
+
+	AActor* Target = GetViewTarget();
+	if (Target != LastViewTarget.Get())
+	{
+		CurrentLift = 0.0;
+		LastViewTarget = Target;
+	}
+
+	const APlayerController* PC = CameraOwner ? CameraOwner->GetOwningPlayerController() : nullptr;
+	ACharacter* Rider = Cast<ACharacter>(Target);
+	if (!PC || !PC->IsLocalController() || !Rider || PC->GetPawn() != Rider || Rider->GetAttachParentActor())
+	{
+		CurrentLift = 0.0;
+		return;
+	}
+
+	const UScalebornSandSlideComponent* Slide = Rider->FindComponentByClass<UScalebornSandSlideComponent>();
+	UPrimitiveComponent* SnowFloor = Slide ? Slide->GetActiveSnowSlideFloor().Get() : nullptr;
+
+	double TargetLift = 0.0;
+	if (SnowFloor)
+	{
+		double Aspect = 16.0 / 9.0;
+		const float CachedAspect = CameraOwner->GetCameraCacheView().AspectRatio;
+		if (CachedAspect > 0.1f)
+		{
+			Aspect = CachedAspect;
+		}
+		else if (GEngine && GEngine->GameViewport)
+		{
+			FVector2D ViewportSize;
+			GEngine->GameViewport->GetViewportSize(ViewportSize);
+			if (ViewportSize.X > 1.0 && ViewportSize.Y > 1.0) Aspect = ViewportSize.X / ViewportSize.Y;
+		}
+		const double NearDist = CameraOwner->GetCameraCacheView().GetFinalPerspectiveNearClipPlane();
+		const double HalfVertTan = FMath::Tan(FMath::DegreesToRadians(FOV * 0.5)) / Aspect;
+		const FVector Forward = ViewRotation.Vector();
+		const FVector Up = FRotationMatrix(ViewRotation).GetUnitAxis(EAxis::Z);
+
+		FCollisionQueryParams FloorQuery(SCENE_QUERY_STAT(ScalebornSnowSlideCameraFloor), true, Rider);
+		constexpr double MinClearanceCm = 6.0;
+		constexpr double MaxLiftCm = 36.0;
+		for (const double Dist : {NearDist, 50.0, 100.0})
+		{
+			const FVector SamplePt = ViewLocation + Forward * Dist - Up * (Dist * HalfVertTan);
+			FHitResult Hit;
+			if (SnowFloor->LineTraceComponent(Hit, SamplePt + FVector(0.0, 0.0, 200.0),
+					SamplePt - FVector(0.0, 0.0, 200.0), FloorQuery)
+				&& !Hit.bStartPenetrating)
+			{
+				TargetLift = FMath::Max(TargetLift, MinClearanceCm - (SamplePt.Z - Hit.ImpactPoint.Z));
+			}
+		}
+		TargetLift = FMath::Clamp(TargetLift, 0.0, MaxLiftCm);
+	}
+
+	CurrentLift = FMath::FInterpTo(CurrentLift, TargetLift, DeltaTime, SnowFloor ? 10.f : 8.f);
+	if (CurrentLift < 0.05)
+	{
+		CurrentLift = 0.0;
+		return;
+	}
+
+	// Check the applied offset, including the remaining lift while blending out.
+	if (UWorld* World = Rider->GetWorld())
+	{
+		FCollisionQueryParams CeilingQuery(SCENE_QUERY_STAT(ScalebornSnowSlideCameraCeiling), false, Rider);
+		FHitResult CeilingHit;
+		constexpr double OverheadMargin = 6.0;
+		const double CheckDistance = CurrentLift + OverheadMargin;
+		if (World->SweepSingleByChannel(CeilingHit, ViewLocation, ViewLocation + FVector(0.0, 0.0, CheckDistance),
+				FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(12.f), CeilingQuery))
+		{
+			CurrentLift = FMath::Max(0.0, CeilingHit.Time * CheckDistance - OverheadMargin);
+		}
+	}
+	NewViewLocation.Z += CurrentLift;
 }

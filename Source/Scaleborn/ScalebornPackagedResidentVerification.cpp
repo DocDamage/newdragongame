@@ -48,6 +48,17 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 
+struct FScalebornResidentCampaignExitProbe
+{
+	static bool StaysInCampaignOne(AScalebornPlayerController& Player, const UScalebornResidentMemory& Memory)
+	{
+		const UWorld* Before = Player.GetWorld();
+		return Player.ActiveCampaign == 1 && Memory.IsReplyPending() && !Player.HasCampaignSave(2)
+			&& !Player.OpenCampaign(2) && Player.GetWorld() == Before
+			&& Player.ActiveCampaign == 1 && Memory.HasCampaign(1) && !Player.HasCampaignSave(2);
+	}
+};
+
 namespace
 {
 	const FString FixtureSaveSlot(TEXT("ScalebornShatteredOath"));
@@ -172,7 +183,8 @@ namespace
 		FPaths::NormalizeDirectoryName(SavedDir);
 		return Args.Num() == 1 && (Args[0] == TEXT("Write") || Args[0] == TEXT("Read") || Args[0] == TEXT("OrderlyWrite")
 				|| Args[0] == TEXT("OrderlyRead") || Args[0] == TEXT("QueuedWrite") || Args[0] == TEXT("QueuedRead")
-				|| Args[0] == TEXT("PendingWrite") || Args[0] == TEXT("PendingRead"))
+				|| Args[0] == TEXT("PendingWrite") || Args[0] == TEXT("PendingRead")
+				|| Args[0] == TEXT("AbruptWrite") || Args[0] == TEXT("AbruptRead"))
 			&& FPaths::GetCleanFilename(Root).StartsWith(TEXT("ScalebornPackagedResidentVerification-"))
 			&& FPaths::IsSamePath(Root, UserDir)
 			&& FPaths::IsSamePath(SavedDir, Root / TEXT("Saved"));
@@ -282,9 +294,11 @@ namespace
 		bool bRead = false;
 		bool bOrderly = false, bQueued = false, bAcknowledged = false, bQueuedMutation = false;
 		bool bPendingExit = false;
+		bool bAbruptExit = false;
 		bool bPendingAtExit = false;
 		bool bPendingExcluded = false;
 		bool bPendingLoadBlocked = false;
+		bool bPendingCampaignBlocked = false;
 		FName AcknowledgedSentinel, QueuedSentinel;
 		static constexpr int32 AcknowledgedValue = 24680, QueuedValue = 13323;
 		bool bReleaseInput = false;
@@ -305,7 +319,7 @@ namespace
 			Report->SetStringField(TEXT("message"), Message);
 			if (bOrderly)
 			{
-				Report->SetStringField(TEXT("mode"), bPendingExit ? TEXT("pending_reply") : bQueued ? TEXT("queued_observation") : TEXT("acknowledged"));
+				Report->SetStringField(TEXT("mode"), bAbruptExit ? TEXT("abrupt_pending") : bPendingExit ? TEXT("pending_reply") : bQueued ? TEXT("queued_observation") : TEXT("acknowledged"));
 				Report->SetStringField(TEXT("acknowledged_sentinel"), AcknowledgedSentinel.ToString());
 				Report->SetStringField(TEXT("queued_sentinel"), QueuedSentinel.ToString());
 				Report->SetBoolField(bRead ? TEXT("cold_live_and_primary_matched") : TEXT("manual_save_acknowledged"), bAcknowledged);
@@ -319,6 +333,12 @@ namespace
 					Report->SetBoolField(TEXT("escape_restored_input"), bEscapeRestoredInput);
 					Report->SetBoolField(TEXT("pending_at_exit_request"), bPendingAtExit);
 					Report->SetBoolField(TEXT("load_blocked"), bPendingLoadBlocked);
+					if (bAbruptExit)
+					{
+						Report->SetBoolField(TEXT("campaign_switch_blocked"), bPendingCampaignBlocked);
+						Report->SetNumberField(TEXT("pid"), static_cast<double>(FPlatformProcess::GetCurrentProcessId()));
+						Report->SetBoolField(TEXT("abrupt_park_ready"), bPassed);
+					}
 				}
 			}
 			Report->SetStringField(TEXT("map"), World.IsValid() ? World->GetMapName() : FString());
@@ -358,11 +378,22 @@ namespace
 			FString ReportFilename = bRead ? TEXT("packaged_resident_read.json") : TEXT("packaged_resident_write.json");
 			if (Benchmark) ReportFilename = FString::Printf(TEXT("packaged_resident_benchmark_%s.json"), Benchmark->Label);
 			if (bOrderly) ReportFilename = FString::Printf(TEXT("packaged_resident_%s_%s.json"),
-				bPendingExit ? TEXT("pending") : bQueued ? TEXT("queued") : TEXT("orderly"), bRead ? TEXT("read") : TEXT("write"));
+				bAbruptExit ? TEXT("abrupt") : bPendingExit ? TEXT("pending") : bQueued ? TEXT("queued") : TEXT("orderly"),
+				bRead ? TEXT("read") : TEXT("write"));
 			const FString ReportPath = ReportDir / ReportFilename;
-			const bool bReported = FFileHelper::SaveStringToFile(Output, *ReportPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+			const bool bAwaitHostExit = bAbruptExit && !bRead && bPassed;
+			const FString WritePath = bAwaitHostExit ? ReportPath + TEXT(".tmp") : ReportPath;
+			const bool bReported = FFileHelper::SaveStringToFile(Output, *WritePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
+				&& (!bAwaitHostExit || IFileManager::Get().Move(*ReportPath, *WritePath, false));
 			UE_LOG(LogTemp, Display, TEXT("SCALEBORN_PACKAGED_RESIDENT %s %s (%s)"),
 				bPassed && bReported ? TEXT("PASS") : TEXT("FAIL"), Message, *ReportPath);
+			if (bAwaitHostExit && bReported)
+			{
+				// Park the game thread briefly so the host can terminate its owned process before any reply publishes.
+				FPlatformProcess::Sleep(4.0f);
+				FPlatformMisc::RequestExitWithStatus(false, 1);
+				return false;
+			}
 			FPlatformMisc::RequestExitWithStatus(false, bPassed && bReported ? 0 : 1);
 			return false;
 		}
@@ -647,12 +678,19 @@ namespace
 					if (!bAcknowledged) return Finish(TEXT("Synchronous checkpoint save was not acknowledged"));
 					if (bPendingExit)
 					{
+						if (bAbruptExit)
+						{
+							bPendingCampaignBlocked = FScalebornResidentCampaignExitProbe::StaysInCampaignOne(*Player, *Memory);
+						}
 						const auto* Primary = Cast<UScalebornOathProgress>(UGameplayStatics::LoadGameFromSlot(FixtureSaveSlot, 0));
 						bPendingExcluded = Primary && HasOnlyCompletedTestExchange(Primary->ResidentMemory)
 							&& HasOnlyCompletedTestExchange(Memory->CaptureCheckpoint());
 						bPendingAtExit = Memory->IsReplyPending();
-						return Finish(TEXT("Requested orderly exit immediately after saving with a pending reply"),
-							bPendingAtExit && bPendingExcluded && bPendingLoadBlocked);
+						const bool bOk = bPendingAtExit && bPendingExcluded && bPendingLoadBlocked
+							&& (!bAbruptExit || bPendingCampaignBlocked);
+						return Finish(bAbruptExit
+							? TEXT("Parked with pending reply after checkpoint and blocked campaign switch")
+							: TEXT("Requested orderly exit immediately after saving with a pending reply"), bOk);
 					}
 					if (bQueued)
 					{
@@ -680,8 +718,9 @@ namespace
 		}
 		const auto Fixture = MakeShared<FPackagedResidentProbe>();
 		Fixture->World = World && World->WorldType == EWorldType::Game ? World : nullptr;
-		Fixture->bRead = Args[0] == TEXT("Read") || Args[0] == TEXT("OrderlyRead") || Args[0] == TEXT("QueuedRead") || Args[0] == TEXT("PendingRead");
-		Fixture->bPendingExit = Args[0].StartsWith(TEXT("Pending"));
+		Fixture->bRead = Args[0] == TEXT("Read") || Args[0] == TEXT("OrderlyRead") || Args[0] == TEXT("QueuedRead") || Args[0] == TEXT("PendingRead") || Args[0] == TEXT("AbruptRead");
+		Fixture->bAbruptExit = Args[0].StartsWith(TEXT("Abrupt"));
+		Fixture->bPendingExit = Args[0].StartsWith(TEXT("Pending")) || Fixture->bAbruptExit;
 		Fixture->bOrderly = Args[0].StartsWith(TEXT("Orderly")) || Args[0].StartsWith(TEXT("Queued")) || Fixture->bPendingExit;
 		Fixture->bQueued = Args[0].StartsWith(TEXT("Queued"));
 		if (Fixture->bOrderly)
