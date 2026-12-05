@@ -30,6 +30,7 @@
 #include "ScalebornExpedition.h"
 #include "ScalebornFabLocationDoor.h"
 #include "ScalebornFabRegions.h"
+#include "ScalebornInfernalCameraAB.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornWarCamp.h"
 #include "ScalebornWorldBoss.h"
@@ -1286,6 +1287,7 @@ namespace ScalebornInfernalViewDraft
 					if (const auto* Part=Cast<UStaticMeshComponent>(Wall.GetComponent()); Part && Part->GetStaticMesh())
 						Shot->SetStringField(TEXT("camera_ray_mesh"), Part->GetStaticMesh()->GetPathName()); }
 				TArray<TSharedPtr<FJsonValue>> BossSightlines;
+				int32 ClearSightlines = 0;
 				const double BossHalfHeight = Boss->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 				for (const double HeightFraction : {0.15, 0.60, 0.90})
 				{
@@ -1301,11 +1303,26 @@ namespace ScalebornInfernalViewDraft
 					FCollisionQueryParams PawnQuery(SCENE_QUERY_STAT(InfernalRenderedPawnSightline), false, Boss.Get());
 					const bool bPawnBlocked = World->LineTraceSingleByObjectType(PawnHit, Current.Location, Target,
 						FCollisionObjectQueryParams(ECC_Pawn), PawnQuery);
+					ClearSightlines += !bStaticBlocked && !bPawnBlocked ? 1 : 0;
 					Row->SetBoolField(TEXT("pawn_collision_blocked"), bPawnBlocked);
 					if (bPawnBlocked) Row->SetStringField(TEXT("pawn_collision_actor"), GetPathNameSafe(PawnHit.GetActor()));
 					BossSightlines.Add(MakeShared<FJsonValueObject>(Row));
 				}
 				Shot->SetArrayField(TEXT("boss_sightlines"), BossSightlines);
+				using namespace ScalebornInfernalCameraAB;
+				const EMode CameraMode = Mode();
+				if (FPlatformProperties::RequiresCookedData() && (CameraMode == EMode::Stock || CameraMode == EMode::Shoulder75))
+				{
+					UCameraComponent* Follow = Player.IsValid() ? FindCamera(*Player.Get(), *Rider.Get()) : nullptr;
+					Valid &= Follow != nullptr;
+					if (Follow)
+					{
+						const auto Evidence = Observe(*Player.Get(), *Rider.Get(), *Follow);
+						Evidence->SetStringField(TEXT("mode"), Name(CameraMode));
+						Evidence->SetNumberField(TEXT("clear_boss_sightlines"), ClearSightlines);
+						Shot->SetObjectField(TEXT("camera_ab"), Evidence);
+					}
+				}
 			}
 			Shot->SetArrayField(TEXT("camera_cm"), VectorJson(Current.Location)); Shot->SetArrayField(TEXT("camera_direction"), VectorJson(Current.Direction));
 			Shot->SetNumberField(TEXT("camera_fov"), Camera ? Camera->GetFOVAngle() : 0.);

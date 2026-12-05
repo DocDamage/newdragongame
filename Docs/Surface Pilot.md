@@ -4,6 +4,8 @@ The playable map is `/Game/Maps/PirateBeach/LV_PirateBeach`. Its reference-coast
 
 ## Installed content
 
+The [environment asset manifest](AssetFidelity/Environment%20Asset%20Manifest.md) records the eight listing IDs, source coverage, installed use, and unresolved import details.
+
 The separately supplied scans are in the launcher-configured cache at `F:/dev/VaultCache/FabLibrary`. The intake reads each extracted source manifest and its high-quality files. Set `SCALEBORN_SURFACE_VAULT` to use another local copy.
 
 | Category from the plan | Verified source | Pilot use |

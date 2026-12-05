@@ -11,6 +11,8 @@
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
 #include "Engine/LevelStreaming.h"
+#include "Engine/LevelStreamingDynamic.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Engine/SceneCapture2D.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
@@ -33,7 +35,14 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "CometforgeFunctions.h"
+#include "ScalebornAttributedRecallTurn.h"
 #include "ScalebornBeachSentry.h"
+#include "ScalebornBurnedWoodlandRouteData.h"
+#include "ScalebornExpedition.h"
+#include "ScalebornGroundSurface.h"
+#include "ScalebornOathShard.h"
+#include "ScalebornPopulationCharacter.h"
 #include "ScalebornDragonActionComponent.h"
 #include "ScalebornFabGameplay.h"
 #include "ScalebornFabLocationDoor.h"
@@ -140,6 +149,7 @@ struct FProbe : TSharedFromThis<FProbe>
 		ShoreDrive,
 		ShoreRest,
 		DryDismount,
+		BurnedWoodland,
 		NortheastMountSettle,
 		NortheastTakeoff,
 		NortheastCrossing,
@@ -161,7 +171,8 @@ struct FProbe : TSharedFromThis<FProbe>
 		DungeonHearthWalk,
 		DungeonHearthRest,
 		DungeonExitWalk,
-		DungeonExit
+		DungeonExit,
+		GroundActions
 	};
 
 	EStage Stage = EStage::WaitWorld;
@@ -183,6 +194,24 @@ struct FProbe : TSharedFromThis<FProbe>
 	bool bShore = false;
 	bool bNortheast = false;
 	bool bNortheastDungeons = false;
+	bool bGroundActions = false;
+	enum class EGroundPhase : uint8 { Settle, TurnPlayback, MoveStart, MoveRelease, MoveStop };
+	EGroundPhase GroundPhase = EGroundPhase::Settle;
+	int32 GroundLeg = 0;
+	int32 GroundIdleFrames = 0;
+	float GroundExpectedTurn = 0.0f;
+	float GroundTurnStartYaw = 0.0f;
+	double GroundPeakSpeed = 0.0;
+	double GroundBaseSpeed = 0.0;
+	FVector GroundMoveStart = FVector::ZeroVector;
+	uint64 GroundActionFrame = 0;
+	float GroundActionPosition = 0.0f;
+	bool bGroundPlaybackVerified = false;
+	TArray<TSharedPtr<FJsonValue>> GroundPlayback;
+	TSharedRef<FJsonObject> GroundReport = MakeShared<FJsonObject>();
+	TArray<TSharedPtr<FJsonValue>> GroundLegs;
+	TSharedPtr<FJsonObject> GroundLegReport;
+	int32 StrafeHz = 60;
 	bool bArrivalAdjusted = false;
 	bool bApproachPace = false;
 	TWeakObjectPtr<AScalebornFabRegions> NortheastRegions;
@@ -252,6 +281,203 @@ struct FProbe : TSharedFromThis<FProbe>
 		PC->InputKey(FInputKeyEventArgs::CreateSimulated(Input, bPressed ? IE_Pressed : IE_Released, bPressed ? 1.0 : 0.0));
 	}
 
+	void GroundWalkAxis(float Value) const
+	{
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Gamepad_LeftY, IE_Axis, Value, 1));
+	}
+
+	bool ObserveGroundAction(FName Expected, FName Observed)
+	{
+		if (bGroundPlaybackVerified) return true;
+		const FString Asset = FString(TEXT("AS_Dragon_")) + Expected.ToString();
+		const FString ExpectedPath = FString::Printf(TEXT("/Game/Dragon/Animations/%s.%s"), *Asset, *Asset);
+		float Position = 0.0f;
+		const UAnimSequenceBase* Sequence = ActiveSequence(Dragon->GetMesh(), Position);
+		if (Observed != Expected || !Sequence || Sequence->GetPathName() != ExpectedPath)
+		{
+			GroundPlayback.Reset();
+			GroundActionFrame = 0;
+			return false;
+		}
+		if (GroundActionFrame && (GFrameCounter != GroundActionFrame + 1 || Position <= GroundActionPosition))
+		{
+			GroundPlayback.Reset();
+		}
+		GroundActionFrame = GFrameCounter;
+		GroundActionPosition = Position;
+		const auto Sample = MakeShared<FJsonObject>();
+		Sample->SetNumberField(TEXT("frame"), GFrameCounter);
+		Sample->SetStringField(TEXT("action"), Observed.ToString());
+		Sample->SetStringField(TEXT("sequence"), Sequence->GetPathName());
+		Sample->SetNumberField(TEXT("montage_seconds"), Position);
+		Sample->SetNumberField(TEXT("body_yaw_deg"), Dragon->GetActorRotation().Yaw);
+		Sample->SetNumberField(TEXT("speed_cm_s"), Dragon->GetVelocity().Size2D());
+		GroundPlayback.Add(MakeShared<FJsonValueObject>(Sample));
+		bGroundPlaybackVerified = GroundPlayback.Num() >= 3;
+		return bGroundPlaybackVerified;
+	}
+
+	void ResetGroundPlayback()
+	{
+		GroundPlayback.Reset();
+		GroundActionFrame = 0;
+		bGroundPlaybackVerified = false;
+	}
+
+	bool TickGroundActions(UWorld& W, double Now)
+	{
+		const auto* Move = Dragon->GetCharacterMovement();
+		const auto* Flight = Dragon->FindComponentByClass<UScalebornFlightAnimComponent>();
+		const auto* Ride = Rider->FindComponentByClass<UScalebornRiderAnimationComponent>();
+		const auto* Actions = Dragon->FindComponentByClass<UScalebornDragonActionComponent>();
+		if (!Move || !Flight || !Ride || !Actions || !Dragon->GetMesh()
+			|| PC->GetPawn() != Dragon.Get() || PC->GetViewTarget() != Dragon.Get()
+			|| !PC->IsControllingDragon() || Rider->GetAttachParentActor() != Dragon.Get())
+		{
+			return Finish(false, TEXT("GroundActions lost the mounted dragon, rider, or gameplay camera"));
+		}
+		if (!Move->IsMovingOnGround() || Move->CurrentFloor.HitResult.GetComponent() != StrafeFloor.Get()
+			|| !Move->GetPhysicsVolume() || Move->GetPhysicsVolume()->bWaterVolume || Flight->IsTraversalAnimationPlaying())
+		{
+			return Finish(false, TEXT("GroundActions dragon left dry fixture support"));
+		}
+		if (Now - StageWorldStart > 12.0)
+		{
+			return Finish(false, TEXT("GroundActions timed out waiting for a native grounded action"));
+		}
+
+		const FName Action = Actions->GetCurrentAction();
+		const double Speed = Move->Velocity.Size2D();
+		const bool bTurn = GroundLeg < 2;
+		const bool bRun = GroundLeg == 3;
+		const FName TurnName(GroundLeg == 0 ? TEXT("Turn_L90") : TEXT("Turn_R90"));
+		const FName StartName(bRun ? TEXT("Run_Start") : TEXT("Walk_Start"));
+		const FName StopName(bRun ? TEXT("Run_Stop") : TEXT("Walk_Stop"));
+
+		if (GroundPhase == EGroundPhase::Settle)
+		{
+			const FRotator Body = Dragon->GetActorRotation();
+			PC->SetControlRotation(FRotator(0.0, Body.Yaw, 0.0));
+			if (!Ride->IsSeated() || PC->IsMoveInputIgnored() || !Action.IsNone() || Speed > 5.0 || !ObserveStreaming(W))
+			{
+				GroundIdleFrames = 0;
+				return true;
+			}
+			if (++GroundIdleFrames < 12) return true;
+			if (GroundLeg == 4)
+			{
+				GroundReport->SetNumberField(TEXT("dismount_input_frame"), GFrameCounter);
+				Key(EKeys::E, true);
+				Stage = EStage::DryDismount;
+				StageWorldStart = Now;
+				return true;
+			}
+			if (bRun && GroundIdleFrames <= 16)
+			{
+				// Establish the modifier while still idle so its press cannot trigger the moving Charge action.
+				if (GroundIdleFrames == 12) Key(EKeys::LeftShift, true);
+				return true;
+			}
+			GroundLegReport = MakeShared<FJsonObject>();
+			GroundLegReport->SetStringField(TEXT("scenario"), bTurn ? TurnName.ToString() : (bRun ? TEXT("Run") : TEXT("Walk")));
+			GroundLegReport->SetNumberField(TEXT("input_frame"), GFrameCounter);
+			ResetGroundPlayback();
+			StageWorldStart = Now;
+			if (bTurn)
+			{
+				GroundTurnStartYaw = Body.Yaw;
+				GroundExpectedTurn = GroundLeg == 0 ? -90.0f : 90.0f;
+				PC->SetControlRotation(FRotator(0.0, FRotator::NormalizeAxis(Body.Yaw + GroundExpectedTurn * (100.0 / 90.0)), 0.0));
+				GroundPhase = EGroundPhase::TurnPlayback;
+			}
+			else
+			{
+				GroundMoveStart = Dragon->GetActorLocation();
+				GroundPeakSpeed = 0.0;
+				GroundBaseSpeed = Move->MaxWalkSpeed;
+				if (GroundBaseSpeed * 0.65 <= 355.0)
+					return Finish(false, TEXT("GroundActions lacks a usable native walk-stop speed band"));
+				GroundLegReport->SetNumberField(TEXT("base_ground_speed_cm_s"), GroundBaseSpeed);
+				if (bRun) Key(EKeys::W, true);
+				else GroundWalkAxis(0.64f);
+				GroundPhase = EGroundPhase::MoveStart;
+			}
+			return true;
+		}
+
+		if (GroundPhase == EGroundPhase::TurnPlayback)
+		{
+			if (Speed > 20.0) return Finish(false, TEXT("GroundActions quarter turn translated at walking speed"));
+			if (!ObserveGroundAction(TurnName, Action) || !Action.IsNone()) return true;
+			const double DeltaYaw = FMath::FindDeltaAngleDegrees(GroundTurnStartYaw, Dragon->GetActorRotation().Yaw);
+			GroundLegReport->SetNumberField(TEXT("body_yaw_delta_deg"), DeltaYaw);
+			GroundLegReport->SetArrayField(TEXT("turn_samples"), GroundPlayback);
+			if (FMath::Abs(DeltaYaw - GroundExpectedTurn) > 10.0)
+				return Finish(false, TEXT("GroundActions turn montage did not produce the commanded signed quarter turn"));
+		}
+		else if (GroundPhase == EGroundPhase::MoveStart || GroundPhase == EGroundPhase::MoveRelease)
+		{
+			GroundPeakSpeed = FMath::Max(GroundPeakSpeed, Speed);
+			if (GroundPhase == EGroundPhase::MoveStart)
+			{
+				if (!bRun) GroundWalkAxis(0.64f);
+				if (ObserveGroundAction(StartName, Action))
+				{
+					GroundLegReport->SetArrayField(TEXT("start_samples"), GroundPlayback);
+					GroundPhase = EGroundPhase::MoveRelease;
+					StageWorldStart = Now;
+				}
+				return true;
+			}
+			const double StopSplit = GroundBaseSpeed * 0.65;
+			const bool bReleaseBand = bRun ? Speed > StopSplit + 25.0 : Speed > 330.0 && Speed < StopSplit - 25.0;
+			const double Distance = FVector::Dist2D(GroundMoveStart, Dragon->GetActorLocation());
+			if (!Action.IsNone() || !bReleaseBand || Distance < 75.0)
+			{
+				if (!bRun) GroundWalkAxis(0.64f);
+				return true;
+			}
+			GroundLegReport->SetNumberField(TEXT("release_frame"), GFrameCounter);
+			GroundLegReport->SetNumberField(TEXT("release_speed_cm_s"), Speed);
+			GroundLegReport->SetNumberField(TEXT("run_stop_cutoff_cm_s"), StopSplit);
+			GroundLegReport->SetNumberField(TEXT("movement_before_release_cm"), Distance);
+			if (bRun) Key(EKeys::W, false);
+			else GroundWalkAxis(0.0f);
+			ResetGroundPlayback();
+			GroundPhase = EGroundPhase::MoveStop;
+			StageWorldStart = Now;
+			return true;
+		}
+		else if (GroundPhase == EGroundPhase::MoveStop)
+		{
+			if (!bRun) GroundWalkAxis(0.0f);
+			const FName OtherStop(bRun ? TEXT("Walk_Stop") : TEXT("Run_Stop"));
+			if (Action == OtherStop)
+			{
+				GroundLegReport->SetNumberField(TEXT("other_stop_frame"), GFrameCounter);
+				GroundLegReport->SetStringField(TEXT("other_stop_action"), Action.ToString());
+				GroundLegReport->SetNumberField(TEXT("other_stop_speed_cm_s"), Speed);
+				return Finish(false, TEXT("GroundActions native stop class did not match its playback scenario"));
+			}
+			if (!ObserveGroundAction(StopName, Action) || !Action.IsNone() || Speed > 5.0) return true;
+			GroundLegReport->SetArrayField(TEXT("stop_samples"), GroundPlayback);
+			GroundLegReport->SetNumberField(TEXT("peak_speed_cm_s"), GroundPeakSpeed);
+			GroundLegReport->SetNumberField(TEXT("rest_speed_cm_s"), Speed);
+			if (bRun) Key(EKeys::LeftShift, false);
+		}
+
+		GroundLegReport->SetNumberField(TEXT("completed_frame"), GFrameCounter);
+		GroundLegs.Add(MakeShared<FJsonValueObject>(GroundLegReport.ToSharedRef()));
+		GroundLegReport.Reset();
+		++GroundLeg;
+		GroundIdleFrames = 0;
+		GroundPhase = EGroundPhase::Settle;
+		StageWorldStart = Now;
+		return true;
+	}
+
+#include "ScalebornPackagedBurnedWoodland.inl"
+
 	void Capture(const FString& Filename) const
 	{
 		IFileManager::Get().MakeDirectory(*FPaths::GetPath(Filename), true);
@@ -314,6 +540,12 @@ struct FProbe : TSharedFromThis<FProbe>
 				Key(EKeys::RightMouseButton, false);
 			}
 			Key(EKeys::W, false);
+			if (bGroundActions)
+			{
+				GroundWalkAxis(0.0f);
+				Key(EKeys::LeftShift, false);
+				Key(EKeys::E, false);
+			}
 			if (bNortheast)
 			{
 				for (const FKey& Input : {EKeys::SpaceBar, EKeys::LeftShift, EKeys::Tab, EKeys::LeftControl, EKeys::E})
@@ -328,6 +560,19 @@ struct FProbe : TSharedFromThis<FProbe>
 					}
 				}
 			}
+		}
+		if (bBurnedWoodland)
+		{
+			if (PC.IsValid())
+			{
+				WoodlandReleaseFlight();
+				Key(EKeys::E, false);
+			}
+			WoodlandReport->SetArrayField(TEXT("flights"), WoodlandFlights);
+			WoodlandReport->SetArrayField(TEXT("walks"), WoodlandWalks);
+			WoodlandReport->SetNumberField(TEXT("incomplete_walk_waypoint"), WoodlandWaypoint);
+			WoodlandReport->SetArrayField(TEXT("incomplete_walk"), WoodlandSamples);
+			Report->SetObjectField(TEXT("burned_woodland"), WoodlandReport);
 		}
 		Report->SetBoolField(TEXT("passed"), bPassed);
 		Report->SetBoolField(TEXT("cooked"), FPlatformProperties::RequiresCookedData());
@@ -353,6 +598,26 @@ struct FProbe : TSharedFromThis<FProbe>
 			NortheastReport->SetNumberField(TEXT("road_distance_cm"), RoadDistance);
 			NortheastReport->SetNumberField(TEXT("road_waypoints_reached"), RoadWaypoint);
 			Report->SetObjectField(TEXT("northeast"), NortheastReport);
+		}
+		if (bGroundActions)
+		{
+			GroundReport->SetArrayField(TEXT("completed_legs"), GroundLegs);
+			GroundReport->SetNumberField(TEXT("leg_index"), GroundLeg);
+			GroundReport->SetNumberField(TEXT("phase"), static_cast<int32>(GroundPhase));
+			if (GroundLegReport.IsValid())
+			{
+				GroundLegReport->SetArrayField(TEXT("last_pending_samples"), GroundPlayback);
+				if (Dragon.IsValid())
+				{
+					GroundLegReport->SetNumberField(TEXT("last_speed_cm_s"), Dragon->GetVelocity().Size2D());
+					if (const auto* Move = Dragon->GetCharacterMovement())
+						GroundLegReport->SetArrayField(TEXT("last_move_input"), VecJson(Move->GetLastInputVector()));
+					const auto* Actions = Dragon->FindComponentByClass<UScalebornDragonActionComponent>();
+					if (Actions) GroundLegReport->SetStringField(TEXT("last_native_action"), Actions->GetCurrentAction().ToString());
+				}
+				GroundReport->SetObjectField(TEXT("pending_leg"), GroundLegReport);
+			}
+			Report->SetObjectField(TEXT("ground_actions"), GroundReport);
 		}
 		Report->SetNumberField(TEXT("mount_presses"), MountPresses);
 		Report->SetBoolField(TEXT("mount_transition_seen"), bMountTransitionSeen);
@@ -1146,7 +1411,7 @@ struct FProbe : TSharedFromThis<FProbe>
 
 	bool Tick(float /*DeltaTime*/)
 	{
-		if (FPlatformTime::Seconds() - WallStarted > (bNortheast ? 660.0 : 240.0))
+		if (FPlatformTime::Seconds() - WallStarted > (bBurnedWoodland ? 1080.0 : bNortheast ? 660.0 : 240.0))
 		{
 			return Finish(false, TEXT("Packaged locomotion acceptance timed out"));
 		}
@@ -1186,7 +1451,7 @@ struct FProbe : TSharedFromThis<FProbe>
 				return Finish(false, TEXT("One or more locomotion pilots were not off by default"));
 			}
 
-			const FVector DeckCenter = bNortheast ? NortheastDepartureDeck : StrafeDeckCenter;
+			const FVector DeckCenter = bNortheast || bBurnedWoodland ? NortheastDepartureDeck : StrafeDeckCenter;
 			AStaticMeshActor* Deck = W->SpawnActor<AStaticMeshActor>(DeckCenter, FRotator::ZeroRotator);
 			UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 			if (!Deck || !Cube)
@@ -1197,7 +1462,7 @@ struct FProbe : TSharedFromThis<FProbe>
 			MeshComp->SetMobility(EComponentMobility::Movable);
 			MeshComp->SetStaticMesh(Cube);
 			MeshComp->SetCollisionProfileName(TEXT("BlockAll"));
-			const double DeckWidth = bNortheast ? 48.0 : 130.0;
+			const double DeckWidth = bNortheast || bBurnedWoodland ? 48.0 : 130.0;
 			Deck->SetActorScale3D(FVector(DeckWidth, DeckWidth, 1.0));
 			MeshComp->SetMobility(EComponentMobility::Static);
 			StrafeFloor = MeshComp;
@@ -1257,6 +1522,18 @@ struct FProbe : TSharedFromThis<FProbe>
 				return (WorldNow - StageWorldStart < 15.0) ? true : Finish(false, TEXT("Mount or camera view target did not complete"));
 			}
 			Dragon->GetCharacterMovement()->bRunPhysicsWithNoController = bOriginalDragonPhysics;
+			if (bBurnedWoodland)
+			{
+				for (TActorIterator<AScalebornFabRegions> It(W); It; ++It)
+				{
+					if (WoodlandRegions.IsValid()) return Finish(false, TEXT("Duplicate Woodland region owner"));
+					WoodlandRegions = *It;
+				}
+				if (!WoodlandRegions.IsValid()) return Finish(false, TEXT("Woodland region controller unavailable"));
+				Stage = EStage::BurnedWoodland;
+				WoodlandAdvance(EWoodlandPhase::MountSettle, WorldNow, TEXT("ordinary E mounted at Pirate Beach"));
+				return true;
+			}
 			if (bNortheast)
 			{
 				for (TActorIterator<AScalebornFabRegions> It(W); It; ++It)
@@ -1285,7 +1562,17 @@ struct FProbe : TSharedFromThis<FProbe>
 				PrevFrame = GFrameCounter;
 				return true;
 			}
-			FApp::SetFixedDeltaTime(1.0 / 60.0);
+			if (bGroundActions)
+			{
+				if (!bMountTransitionSeen) return Finish(false, TEXT("GroundActions did not witness the ordinary mount transition"));
+				GroundReport->SetNumberField(TEXT("fixed_step_seconds"), FApp::GetFixedDeltaTime());
+				GroundReport->SetNumberField(TEXT("mounted_frame"), GFrameCounter);
+				Stage = EStage::GroundActions;
+				StageWorldStart = WorldNow;
+				return true;
+			}
+			FApp::SetFixedDeltaTime(1.0 / StrafeHz);
+			Report->SetNumberField(TEXT("strafe_hz"), StrafeHz);
 			PC->SetControlRotation(FRotator::ZeroRotator);
 			HeldStrafeKey = EKeys::A;
 			const auto* Actions = Rider->FindComponentByClass<UScalebornRiderActionComponent>();
@@ -1295,6 +1582,13 @@ struct FProbe : TSharedFromThis<FProbe>
 			StageWorldStart = WorldNow;
 			return true;
 		}
+		if (Stage == EStage::GroundActions)
+		{
+			if (!FMath::IsNearlyEqual(SimDelta, 1.0f / 60.0f, 0.0001f))
+				return Finish(false, TEXT("GroundActions did not tick at the requested 60 Hz"));
+			return TickGroundActions(*W, WorldNow);
+		}
+		if (bBurnedWoodland) return TickWoodland(WorldNow);
 		if (bNortheast) return Stage >= EStage::DungeonApproach ? TickDungeon(WorldNow) : TickNortheast(WorldNow);
 		if (Stage == EStage::EquipBow)
 		{
@@ -1328,7 +1622,7 @@ struct FProbe : TSharedFromThis<FProbe>
 		}
 		if (Stage == EStage::StrafeLeft || Stage == EStage::StrafeRight)
 		{
-			if (GFrameCounter != PrevFrame + 1 || !FMath::IsNearlyEqual(SimDelta, 1.f / 60.f, .0001f))
+			if (GFrameCounter != PrevFrame + 1 || !FMath::IsNearlyEqual(SimDelta, 1.f / StrafeHz, .0001f))
 			{
 				return Finish(false, TEXT("Frame continuity gap during aimed strafe"));
 			}
@@ -1355,6 +1649,7 @@ struct FProbe : TSharedFromThis<FProbe>
 				}
 				auto Sample = MakeShared<FJsonObject>();
 				Sample->SetNumberField(TEXT("frame"), GFrameCounter);
+				Sample->SetNumberField(TEXT("delta_seconds"), SimDelta);
 				Sample->SetNumberField(TEXT("montage_seconds"), Position);
 				Sample->SetNumberField(TEXT("sequence_seconds"), Sequence->GetPlayLength());
 				Sample->SetArrayField(TEXT("dragon_cm"), VecJson(Dragon->GetActorLocation()));
@@ -1381,7 +1676,8 @@ struct FProbe : TSharedFromThis<FProbe>
 				Key(HeldStrafeKey, false);
 				Key(EKeys::RightMouseButton, false);
 				bInputHeld = false;
-				if (SteadySpeeds.Num() < 8)
+				const int32 MinSteadySamples = FMath::FloorToInt((2.95 - 1.25) * StrafeHz) - 1;
+				if (SteadySpeeds.Num() < MinSteadySamples)
 				{
 					return Finish(false, TEXT("Insufficient steady aimed-strafe samples"));
 				}
@@ -1434,6 +1730,8 @@ struct FProbe : TSharedFromThis<FProbe>
 			if (PC->GetPawn() == Rider.Get() && PC->GetViewTarget() == Rider.Get()
 				&& Rider->GetAttachParentActor() == nullptr && RMove && RMove->IsMovingOnGround() && RVol && !RVol->bWaterVolume)
 			{
+				if (bGroundActions && RMove->CurrentFloor.HitResult.GetComponent() != StrafeFloor.Get())
+					return Finish(false, TEXT("GroundActions rider dismounted off the dry fixture surface"));
 				const auto DismountObj = MakeShared<FJsonObject>();
 				DismountObj->SetBoolField(TEXT("rider_possessed"), true);
 				DismountObj->SetBoolField(TEXT("grounded_dry"), true);
@@ -1461,6 +1759,11 @@ struct FProbe : TSharedFromThis<FProbe>
 					return Finish(bImages, bImages ? TEXT("Packaged settled 60 Hz shore handoff and dry E dismount passed")
 						: TEXT("Shore gameplay screenshots were incomplete"));
 				}
+				if (bGroundActions)
+				{
+					GroundReport->SetNumberField(TEXT("dismount_grounded_frame"), GFrameCounter);
+					return Finish(GroundLegs.Num() == 4, TEXT("GroundActions completed native turns, starts, stops, and ordinary dry dismount"));
+				}
 				return Finish(true, TEXT("Both mounted aimed-strafe routes and grounded dismount passed"));
 			}
 			if (WorldNow - StageWorldStart > 15.0)
@@ -1475,14 +1778,34 @@ struct FProbe : TSharedFromThis<FProbe>
 void Run(const TArray<FString>& Args, UWorld* World)
 {
 	FString Root;
-	const bool bShore = Args.Num() == 1 && Args[0].Equals(TEXT("Shore"), ESearchCase::IgnoreCase);
-	const bool bNortheastDungeons = Args.Num() == 1 && Args[0].Equals(TEXT("NortheastDungeons"), ESearchCase::IgnoreCase);
-	const bool bNortheast = bNortheastDungeons || (Args.Num() == 1 && Args[0].Equals(TEXT("Northeast"), ESearchCase::IgnoreCase));
-	if ((!Args.IsEmpty() && !bShore && !bNortheast) || !World || World->WorldType != EWorldType::Game
+	const FString Mode = Args.Num() == 1 ? Args[0] : FString();
+	const bool bWoodland = Mode.Equals(TEXT("BurnedWoodland"), ESearchCase::IgnoreCase);
+	const bool bShore = Mode.Equals(TEXT("Shore"), ESearchCase::IgnoreCase);
+	const bool bNortheastDungeons = Mode.Equals(TEXT("NortheastDungeons"), ESearchCase::IgnoreCase);
+	const bool bNortheast = bNortheastDungeons || Mode.Equals(TEXT("Northeast"), ESearchCase::IgnoreCase);
+	const bool bStrafe30 = Mode.Equals(TEXT("Strafe30"), ESearchCase::IgnoreCase);
+	const bool bStrafe120 = Mode.Equals(TEXT("Strafe120"), ESearchCase::IgnoreCase);
+	const bool bGroundActions = Mode.Equals(TEXT("GroundActions"), ESearchCase::IgnoreCase);
+	if ((!Args.IsEmpty() && !bWoodland && !bShore && !bNortheast && !bStrafe30 && !bStrafe120 && !bGroundActions)
+		|| (bGroundActions && !FMath::IsNearlyEqual(FApp::GetFixedDeltaTime(), 1.0 / 60.0, 0.0001))
+		|| !World || World->WorldType != EWorldType::Game
 		|| !FApp::UseFixedTimeStep() || !TryGetFixtureRoot(Root))
 	{
 		UE_LOG(LogTemp, Error, TEXT("Packaged locomotion refused: isolated cooked F: fixture required"));
 		return;
+	}
+	if (bWoodland)
+	{
+		FString Token = FPaths::GetCleanFilename(Root);
+		if (!FPaths::IsSamePath(FPaths::GetPath(Root), TEXT("F:/ScalebornWork/Temp")) ||
+			!Token.RemoveFromStart(TEXT("ScalebornPackagedLocomotionVerification-")) || Token.Len() != 8 ||
+			!FParse::Param(FCommandLine::Get(), TEXT("ScalebornAttributedRecall")) ||
+			UGameplayStatics::DoesSaveGameExist(FProbe::WoodlandSlot, 0))
+		{
+			UE_LOG(LogTemp, Error, TEXT("Burned Woodland replay needs attributed recall and an unused isolated native slot"));
+			return;
+		}
+		for (TCHAR Character : Token) if (!FChar::IsHexDigit(Character)) return;
 	}
 	const FString OutPath = Root / TEXT("Saved/PlanVerification/packaged_locomotion_acceptance.json");
 	if (IFileManager::Get().FileExists(*OutPath))
@@ -1493,16 +1816,19 @@ void Run(const TArray<FString>& Args, UWorld* World)
 	const auto Probe = MakeShared<FProbe>();
 	Probe->Root = Root;
 	Probe->World = World;
+	Probe->bBurnedWoodland = bWoodland;
 	Probe->bShore = bShore;
 	Probe->bNortheast = bNortheast;
 	Probe->bNortheastDungeons = bNortheastDungeons;
+	Probe->bGroundActions = bGroundActions;
+	Probe->StrafeHz = bStrafe30 ? 30 : bStrafe120 ? 120 : 60;
 	FTSTicker::GetCoreTicker().AddTicker(TEXT("ScalebornPackagedLocomotionVerification"), 0.f,
 		[Probe](float Delta) { return Probe->Tick(Delta); });
 }
 
 FAutoConsoleCommandWithWorldAndArgs Command(
 	TEXT("scaleborn.TestPackagedLocomotion"),
-	TEXT("Verify packaged mounted aimed-strafe, Shore, Northeast, or NortheastDungeons."),
+	TEXT("Verify packaged mounted aimed-strafe at 60 Hz, Strafe30, Strafe120, Shore, Northeast, NortheastDungeons, GroundActions at 60 Hz, or BurnedWoodland."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Run));
 } // namespace ScalebornPackagedLocomotionVerification
 #endif

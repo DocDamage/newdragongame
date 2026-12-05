@@ -30,6 +30,7 @@
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "ScalebornFabGameplay.h"
 #include "ScalebornFabRegions.h"
+#include "ScalebornInfernalCameraAB.h"
 #include "ScalebornPlayerController.h"
 #include "ScalebornRiderActionComponent.h"
 #include "ScalebornWorldBoss.h"
@@ -161,6 +162,79 @@ namespace ScalebornPackagedInfernalCombat
 		TArray<TSharedPtr<FJsonValue>> CamRingJson;
 		TArray<TSharedPtr<FJsonValue>> AttackWindowJson;
 		FString LivenessNdjson;
+		ScalebornInfernalCameraAB::EMode CameraMode = ScalebornInfernalCameraAB::EMode::Off;
+		TWeakObjectPtr<USpringArmComponent> CameraBoom;
+		FVector OriginalSocketOffset = FVector::ZeroVector;
+		FVector ExpectedSocketOffset = FVector::ZeroVector;
+		TSharedRef<FJsonObject> CameraAB = MakeShared<FJsonObject>();
+
+		bool PrepareCameraAB()
+		{
+			using namespace ScalebornInfernalCameraAB;
+			if (CameraMode == EMode::Off) return true;
+			CameraAB->SetStringField(TEXT("mode"), Name(CameraMode));
+			UCameraComponent* Camera = FindCamera(*PC.Get(), *Rider.Get());
+			auto* Boom = Camera ? Cast<USpringArmComponent>(Camera->GetAttachParent()) : nullptr;
+			if (!Boom || !Boom->bDoCollisionTest || !Boom->bUsePawnControlRotation
+				|| Boom->ProbeSize <= 0.f || Boom->TargetArmLength <= 0.f || Boom->SocketOffset.ContainsNaN()) return false;
+
+			const double Offset = CameraMode == EMode::Shoulder75 ? ShoulderDeltaCm : 0.0;
+			CameraBoom = Boom;
+			OriginalSocketOffset = Boom->SocketOffset;
+			ExpectedSocketOffset = OriginalSocketOffset + FVector(0.0, Offset, 0.0);
+			const FRotator BeforeControl = PC->GetControlRotation();
+			const FRotator BeforeView = PC->PlayerCameraManager->GetCameraRotation();
+			const float BeforeFov = PC->PlayerCameraManager->GetFOVAngle();
+			const float BeforeComponentFov = Camera->FieldOfView;
+			const FVector BeforeVelocity = Rider->GetVelocity();
+			const FVector BeforeMoveInput = Rider->GetCharacterMovement()->GetLastInputVector();
+			const auto InputMask = [&]()
+			{
+				return (PC->IsInputKeyDown(EKeys::W) ? 1 : 0) | (PC->IsInputKeyDown(EKeys::LeftShift) ? 2 : 0)
+					| (PC->IsInputKeyDown(EKeys::LeftMouseButton) ? 4 : 0) | (PC->IsInputKeyDown(EKeys::RightMouseButton) ? 8 : 0);
+			};
+			const int32 BeforeInputMask = InputMask();
+			if (CameraMode == EMode::Shoulder75) Boom->SocketOffset.Y = ExpectedSocketOffset.Y;
+			const bool bInputUnchanged = InputMask() == BeforeInputMask
+				&& Rider->GetCharacterMovement()->GetLastInputVector().Equals(BeforeMoveInput, 0.0001);
+			const bool bUnchanged = PC->GetControlRotation().Equals(BeforeControl, 0.0001)
+				&& PC->PlayerCameraManager->GetCameraRotation().Equals(BeforeView, 0.0001)
+				&& FMath::IsNearlyEqual(PC->PlayerCameraManager->GetFOVAngle(), BeforeFov, 0.0001f)
+				&& FMath::IsNearlyEqual(Camera->FieldOfView, BeforeComponentFov, 0.0001f)
+				&& Rider->GetVelocity().Equals(BeforeVelocity, 0.0001);
+			CameraAB->SetNumberField(TEXT("setup_frame"), double(GFrameCounter));
+			CameraAB->SetNumberField(TEXT("requested_y_delta_cm"), Offset);
+			CameraAB->SetArrayField(TEXT("original_socket_offset_cm"), Vector(OriginalSocketOffset));
+			CameraAB->SetArrayField(TEXT("configured_socket_offset_cm"), Vector(Boom->SocketOffset));
+			CameraAB->SetArrayField(TEXT("setup_control_before_deg"), Rotation(BeforeControl));
+			CameraAB->SetArrayField(TEXT("setup_control_after_deg"), Rotation(PC->GetControlRotation()));
+			CameraAB->SetArrayField(TEXT("setup_camera_before_deg"), Rotation(BeforeView));
+			CameraAB->SetArrayField(TEXT("setup_camera_after_deg"), Rotation(PC->PlayerCameraManager->GetCameraRotation()));
+			CameraAB->SetNumberField(TEXT("setup_fov_before_deg"), BeforeFov);
+			CameraAB->SetNumberField(TEXT("setup_fov_after_deg"), PC->PlayerCameraManager->GetFOVAngle());
+			CameraAB->SetBoolField(TEXT("setup_control_view_fov_velocity_unchanged"), bUnchanged);
+			CameraAB->SetBoolField(TEXT("setup_input_unchanged"), bInputUnchanged);
+			return bUnchanged && bInputUnchanged && Boom->SocketOffset.Equals(ExpectedSocketOffset, 0.0001);
+		}
+
+		void FinishCameraAB()
+		{
+			using namespace ScalebornInfernalCameraAB;
+			if (CameraMode == EMode::Off) return;
+			const bool bHasBoom = CameraBoom.IsValid();
+			if (bHasBoom)
+			{
+				CameraAB->SetArrayField(TEXT("last_socket_offset_cm"), Vector(CameraBoom->SocketOffset));
+				if (CameraMode == EMode::Shoulder75
+					&& FMath::IsNearlyEqual(CameraBoom->SocketOffset.Y, ExpectedSocketOffset.Y, 0.0001))
+				{
+					CameraBoom->SocketOffset.Y = OriginalSocketOffset.Y;
+				}
+				CameraAB->SetArrayField(TEXT("final_socket_offset_cm"), Vector(CameraBoom->SocketOffset));
+			}
+			CameraAB->SetBoolField(TEXT("restored_original_socket_offset"),
+				bHasBoom && CameraBoom->SocketOffset.Equals(OriginalSocketOffset, 0.0001));
+		}
 
 		bool PrepareCapeCheck()
 		{
@@ -202,6 +276,7 @@ namespace ScalebornPackagedInfernalCombat
 
 		bool Finish(bool bPassed, const FString& Message)
 		{
+			FinishCameraAB();
 			ReleaseHeldMoveKeys();
 			if (PC.IsValid() && bFireHeld) PC->SimulateKey(EKeys::LeftMouseButton.GetFName(), false);
 			if (PC.IsValid() && bObserverStarted)
@@ -276,6 +351,8 @@ namespace ScalebornPackagedInfernalCombat
 			InfernalObj->SetObjectField(TEXT("cape"), ClothReport);
 			InfernalObj->SetArrayField(TEXT("actual_rifle_attempts"), AttemptsJson);
 			InfernalObj->SetArrayField(TEXT("arena_floors"), FloorsJson);
+			if (CameraMode != ScalebornInfernalCameraAB::EMode::Off)
+				InfernalObj->SetObjectField(TEXT("camera_ab"), CameraAB);
 
 			const auto ResultsObj = MakeShared<FJsonObject>();
 			ResultsObj->SetObjectField(TEXT("Infernal"), InfernalObj);
@@ -531,6 +608,9 @@ namespace ScalebornPackagedInfernalCombat
 				return Finish(false, TEXT("Rider died or VolcanoLand unloaded"));
 			}
 
+			if (CameraBoom.IsValid() && !CameraBoom->SocketOffset.Equals(ExpectedSocketOffset, 0.0001))
+				return Finish(false, TEXT("Infernal A/B fixture camera socket offset changed unexpectedly"));
+
 			switch (State)
 			{
 			case EState::StreamVolcano:
@@ -559,6 +639,7 @@ namespace ScalebornPackagedInfernalCombat
 			}
 			case EState::StageNearBoss:
 				if (!Rider->GetCharacterMovement()->IsMovingOnGround()) return true;
+				if (!PrepareCameraAB()) return Finish(false, TEXT("Infernal A/B could not bind the ordinary collision-enabled rider camera"));
 				if (Actions->GetEquippedWeapon() != EScalebornRiderWeapon::Rifle)
 				{
 					PC->SimulateKey(EKeys::Period.GetFName(), true);
@@ -764,8 +845,18 @@ namespace ScalebornPackagedInfernalCombat
 		FString PlanDir;
 		static bool bStarted = false;
 		if (!Args.IsEmpty() || bStarted || !IsAllowedPackagedProfile(World, PlanDir)) return;
+		using namespace ScalebornInfernalCameraAB;
+		const EMode CameraMode = Mode();
+		if (CameraMode == EMode::Invalid || (CameraMode != EMode::Off
+			&& FParse::Param(FCommandLine::Get(), TEXT("ScalebornInfernalCapeCleaveOnly"))))
+		{
+			UE_LOG(LogTemp, Error, TEXT("Infernal camera A/B requires Stock or Shoulder75 and the full cleave/phase replay"));
+			FPlatformMisc::RequestExitWithStatus(false, 1);
+			return;
+		}
 		bStarted = true;
 		const auto Driver = MakeShared<FInfernalPackagedDriver>();
+		Driver->CameraMode = CameraMode;
 		Driver->World = World;
 		Driver->PlanDir = PlanDir;
 		Driver->RenderedDir = PlanDir / TEXT("InfernalRendered");
